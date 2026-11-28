@@ -1007,6 +1007,39 @@ void quiet_alsa(const char*, int, const char*, int, const char*, ...) {}
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Il motore non funziona da root, e non e' una limitazione da aggirare:
+    // da root la HOME e' /root, quindi la config letta non e' quella
+    // dell'utente (l'engine apre "config/presets.json" relativo alla cwd), i
+    // file scritti restano di proprieta' di root e il bus audio di sessione
+    // (PulseAudio/PipeWire) non e' raggiungibile: si finisce in modalita'
+    // offline, muti, senza capire perche'.
+    //
+    // Non serve: il servizio systemd gira gia' con User=namzero e le
+    // capability realtime le applica il pacchetto al binario (setcap), non
+    // l'utente che lo lancia.
+    //
+    // Il controllo e' prima di tutto il resto, ma dopo --help: chiedere
+    // l'uso non deve richiedere di togliere sudo.
+    if (::geteuid() == 0) {
+        for (int i = 1; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "-h" || a == "--help") {
+                usage();
+                return 0;
+            }
+        }
+        std::fprintf(stderr,
+                     "errore: namzero-lite non va eseguito come root.\n"
+                     "       Da root la configurazione e l'audio della sessione "
+                     "non sono quelli\n"
+                     "       dell'utente e il motore resterebbe muto. Togli il "
+                     "sudo:\n"
+                     "         namzero-lite\n"
+                     "       Per farlo partire senza login usa il servizio "
+                     "systemd (utente namzero).\n");
+        return 1;
+    }
+
     snd_lib_error_set_handler(quiet_alsa);
     Config cfg;
     MidiCli midi_cli;

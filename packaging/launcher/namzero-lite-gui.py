@@ -37,7 +37,6 @@ import fcntl
 import html
 import json
 import os
-import pwd
 import shutil
 import signal
 import socket
@@ -64,6 +63,55 @@ TERM_TIMEOUT_S = 3.0
 KILL_TIMEOUT_S = 1.0
 # Quante porte successive provare se la preferita e' occupata da altri.
 PORT_SCAN = 20
+
+
+def root_refusal() -> str:
+    """Messaggio di rifiuto se stiamo girando come root, altrimenti "".
+
+    La GUI non deve funzionare da root: e' un'applicazione utente e da root
+    cambiano tre cose, tutte sbagliate.
+
+    1. HOME e' /root, quindi config_dir() crea /root/.config/namzero (una
+       copia nuova dalla factory, con device "hw:XTONE"): il motore apre un
+       device diverso da quello configurato e, se non c'e', resta in
+       modalita' offline. Finestra normale, nessun suono.
+    2. l'ambiente XDG di root non porta al bus di sessione: nemmeno un device
+       "default" (PulseAudio/PipeWire) e' raggiungibile.
+    3. si scrivono file di proprieta' di root nella home sbagliata, e gli
+       avvisi at-spi/dconf (/root/.cache/at-spi/bus_0) sporcano il log.
+
+    Non c'e' un override: non e' un caso limite da aggirare, e' un uso
+    sbagliato. Per farla partire senza login esiste la modalita' servizio
+    (systemd), che ha un utente di servizio dedicato.
+    """
+    if os.geteuid() != 0:
+        return ""
+    hint = ""
+    user = os.environ.get("SUDO_USER", "").strip()
+    if user and user != "root":
+        # Caso piu' comune: `sudo namzero-lite-gui`. Dire come togliere il sudo
+        # evita che il messaggio sembri un vicolo cieco.
+        hint = ("\n\nTogli il sudo: e' sufficiente\n  namzero-lite-gui\n"
+                "oppure aprila dal menu applicazioni.")
+    return (
+        "non va avviata come root." + hint + "\n\n"
+        "Da root la configurazione finisce in /root (una copia nuova, con il "
+        "device di default) e l'audio della tua sessione non e' raggiungibile: "
+        "la finestra si aprirebbe ma non si sentirebbe nulla.\n\n"
+        "Non serve sudo: le capability realtime sono gia' sul binario, "
+        "applicate dal pacchetto. Se ti serve che parta senza login, usa la "
+        "modalita' servizio (systemd), che gira con l'utente dedicato namzero."
+    )
+
+
+# Il controllo sta PRIMA dell'import di GTK, non in main(): importare
+# gi.repository.Gtk come root fa partire l'inizializzazione di GTK, che stampa
+# gli avvisi at-spi/dconf su /root prima che si possa rifiutare. Qui si esce
+# senza toccare GTK, e il messaggio resta l'unica cosa che si vede.
+_root_err = root_refusal()
+if _root_err:
+    print("namzero-lite-gui: " + _root_err, file=sys.stderr)
+    raise SystemExit(1)
 
 # L'import di gi e' l'unico punto in cui la GUI puo' mancare del tutto: senza
 # pygobject non c'e' nulla da fare, e un traceback non dice all'utente cosa
@@ -444,14 +492,6 @@ class Launcher:
     def run(self) -> None:
         os.makedirs(state_dir(), exist_ok=True)
         self._note("avvio: porta %d, log %s" % (self.port, self.log_path))
-        if os.geteuid() == 0:
-            # Si arriva qui solo con NAMZERO_ALLOW_ROOT=1: il caso normale viene
-            # gia' intercettato da relinquish_root() in main().
-            self._note(
-                "ATTENZIONE: la GUI gira come root (NAMZERO_ALLOW_ROOT=1); "
-                "config e dati finiscono in /root e l'audio della sessione "
-                "utente potrebbe non essere raggiungibile."
-            )
 
         cfg, seeded = ensure_config()
         if seeded:
@@ -768,105 +808,49 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def relinquish_root() -> str:
-    """Se siamo root via sudo, ridiventa l'utente che ha lanciato il comando.
+def root_refusal() -> str:
+    """Messaggio di rifiuto se stiamo girando come root, altrimenti "".
 
-    Ritorna "" se va bene (compreso il caso "non siamo root"), altrimenti il
-    messaggio d'errore da mostrare all'utente.
-
-    Perche' non basta un avviso: la GUI e' un'applicazione utente e da root
+    La GUI non deve funzionare da root: e' un'applicazione utente e da root
     cambiano tre cose, tutte sbagliate.
 
-    1. HOME e' /root: config_dir() crea /root/.config/namzero, una copia
-       nuova dalla factory, con device "hw:XTONE". Il motore quindi apre un
-       device diverso da quello configurato dall'utente e, se non c'e', resta
-       in modalita' offline: finestra normale, preset che cambiano, ma nessun
-       suono.
-    2. l'ambiente XDG non porta alla sessione dell'utente: un device "default"
-       (PulseAudio/PipeWire) non e' raggiungibile da root.
-    3. gli avvisi at-spi/dconf (/root/.cache/at-spi/bus_0) riempiono il log.
+    1. HOME e' /root, quindi config_dir() crea /root/.config/namzero (una
+       copia nuova dalla factory, con device "hw:XTONE"): il motore apre un
+       device diverso da quello configurato e, se non c'e', resta in
+       modalita' offline. Finestra normale, nessun suono.
+    2. l'ambiente XDG di root non porta al bus di sessione: nemmeno un device
+       "default" (PulseAudio/PipeWire) e' raggiungibile.
+    3. si scrivono file di proprieta' di root nella home sbagliata, e gli
+       avvisi at-spi/dconf (/root/.cache/at-spi/bus_0) sporcano il log.
 
-    Si usa setuid/setgid invece di rilanciare il processo: nessun fork, nessun
-    loop, stesso PID. Le variabili d'ambiente vanno sistemate a mano, perche'
-    sudo le azzera o le punta a /root.
+    Non c'e' un override: non e' un caso limite da aggirare, e' un uso
+    sbagliato. Per farla partire senza login esiste la modalita' servizio
+    (systemd), che ha un utente di servizio dedicato.
     """
     if os.geteuid() != 0:
         return ""
-    if os.environ.get("NAMZERO_ALLOW_ROOT") == "1":
-        return ""  # override esplicito, per usi diagnostici
-
+    hint = ""
     user = os.environ.get("SUDO_USER", "").strip()
-    if not user or user == "root":
-        return (
-            "non va avviata come root.\n\n"
-            "Da root la configurazione finisce in /root (una copia nuova, con "
-            "il device di default) e l'audio della tua sessione non e' "
-            "raggiungibile: la finestra si apre ma non si sente nulla.\n\n"
-            "Avviala come utente normale, dal menu applicazioni o con:\n"
-            "  namzero-lite-gui\n\n"
-            "Non serve sudo: le capability realtime sono gia' sul binario. "
-            "Per farla partire senza login usa la modalita' servizio "
-            "(systemd)."
-        )
-
-    try:
-        entry = pwd.getpwnam(user)
-    except KeyError:
-        return "utente %r in SUDO_USER inesistente" % user
-
-    uid, gid, home = entry.pw_uid, entry.pw_gid, entry.pw_dir
-    if not os.path.isdir(home):
-        return "la home di %s (%s) non esiste" % (user, home)
-
-    # Ambiente dell'utente: HOME/USER e le XDG che puntavano a /root.
-    os.environ["HOME"] = home
-    os.environ["USER"] = user
-    os.environ["LOGNAME"] = user
-    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
-                "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
-        value = os.environ.get(var, "")
-        if value.startswith("/root"):
-            del os.environ[var]
-
-    runtime = "/run/user/%d" % uid
-    if os.path.isdir(runtime):
-        os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
-        bus = os.path.join(runtime, "bus")
-        if os.path.exists(bus):
-            os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + bus)
-
-    xauth = os.path.join(home, ".Xauthority")
-    if os.path.exists(xauth):
-        os.environ["XAUTHORITY"] = xauth
-
-    # Perdita dei privilegi: gruppi prima di gid, gid prima di uid. Dopo
-    # setuid non si puo' piu' tornare indietro, quindi e' l'ultimo passo.
-    try:
-        os.setgroups([gid])
-        os.setgid(gid)
-        os.setuid(uid)
-    except OSError as exc:
-        return "impossibile tornare all'utente %s: %s" % (user, exc)
-
-    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
-        return (
-            "sei root e non c'e' un display nella sessione di %s.\n"
-            "Lancia il launcher dalla sessione grafica dell'utente "
-            "(menu applicazioni), non da una shell di root." % user
-        )
-    return ""
+    if user and user != "root":
+        # Caso piu' comune: `sudo namzero-lite-gui`. Dire come togliere il sudo
+        # evita che il messaggio sembri un vicolo cieco.
+        hint = ("\n\nTogli il sudo: e' sufficiente\n  namzero-lite-gui\n"
+                "oppure aprila dal menu applicazioni.")
+    return (
+        "non va avviata come root." + hint + "\n\n"
+        "Da root la configurazione finisce in /root (una copia nuova, con il "
+        "device di default) e l'audio della tua sessione non e' raggiungibile: "
+        "la finestra si aprirebbe ma non si sentirebbe nulla.\n\n"
+        "Non serve sudo: le capability realtime sono gia' sul binario, "
+        "applicate dal pacchetto. Se ti serve che parta senza login, usa la "
+        "modalita' servizio (systemd), che gira con l'utente dedicato namzero."
+    )
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-
-    # Prima di tutto il resto: se siamo root via sudo si torna all'utente, cosi'
-    # config e audio sono quelli della sua sessione. Un errore qui non
-    # giustifica una finestra mezza aperta: si stampa e si esce.
-    root_err = relinquish_root()
-    if root_err:
-        print("namzero-lite-gui: " + root_err, file=sys.stderr)
-        return 1
+    # Il rifiuto di root e' gia' avvenuto a livello di modulo, prima di importare
+    # GTK: qui si arriva solo come utente normale.
 
     # prgname prima della finestra: da qui GTK ricava il WM_CLASS, che deve
     # combaciare con StartupWMClass del file .desktop e col nome dell'icona.

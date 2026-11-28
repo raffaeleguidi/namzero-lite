@@ -348,8 +348,8 @@ Non sono errori di namzero-lite: sono avvisi di GTK quando l'app gira fuori
 da una sessione desktop completa. Il percorso `/root/...` e' l'indizio che
 conta: la GUI stava girando **come root**.
 
-Avviare la GUI con `sudo` non funziona, e non e' un caso limite da aggirare:
-da root succedono tre cose sbagliate insieme.
+Avviare la GUI (o il motore) con `sudo` non funziona, e non e' un caso
+limite da aggirare: da root succedono tre cose sbagliate insieme.
 
 1. `HOME` e' `/root`, quindi la config finisce in `/root/.config/namzero`: una
    copia nuova dalla factory, con `device: hw:XTONE`. Il motore apre un device
@@ -358,21 +358,32 @@ da root succedono tre cose sbagliate insieme.
    suono.
 2. `XDG_RUNTIME_DIR` e il bus di sessione non portano a PulseAudio/PipeWire
    dell'utente: anche un device `default` puo' non aprirsi.
-3. gli avvisi at-spi/dconf qui sopra.
+3. si scrivono file di proprieta' di root nella home sbagliata, e gli avvisi
+   at-spi/dconf qui sopra sporcano il log.
 
-Comportamento attuale del launcher:
+Per questo **entrambi i binari rifiutano di partire come root**, con un
+messaggio che spiega il perche' e come rimediare:
 
-- avviato con `sudo` → **torna all'utente** che ha lanciato il comando
-  (`SUDO_USER`) con `setuid`, sistemando `HOME`, `XDG_*`, `XAUTHORITY` e
-  `DBUS_SESSION_BUS_ADDRESS`. Stesso processo, nessun rilancio: config e audio
-  sono quelli della tua sessione.
-- avviato da una shell di root vera (senza `SUDO_USER`) → esce con un
-  messaggio che spiega perche', invece di aprire una finestra muta.
-- `NAMZERO_ALLOW_ROOT=1` forza comunque l'avvio da root, per diagnostica.
+```
+$ sudo namzero-lite-gui
+namzero-lite-gui: non va avviata come root.
+
+Togli il sudo: e' sufficiente
+  namzero-lite-gui
+...
+
+$ sudo /opt/namzero-lite/namzero-lite
+errore: namzero-lite non va eseguito come root.
+...
+```
+
+Non c'e' una variabile per forzare l'avvio da root: non e' una limitazione da
+aggirare, e' un uso sbagliato. `--help` resta disponibile anche da root, per
+non dover togliere `sudo` solo per leggere l'uso.
 
 Non serve `sudo` per suonare: le capability realtime sono gia' sul binario
-(`setcap` nel postinst). Per farla partire senza login, la modalita' giusta e'
-`service` con systemd.
+(`setcap` nel postinst). Il servizio systemd gira con `User=namzero`, quindi
+non tocca questo controllo: e' il modo giusto per farlo partire senza login.
 
 ### "Non si sente nulla" senza nessun errore
 
