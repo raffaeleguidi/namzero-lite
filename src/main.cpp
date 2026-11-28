@@ -1557,17 +1557,28 @@ int main(int argc, char** argv) {
     const bool has_amp = cfg.amp_on && !cfg.amp_file.empty();
     if (has_amp) {
         auto amp = std::make_unique<namzero::NamSlot>();
-        amp_ptr = amp.get();
         if (!amp->load(cfg.amp_file, cfg.amp_slim, err)) {
-            std::fprintf(stderr, "amp: %s\n", err.c_str());
-            return 1;
+            // Un modello assente non deve fermare il motore. Uscire con errore
+            // lasciava la web UI senza socket di controllo: finestra aperta,
+            // controlli muti, e nessun indizio che il problema fosse un file
+            // mancante. Si prosegue con lo slot in bypass: la catena resta
+            // usabile e la UI puo' caricare il modello o cambiare preset.
+            std::fprintf(stderr,
+                         "amp: %s\n"
+                         "     lo slot ampli e' in BYPASS: carica il modello "
+                         "(Impostazioni > File) o\n"
+                         "     scegli un preset il cui modello esista.\n",
+                         err.c_str());
+            chain.add(std::make_unique<namzero::GainSlot>(0.0f));
+        } else {
+            amp_ptr = amp.get();
+            amp->set_trim_db(cfg.amp_trim_db);
+            std::printf("amp: %s | slim %.2f%s | gain modello %.2f | trim %+.1f dB\n",
+                        cfg.amp_file.c_str(), cfg.amp_slim,
+                        amp->slimmable() ? "" : " (non slimmable)", amp->model_gain(),
+                        cfg.amp_trim_db);
+            chain.add(std::move(amp));
         }
-        amp->set_trim_db(cfg.amp_trim_db);
-        std::printf("amp: %s | slim %.2f%s | gain modello %.2f | trim %+.1f dB\n",
-                    cfg.amp_file.c_str(), cfg.amp_slim,
-                    amp->slimmable() ? "" : " (non slimmable)", amp->model_gain(),
-                    cfg.amp_trim_db);
-        chain.add(std::move(amp));
     } else {
         chain.add(std::make_unique<namzero::GainSlot>(0.0f));
     }
@@ -1580,12 +1591,18 @@ int main(int argc, char** argv) {
         auto ir = std::make_unique<namzero::IrSlot>();
         ir_ptr = ir.get();
         if (!ir->load(cfg.ir_file, cfg.ir_taps, err)) {
-            std::fprintf(stderr, "IR: %s\n", err.c_str());
-            return 1;
+            // Stesso criterio del modello ampli: si avvisa e si va avanti senza
+            // IR, invece di far morire il motore per un file mancante.
+            std::fprintf(stderr,
+                         "IR: %s\n"
+                         "     lo slot IR e' disattivato per questo preset.\n",
+                         err.c_str());
+            i_ir = kNoSlot;
+        } else {
+            std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz)\n", cfg.ir_file.c_str(),
+                        ir->taps(), static_cast<double>(ir->taps()) * 1000.0 / 48000.0);
+            chain.add(std::move(ir));
         }
-        std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz)\n", cfg.ir_file.c_str(),
-                    ir->taps(), static_cast<double>(ir->taps()) * 1000.0 / 48000.0);
-        chain.add(std::move(ir));
     }
 
     if (!mod_pre_amp) add_mod();
@@ -1897,11 +1914,37 @@ int main(int argc, char** argv) {
 
     namzero::ControlSocket ctl;
     {
-        std::string cerr_;
-        if (ctl.listen("/tmp/namzero-lite-ctl.sock", cerr_)) {
-            std::printf("ctl: %s (JSON per la UI)\n", "/tmp/namzero-lite-ctl.sock");
+        // Path per-utente. Il nome fisso in /tmp non e' sicuro: /tmp ha lo
+        // sticky bit, quindi un residuo di un'altra esecuzione appartenente a
+        // un ALTRO utente (tipico: la GUI lanciata una volta con sudo) non e'
+        // cancellabile dal processo corrente. Il bind falliva con EADDRINUSE e
+        // il motore proseguiva senza socket: la web UI non poteva piu' leggere
+        // lo stato ne' cambiare preset, mentre audio e MIDI funzionavano. Il
+        // sintomo era "la GUI non si collega", che non faceva pensare a /tmp.
+        //
+        // Con l'uid nel nome ogni utente ha la sua socket e i residui altrui
+        // non bloccano nulla. La web UI calcola lo stesso nome (server.py).
+        // NAMZERO_CTL_SOCKET permette di fissarlo (serve ai test).
+        std::string ctl_path;
+        if (const char* env = std::getenv("NAMZERO_CTL_SOCKET");
+            env != nullptr && env[0] != '\0') {
+            ctl_path = env;
         } else {
-            std::fprintf(stderr, "ctl: %s (si prosegue senza)\n", cerr_.c_str());
+            ctl_path = "/tmp/namzero-lite-ctl." + std::to_string(::getuid()) + ".sock";
+        }
+        std::string cerr_;
+        if (ctl.listen(ctl_path, cerr_)) {
+            std::printf("ctl: %s (JSON per la UI)\n", ctl_path.c_str());
+        } else {
+            // Non e' un errore da poco: senza questa socket la web UI mostra i
+            // controlli ma non possono funzionare. Va detto, non nascosto.
+            std::fprintf(stderr,
+                         "ctl: %s\n"
+                         "     la web UI NON potra' leggere lo stato ne' cambiare "
+                         "preset.\n"
+                         "     se il file esiste ed e' di un altro utente: "
+                         "rm -f %s\n",
+                         cerr_.c_str(), ctl_path.c_str());
         }
     }
 
@@ -2803,7 +2846,13 @@ int main(int argc, char** argv) {
                 else if (key == "high_hz") { cfg.filter_high_hz = v; filter_ptr->set_wah_high_hz(static_cast<float>(v)); }
                 else if (key == "position") { cfg.filter_position = v; filter_ptr->set_position(static_cast<float>(v)); }
             } else if (slot == "amp") {
-                if (key == "trim") { cfg.amp_trim_db = v; amp_ptr->set_trim_db(v); }
+                // amp_ptr e' null quando il modello non si e' caricato (slot in
+                // bypass): il trim va comunque salvato nella config, ma non c'e'
+                // uno slot a cui applicarlo.
+                if (key == "trim") {
+                    cfg.amp_trim_db = v;
+                    if (amp_ptr != nullptr) amp_ptr->set_trim_db(v);
+                }
             } else if (slot == "delay") {
                 if (key == "time") { cfg.delay_time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
                 else if (key == "feedback") { cfg.delay_feedback = v; delay_slot->set_feedback(static_cast<float>(v)); }

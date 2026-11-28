@@ -50,7 +50,8 @@ import time
 import urllib.error
 import urllib.request
 
-CTL = "/tmp/namzero-lite-ctl.sock"
+CTL = (os.environ.get("NAMZERO_CTL_SOCKET")
+       or "/tmp/namzero-lite-ctl.%d.sock" % os.getuid())
 BLE = "/tmp/namzero-lite-ble.sock"
 WEB = "http://127.0.0.1:8080/api/state"
 

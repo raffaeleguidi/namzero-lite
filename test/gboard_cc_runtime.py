@@ -33,7 +33,8 @@ import subprocess
 import sys
 import time
 
-CTL = "/tmp/namzero-lite-ctl.sock"
+CTL = (os.environ.get("NAMZERO_CTL_SOCKET")
+       or "/tmp/namzero-lite-ctl.%d.sock" % os.getuid())
 BLE = "/tmp/namzero-lite-ble.sock"
 
 MOD_TYPES = ["tremolo", "univibe", "flanger", "phaser"]

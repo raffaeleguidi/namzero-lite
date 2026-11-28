@@ -29,7 +29,12 @@ import urllib.request
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.environ.get("NAMZERO_ROOT") or APP
 WEB = os.path.join(APP, "web")
-CTL = "/tmp/namzero-lite-ctl.sock"
+# Socket di controllo del motore. Nome per-utente: in /tmp c'e' lo sticky
+# bit, quindi un residuo di un'altra esecuzione di un ALTRO utente (tipico: la
+# GUI lanciata una volta con sudo) non e' cancellabile e il motore non riusciva
+# a fare il bind. Il nome deve combaciare con quello di src/main.cpp.
+CTL = (os.environ.get("NAMZERO_CTL_SOCKET")
+       or "/tmp/namzero-lite-ctl.%d.sock" % os.getuid())
 # Config viva delle opzioni globali (slot, gate, eq, tuner, audio). L'override
 # da ambiente serve solo ai test: in produzione resta config/presets.json.
 PRESETS_CFG = (os.environ.get("NAMZERO_PRESETS_CONFIG")

@@ -645,6 +645,14 @@ class Launcher:
 
     # ── attesa della porta ────────────────────────────────────────────────
 
+    def _log_tail(self, lines: int = 12) -> str:
+        """Ultime righe del log: la pagina di errore mostra la causa vera."""
+        try:
+            with open(self.log_path, "r", encoding="utf-8", errors="replace") as fh:
+                return "".join(fh.readlines()[-lines:]).strip()
+        except OSError:
+            return ""
+
     def _poll_ready(self) -> bool:
         if self._shutting_down:
             return GLib.SOURCE_REMOVE
@@ -657,13 +665,23 @@ class Launcher:
             # nulla, il log dice gia' perche'.
             self._show_error("il web server \u00e8 uscito subito dopo l'avvio")
             return GLib.SOURCE_REMOVE
+        # Motore uscito: NON e' la modalita' offline (in quel caso il motore
+        # resta vivo di proposito). Un motore morto rende la UI inutile, quindi
+        # va detto subito invece di caricare una pagina di controlli che non
+        # funzionano. Caso tipico: un modello .nam mancante nel preset attivo.
+        if self.engine is not None and self.engine.poll() is not None:
+            code = self.engine.returncode
+            tail = self._log_tail()
+            self._show_error(
+                "il motore \u00e8 uscito con codice %s. La UI non pu\u00f2 \n"
+                "funzionare senza di lui: i controlli resterebbero muti.\n\n"
+                "Ultime righe del log:\n%s" % (code, tail)
+            )
+            return GLib.SOURCE_REMOVE
         if port_is_open(self.port):
             self.view.load_uri(self.url)
             self._note("web UI pronta su %s" % self.url)
             return GLib.SOURCE_REMOVE
-        # Un motore uscito NON e' un errore: puo' essere la modalita' offline
-        # (device audio assente) o un secondo motore che ha perso il lock.
-        # La web UI funziona lo stesso, quindi si continua ad aspettare.
         if time.monotonic() >= self._wait_deadline:
             self._show_error(
                 "la web UI non ha risposto entro %d s" % int(WAIT_TIMEOUT_S)
