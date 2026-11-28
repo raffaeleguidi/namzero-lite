@@ -25,6 +25,14 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 #spinner .ring { width:64px; height:64px; border:5px solid rgba(255,255,255,.15); border-top-color:#4fd1c5; border-radius:50%; animation:spinner-spin .8s linear infinite; }
 @keyframes spinner-spin { to { transform:rotate(360deg); } }
 #statustext { color:#fff; font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* Audio non attivo: barra persistente, non un toast. Il motore in modalita'
+   offline resta vivo e la UI funziona, quindi senza questo avviso il sintomo
+   e' solo "non si sente nulla" e non c'e' modo di capire perche'. */
+#aubar { display:flex; align-items:center; gap:10px; padding:8px 16px; background:#4a1d1d; border-bottom:1px solid #b03a3a; color:#ffd9d9; font-size:13px; line-height:1.35; }
+#aubar.hidden { display:none; }
+#aubar b { color:#fff; }
+#aubar code { background:rgba(0,0,0,.35); padding:1px 5px; border-radius:4px; font-size:12px; overflow-wrap:anywhere; }
+#aubar a { color:#fff; text-decoration:underline; white-space:nowrap; margin-left:auto; }
 main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-width:100%; align-items:flex-start; justify-content:center; justify-content: safe center; }
 .pedal { background:var(--card); border:1px solid rgba(0,0,0,.18); border-radius:12px; padding:10px; width:190px; flex:0 0 auto; color:#16181d; box-shadow:0 2px 10px rgba(0,0,0,.35); }
 .pedal h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; margin:0 0 8px; color:#16181d; display:flex; justify-content:space-between; align-items:center; }
@@ -213,6 +221,7 @@ main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-w
     </div>
   </div>
 </header>
+<div id="aubar" class="hidden" role="status" aria-live="polite"></div>
 <main id="board"></main>
 <div id="spinner" class="hidden"><div class="ring"></div></div>
 <div id="tuner-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tuner-title">
@@ -545,7 +554,43 @@ undoBtn.onclick = () => {
   undoBtn.disabled = undoStack.length === 0;
   if (inv) send(inv, false);
 };
+// Barra "audio non attivo". Il motore in modalita' offline resta vivo e la UI
+// continua a funzionare: senza questo avviso l'unico sintomo e' che non si
+// sente nulla, e sembra un problema della web UI invece che del device audio.
+// Si mostra solo quando lo stato dice `open: false`; quando l'audio torna su
+// (dopo Applica in Impostazioni) sparisce da sola, senza ricaricare la pagina.
+let audioBarKey = "";
+function renderAudioBar(st) {
+  const bar = document.getElementById("aubar");
+  if (!bar) return;
+  const a = st && st.audio;
+  if (!a || a.open !== false) {
+    if (!bar.classList.contains("hidden")) bar.classList.add("hidden");
+    audioBarKey = "";
+    return;
+  }
+  const dev = a.config_device || a.device || "?";
+  const err = (a.error || "nessun dettaglio").slice(0, 200);
+  // Ricostruire il DOM a ogni snapshot (SSE ~ogni cambiamento) farebbe
+  // lampeggiare il link: si riscrive solo se il testo e' cambiato.
+  const key = dev + "|" + err;
+  if (key === audioBarKey) {
+    bar.classList.remove("hidden");
+    return;
+  }
+  audioBarKey = key;
+  bar.textContent = "";
+  bar.append(el("b", {textContent: "Audio non attivo"}));
+  bar.append(" — device ");
+  bar.append(el("code", {textContent: dev}));
+  bar.append(" non si apre: ");
+  bar.append(el("code", {textContent: err}));
+  bar.append(". Motore in modalità offline: la UI funziona, l'audio no.");
+  bar.append(el("a", {href: "settings.html", textContent: "Scegli l'interfaccia audio →"}));
+  bar.classList.remove("hidden");
+}
 function render(st, fromPoll = false) {
+  renderAudioBar(st);
   if (spinnerEl) {
     if (pendingSlot !== null) {
       // Il caricamento e' finito solo quando slot E nome preset sono nuovi.

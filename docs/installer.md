@@ -337,19 +337,57 @@ curl -s http://127.0.0.1:8080/api/ping  # e' nostro?
 tail -n 40 ~/.local/state/namzero/namzero-lite-gui.log
 ```
 
-### Avvisi at-spi e dconf
+### Avvisi at-spi e dconf, e l'avvio con `sudo`
 
 ```
 couldn't connect to accessibility bus ... /root/.cache/at-spi/bus_0: Permission denied
 /etc/dconf/db/site: No such file or directory
 ```
 
-Non sono errori di namzero-lite e non impediscono il funzionamento: sono
-avvisi di GTK quando l'app gira **come root** o fuori da una sessione desktop
-completa. Il percorso `/root/...` e' l'indizio: la GUI sta girando come root,
-quindi config e log finiscono in `/root` invece che nella tua home. Avviala
-come utente normale dal menu applicazioni (il launcher lo segnala anche nel
-log, con `ATTENZIONE: la GUI gira come root`).
+Non sono errori di namzero-lite: sono avvisi di GTK quando l'app gira fuori
+da una sessione desktop completa. Il percorso `/root/...` e' l'indizio che
+conta: la GUI stava girando **come root**.
+
+Avviare la GUI con `sudo` non funziona, e non e' un caso limite da aggirare:
+da root succedono tre cose sbagliate insieme.
+
+1. `HOME` e' `/root`, quindi la config finisce in `/root/.config/namzero`: una
+   copia nuova dalla factory, con `device: hw:XTONE`. Il motore apre un device
+   diverso da quello che hai configurato tu e, se non c'e', resta in
+   **modalita' offline**: finestra normale, preset che cambiano, ma nessun
+   suono.
+2. `XDG_RUNTIME_DIR` e il bus di sessione non portano a PulseAudio/PipeWire
+   dell'utente: anche un device `default` puo' non aprirsi.
+3. gli avvisi at-spi/dconf qui sopra.
+
+Comportamento attuale del launcher:
+
+- avviato con `sudo` → **torna all'utente** che ha lanciato il comando
+  (`SUDO_USER`) con `setuid`, sistemando `HOME`, `XDG_*`, `XAUTHORITY` e
+  `DBUS_SESSION_BUS_ADDRESS`. Stesso processo, nessun rilancio: config e audio
+  sono quelli della tua sessione.
+- avviato da una shell di root vera (senza `SUDO_USER`) → esce con un
+  messaggio che spiega perche', invece di aprire una finestra muta.
+- `NAMZERO_ALLOW_ROOT=1` forza comunque l'avvio da root, per diagnostica.
+
+Non serve `sudo` per suonare: le capability realtime sono gia' sul binario
+(`setcap` nel postinst). Per farla partire senza login, la modalita' giusta e'
+`service` con systemd.
+
+### "Non si sente nulla" senza nessun errore
+
+Se la finestra funziona e i preset cambiano ma l'audio tace, il motore e' in
+modalita' offline. Dall'0.1.2 la web UI lo dice con una **barra rossa** in cima
+alla pagina, con il device che ha fallito e il motivo (es.
+`hw:XTONE: capture: No such device`), piu' un link a *Impostazioni >
+Interfaccia audio*. La barra sparisce da sola appena l'audio torna su.
+
+Per la diagnosi da terminale:
+
+```bash
+curl -s http://127.0.0.1:8080/api/state | python3 -m json.tool | grep -A6 audio
+grep -iE "apertura|nessun device" ~/.local/state/namzero/namzero-lite-gui.log
+```
 
 ## Limiti noti / fase 2
 
