@@ -17,13 +17,17 @@
 #   ./scripts/build-deb.sh                       # arch dell'host (amd64 sul laptop)
 #   ./scripts/build-deb.sh 0.2.0                 # versione esplicita
 #   ARCH=arm64 ./scripts/build-deb.sh            # .deb per il Pi
+#   ARCH=arm64 EMULATED=1 ./scripts/build-deb.sh # arm64 con ctest (lento)
 #   ARCH=arm64 NAM_DIR=~/nam ./scripts/build-deb.sh
 #
-# Il binario viene compilato in un container della stessa architettura del
-# pacchetto: amd64 su ubuntu:24.04 (nativo su un host x86_64), arm64 su
-# debian:bookworm (nativo su Apple Silicon, qemu altrove). Per arm64, se
-# build-arm64/namzero-lite esiste gia' e non si chiede una ricompilazione, si
-# riusa (e' quello prodotto da scripts/cross-build.sh).
+# Il binario viene compilato in un container, senza dipendenze sull'host:
+#   amd64  -> ubuntu:24.04 nativo (veloce)
+#   arm64  -> cross-compilazione con g++-aarch64 in un container x86_64
+#             (~2 minuti; EMULATED=1 usa invece il container arm64 via qemu,
+#             ~40 minuti, unico modo per eseguire ctest in aarch64)
+# Il pacchetto viene poi creato con dpkg-deb nell'immagine di destinazione.
+# Per arm64, se build-arm64/namzero-lite esiste gia' e non si chiede una
+# ricompilazione, si riusa (anche quello prodotto da scripts/cross-build.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
@@ -72,16 +76,68 @@ fi
 
 # ── binario ────────────────────────────────────────────────────────────────
 # SKIP_BUILD=1 usa quello che c'e' gia' in $BUILD_DIR (utile per ripacchettare
-# senza ricompilare). Su arm64, se manca, si passa dal cross-build storico.
+# senza ricompilare); FORCE_BUILD=1 ricompila anche se il binario c'e'.
+#
+# arm64: per default si CROSS-COMPILA. Il container emulato da qemu impiega
+# ~40 minuti per questo progetto, il cross con g++-aarch64 circa 2: stesso
+# risultato, perche' il codice e' scalare (nessuna intrinsics NEON) e il
+# toolchain usa glibc/libasound del sysroot bookworm, come l'immagine di
+# destinazione. EMULATED=1 torna al percorso emulato, che ha l'unico vantaggio
+# di poter eseguire ctest in un ambiente aarch64.
+cross_build_arm64() {
+  local image="namzero-cross-arm64"
+  local bdir="$BUILD_DIR/cross"
+  # Come scripts/cross-build.sh: la config di Docker nel repo e builder
+  # classico, che non passa da buildx.
+  export DOCKER_CONFIG="${DOCKER_CONFIG:-$REPO/.docker}"
+  export DOCKER_BUILDKIT=0
+
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "   costruisco l'immagine $image (una volta sola)"
+    docker build -q -f docker/cross-arm64.dockerfile -t "$image" docker >/dev/null \
+      || { echo "errore: build dell'immagine $image fallita" >&2; return 1; }
+  fi
+
+  # NAM_DIR opzionale, come nel percorso emulato: senza il core NAM lo slot
+  # ampli resta disabilitato.
+  local mounts=()
+  local nam_arg=""
+  if [ -n "${NAM_DIR:-}" ] && [ -d "${NAM_DIR}" ]; then
+    mounts=(-v "$(cd "$NAM_DIR" && pwd):/nam:ro")
+    nam_arg="-DNAM_DIR=/nam"
+  elif [ -d "$REPO/.nam" ]; then
+    mounts=(-v "$REPO/.nam:/nam:ro")
+    nam_arg="-DNAM_DIR=/nam"
+  fi
+
+  # Directory di build separata da $BUILD_DIR: il CMakeCache del percorso
+  # emulato punta a un altro compilatore, e mischiarli rompe cmake.
+  docker run --rm -v "$REPO":/src "${mounts[@]}" -w /src "$image" bash -c "
+    set -e
+    cmake -S . -B $bdir -DCMAKE_BUILD_TYPE=Release \\
+      -DCMAKE_TOOLCHAIN_FILE=/src/docker/aarch64-toolchain.cmake $nam_arg \\
+      >/tmp/cfg.log 2>&1 || { tail -30 /tmp/cfg.log; exit 1; }
+    cmake --build $bdir -j\"\$(nproc)\" >/tmp/build.log 2>&1 \\
+      || { tail -40 /tmp/build.log; exit 1; }
+    echo '   build ok (cross aarch64)'
+  " || return 1
+
+  install -m 0755 "$bdir/namzero-lite" "$BIN"
+}
+
 if [ "${SKIP_BUILD:-0}" = "1" ] && [ -x "$BIN" ]; then
   echo "== SKIP_BUILD=1: uso $BIN"
 elif [ -x "$BIN" ] && [ "${FORCE_BUILD:-0}" != "1" ]; then
   echo "== $BIN gia' presente (FORCE_BUILD=1 per ricompilare)"
-elif [ "$ARCH" = "arm64" ] && [ ! -x "$BIN" ]; then
-  echo "== $BIN assente: avvio la cross-build"
-  ./scripts/cross-build.sh
+elif [ "$ARCH" = "arm64" ] && [ "${EMULATED:-0}" != "1" ]; then
+  echo "== cross-compilo arm64 (container x86_64 con g++-aarch64)"
+  cross_build_arm64 || { echo "errore: cross build fallita" >&2; exit 1; }
+  # Il binario aarch64 non e' eseguibile sull'host: i test restano al percorso
+  # amd64, che usa lo stesso codice. Per averli anche qui: EMULATED=1.
+  echo "   nota: ctest non eseguito (aarch64 non eseguibile sull'host);"
+  echo "         per la verifica completa: EMULATED=1 $0"
 else
-  echo "== compilo il motore in container $BASE_IMAGE ($ARCH)"
+  echo "== compilo il motore in container $BASE_IMAGE ($ARCH$([ "${EMULATED:-0}" = "1" ] && echo ', emulato'))"
   # NAM_DIR opzionale: se c'e' un checkout del core NAM lo si monta in /nam,
   # cosi' lo slot ampli resta abilitato anche nel pacchetto.
   NAM_MOUNT=()

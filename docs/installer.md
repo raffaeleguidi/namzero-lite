@@ -160,27 +160,44 @@ gli esempi del repo (`Casa-Esempio`, client id `...ESEMPIO...`).
 
 ## Build
 
-Tutto in container: non serve `dpkg` né ALSA sull'host, e l'architettura del
-pacchetto sceglie l'immagine (Ubuntu 24.04 per amd64, Debian bookworm per
-arm64). Il binario viene ricompilato con `cmake` e la suite `ctest` gira prima
-di impacchettare: un test rosso ferma la build.
+Tutto in container: non serve `dpkg` né ALSA sull'host. Il binario viene
+ricompilato con `cmake` (o riusato) prima di impacchettare.
+
+Come viene compilata ciascuna architettura, e perché:
+
+| Arch | Metodo | Tempo (Mac Intel) | Test |
+|---|---|---|---|
+| `amd64` | container `ubuntu:24.04` nativo | ~1 min | `ctest` eseguito |
+| `arm64` | **cross** con `g++-aarch64` in container x86_64 | ~2 min | non eseguibile sull'host |
+| `arm64` + `EMULATED=1` | container `debian:bookworm` arm64 via qemu | ~40 min | `ctest` eseguito |
+
+Il default per arm64 è il cross. Il codice è scalare (nessuna intrinsics
+NEON) e il toolchain usa glibc e libasound del sysroot bookworm, cioè le
+stesse librerie dell'immagine di destinazione: il binario prodotto è
+equivalente a quello emulato. Il percorso emulato resta disponibile per
+quando servono i test in aarch64.
 
 ```bash
 ./scripts/build-deb.sh                    # amd64 (default, host x86_64)
-ARCH=arm64 ./scripts/build-deb.sh         # arm64 per il Pi
+ARCH=arm64 ./scripts/build-deb.sh         # arm64 cross, ~2 min
+ARCH=arm64 EMULATED=1 ./scripts/build-deb.sh   # arm64 con ctest, ~40 min
 ./scripts/build-deb.sh 0.2.0              # versione esplicita
 FORCE_BUILD=1 ./scripts/build-deb.sh      # ricompila anche se il binario c'e'
 SKIP_BUILD=1 ./scripts/build-deb.sh       # ripacchetta senza ricompilare
 NAM_DIR=~/nam ./scripts/build-deb.sh      # abilita lo slot amp (core NAM)
 ```
 
-Su arm64, se `build-arm64/namzero-lite` manca, lo script chiama
-`scripts/cross-build.sh` come prima. Su Mac x86_64 il container arm64 gira via
-qemu (lento); amd64 è nativo.
+Nota su qemu: `docker run --platform linux/arm64` su un host x86_64 non è
+errore, ma il container viene eseguito in emulazione, non nativamente. È il
+motivo per cui il cross conviene.
+
+Il cross produce un binario legato alla glibc di bookworm: va bene per
+Raspberry Pi OS bookworm e successivi, ma non partirebbe su release
+precedenti. Accettato come compromesso.
 
 Lo script:
 
-1. compila (o riusa) `build-<arch>/namzero-lite` ed esegue `ctest`;
+1. compila (o riusa) `build-<arch>/namzero-lite` e, dove eseguibile, `ctest`;
 2. crea la staging in `build-deb/root` (layout della tabella sopra);
 3. genera `DEBIAN/control`, `conffiles`, `templates` e i maintainer script;
 4. chiama `dpkg-deb --root-owner-group --build` nell'immagine della
