@@ -777,6 +777,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
+        if path == "/api/ping":
+            # Identita' del servizio: serve al launcher per non scambiare per
+            # proprio un altro processo che occupa la stessa porta. Il campo
+            # "root" distingue anche due istanze nostre con dati diversi
+            # (es. un vecchio web server rimasto attivo come root in /root).
+            self._json({"app": "namzero-lite", "pid": os.getpid(),
+                        "root": os.path.realpath(ROOT)})
+            return
         if path == "/api/presets/download":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             name = _preset_filename(q.get("name", [""])[0])

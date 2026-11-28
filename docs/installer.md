@@ -300,6 +300,57 @@ attivo ma senza `wlan0`: non fa danni e non entra in restart loop.
 - **postrm**: su `purge` rimuove sudoers, drop-in, `/var/lib/namzero`,
   `/etc/namzero`, venv e upload; su `remove` conserva config e dati.
 
+## Problemi comuni
+
+### La finestra si apre ma la UI non "si connette": niente preset, niente accordatore
+
+Sintomo tipico: audio e MIDI funzionano, ma nella finestra i preset non
+cambiano e l'accordatore resta fermo. Il motore e la web UI sono **due
+processi separati**: se la UI mostrata non e' la nostra, il motore continua a
+suonare da solo e sembra che "la web non si connetta".
+
+La causa vista sul campo: **qualcosa d'altro occupava la porta 8080** (un
+container, un altro server di sviluppo, un'istanza rimasta attiva). La vecchia
+versione del launcher si limitava a verificare che la porta fosse *aperta* e si
+collegava a quel processo, mostrandone la pagina.
+
+Dal launcher attuale la porta viene verificata per **identita'**:
+`GET /api/ping` deve rispondere
+`{"app": "namzero-lite", "root": "<root dati>"}`.
+
+| Cosa c'e' sulla porta | Comportamento |
+|---|---|
+| namzero-lite con la stessa root dati | riusa quel server (niente doppioni) |
+| namzero-lite con dati diversi | passa alla porta successiva libera |
+| qualunque altro servizio | passa alla porta successiva libera |
+| porta libera | la usa |
+| tutte occupate da 8080 a 8100 | pagina di errore con spiegazione |
+
+La porta scelta e' nel log della GUI (`launcher: uso la porta N`) e nella
+pagina di errore. Si puo' forzare con `namzero-lite-gui --port 9000`.
+
+Diagnosi rapida:
+
+```bash
+ss -ltnp | grep 8080                    # chi occupa la porta
+curl -s http://127.0.0.1:8080/api/ping  # e' nostro?
+tail -n 40 ~/.local/state/namzero/namzero-lite-gui.log
+```
+
+### Avvisi at-spi e dconf
+
+```
+couldn't connect to accessibility bus ... /root/.cache/at-spi/bus_0: Permission denied
+/etc/dconf/db/site: No such file or directory
+```
+
+Non sono errori di namzero-lite e non impediscono il funzionamento: sono
+avvisi di GTK quando l'app gira **come root** o fuori da una sessione desktop
+completa. Il percorso `/root/...` e' l'indizio: la GUI sta girando come root,
+quindi config e log finiscono in `/root` invece che nella tua home. Avviala
+come utente normale dal menu applicazioni (il launcher lo segnala anche nel
+log, con `ATTENZIONE: la GUI gira come root`).
+
 ## Limiti noti / fase 2
 
 - Non c'è ancora un repository APT (`dists/`): l'upgrade è `apt install

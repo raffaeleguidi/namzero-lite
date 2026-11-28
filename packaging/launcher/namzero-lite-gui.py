@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import html
+import json
 import os
 import shutil
 import signal
@@ -42,6 +43,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 # ── posizioni nel pacchetto ────────────────────────────────────────────────
 
@@ -59,6 +61,8 @@ WAIT_TIMEOUT_S = 10.0
 POLL_MS = 200
 TERM_TIMEOUT_S = 3.0
 KILL_TIMEOUT_S = 1.0
+# Quante porte successive provare se la preferita e' occupata da altri.
+PORT_SCAN = 20
 
 # L'import di gi e' l'unico punto in cui la GUI puo' mancare del tutto: senza
 # pygobject non c'e' nulla da fare, e un traceback non dice all'utente cosa
@@ -203,8 +207,13 @@ def seed_models(data: str) -> int:
 # ── rete e lock del motore ─────────────────────────────────────────────────
 
 
-def resolve_port() -> int:
-    """Porta della web UI: NAMZERO_WEB_PORT, altrimenti 8080 (come server.py)."""
+def resolve_port(forced=None) -> int:
+    """Porta preferita: --port, NAMZERO_WEB_PORT, altrimenti 8080."""
+    if forced is not None:
+        port = int(forced)
+        if not 1 <= port <= 65535:
+            raise ValueError("--port fuori intervallo: %d" % port)
+        return port
     raw = os.environ.get("NAMZERO_WEB_PORT", "").strip()
     if not raw:
         return DEFAULT_PORT
@@ -231,6 +240,29 @@ def port_is_open(port: int) -> bool:
         return False
     finally:
         sock.close()
+
+
+def probe_namzero(port: int):
+    """Identita' del servizio in ascolto, o None se non e' nostro.
+
+    Non basta sapere che la porta e' occupata: se ci risponde qualcos'altro
+    (un container, un altro server di sviluppo) la WebView mostrerebbe la sua
+    pagina e sembrerebbe che la UI "non si connetta", mentre motore e MIDI
+    continuano a funzionare. Si chiede /api/ping, che risponde solo un
+    namzero-lite abbastanza recente: un server vecchio senza l'endpoint viene
+    trattato come estraneo, che e' la scelta prudente.
+    """
+    url = "http://%s:%d/api/ping" % (HOST, port)
+    try:
+        with urllib.request.urlopen(url, timeout=0.6) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read(4096).decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and data.get("app") == "namzero-lite":
+        return data
+    return None
 
 
 def engine_running() -> bool:
@@ -339,7 +371,7 @@ class Launcher:
 
     def __init__(self, args):
         self.args = args
-        self.port = resolve_port()
+        self.port = resolve_port(getattr(args, "port", None))
         self.url = "http://%s:%d/" % (HOST, self.port)
         self.log_path = os.path.join(state_dir(), "namzero-lite-gui.log")
         self.data = ""
@@ -360,9 +392,65 @@ class Launcher:
 
     # ── ciclo di vita ─────────────────────────────────────────────────────
 
+    def _choose_port(self) -> str:
+        """Sceglie la porta per la nostra istanza; "" se tutto ok.
+
+        La sola presenza di un listener non basta: se su 8080 risponde un
+        altro servizio la WebView ne mostra la pagina e sembra che la UI "non
+        si connetta", mentre motore e MIDI continuano a funzionare da soli.
+
+          - namzero-lite con la stessa root dati  -> lo riuso (niente doppioni)
+          - namzero-lite con dati diversi         -> porta successiva
+          - qualunque altra cosa                  -> porta successiva
+          - porta libera                          -> la uso
+        """
+        preferred = self.port
+        info = probe_namzero(preferred)
+        if info is not None:
+            same_root = (os.path.realpath(info.get("root") or "")
+                         == os.path.realpath(self.data))
+            if same_root:
+                self.web_external = True
+                self._note(
+                    "porta %d: web server namzero gia' attivo sugli stessi "
+                    "dati (pid %s), lo riuso" % (preferred, info.get("pid"))
+                )
+                return ""
+            self._note(
+                "porta %d: c'e' un namzero-lite con dati diversi (%s): "
+                "ne avvio uno mio altrove" % (preferred, info.get("root"))
+            )
+        elif port_is_open(preferred):
+            self._note(
+                "porta %d occupata da un servizio che non e' namzero-lite: "
+                "cerco una porta libera" % preferred
+            )
+        else:
+            return ""
+
+        for cand in range(preferred + 1, min(preferred + 1 + PORT_SCAN, 65536)):
+            if not port_is_open(cand):
+                self.port = cand
+                self.url = "http://%s:%d/" % (HOST, cand)
+                self._note("uso la porta %d" % cand)
+                return ""
+        return (
+            "le porte da %d a %d sono tutte occupate: liberane una o "
+            "avvia con --port N"
+            % (preferred, min(preferred + PORT_SCAN, 65535))
+        )
+
     def run(self) -> None:
         os.makedirs(state_dir(), exist_ok=True)
         self._note("avvio: porta %d, log %s" % (self.port, self.log_path))
+        if os.geteuid() == 0:
+            # Non e' un errore, ma e' quasi sempre un errore dell'utente:
+            # config e log finiscono in /root e gli avvisi di at-spi/dconf
+            # riempiono il log. Meglio dirlo che lasciarlo dedurre.
+            self._note(
+                "ATTENZIONE: la GUI gira come root; config e dati finiscono "
+                "in /root. Avviala come utente normale."
+            )
 
         cfg, seeded = ensure_config()
         if seeded:
@@ -385,15 +473,20 @@ class Launcher:
         # mezzo all'avvio deve comunque chiudere quello che e' gia' partito.
         self._install_signal_handlers()
 
-        if port_is_open(self.port):
-            # Un web server risponde gia' (servizio systemd o un'altra GUI):
-            # avviarne un secondo fallirebbe sul bind e mostrerebbe una UI
-            # identica, quindi ci si collega a quello.
-            self.web_external = True
-            self._note(
-                "porta %d gia' in ascolto: uso il web server esistente" % self.port
+        # La porta si sceglie DOPO aver preparato la root dati: il riuso di un
+        # server gia' attivo dipende dal fatto che serva gli stessi dati.
+        port_err = self._choose_port()
+        if port_err:
+            self._note("ERRORE: " + port_err)
+            self.view.load_html(
+                error_html(self.port, self.log_path, port_err,
+                           "non avviato", False),
+                "file:///",
             )
-        else:
+            Gtk.main()
+            return
+
+        if not self.web_external:
             self._start_web()
 
         if self.args.no_engine:
@@ -662,6 +755,14 @@ def parse_args(argv=None):
         "--debug",
         action="store_true",
         help="log dettagliato su stderr e console WebKit abilitata",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        metavar="N",
+        help="porta preferita della web UI (default 8080, poi la prima "
+        "libera fra le successive)",
     )
     return parser.parse_args(argv)
 
