@@ -380,6 +380,25 @@ Il flusso è pensato per la UI: `EventSource` è il canale principale, il pollin
 - **Uso da terminale**: `curl -N http://127.0.0.1:8080/api/events` stampa gli
   eventi in tempo reale (Ctrl-C per uscire).
 
+## Tema scuro e combo `<select>`
+
+La UI è scura (sfondo `#15171c`). Le tendine mostravano testo bianco su sfondo
+bianco in WebKitGTK: il popup di un `<select>` **non è HTML**, lo disegna GTK
+con il widget nativo del tema di sistema, quindi le regole CSS su `option` non
+lo raggiungono (servono solo in un browser).
+
+Due meccanismi, applicati entrambi:
+
+1. `color-scheme: dark` su `:root` in entrambe le pagine: è il segnale
+   standard che fa usare a WebKit la variante scura dei controlli di form;
+2. `gtk-application-prefer-dark-theme = True` nel launcher: agisce su **tutti**
+   i widget GTK, popup compreso, indipendentemente dal CSS e dal tema scelto
+   dall'utente sul desktop.
+
+In più `select { -webkit-appearance: none }` con una freccia disegnata in CSS:
+la parte chiusa del controllo è HTML e quindi resta coerente col tema scuro
+anche se il tema di sistema è chiaro.
+
 ## TONE3000: redirect_uri
 
 Il flusso è OAuth con PKCE: `GET /t3k/start` rimanda il browser a TONE3000, che

@@ -356,12 +356,14 @@ l'alias `autostart_threshold_db`).
 
 La web UI ha tre controlli accanto alla combo dei preset:
 
-- **Scarica** — salva il preset selezionato come file `<nome>.json`
+- **Esporta** — salva il preset selezionato come file `<nome>.json`
   (`GET /api/presets/download?name=<nome>`). Il file e' esattamente quello in
   `config/presets/`, quindi e' leggibile e modificabile a mano.
-- **slot** — la tendina a fianco sceglie *dove* mettere il preset caricato
-  (`0..9`, oppure "solo file"). Il default e' il primo slot libero.
-- **Carica** — legge un `.json` dal disco e lo scrive in
+- **tendina "in slot N"** — sta *prima* del bottone e dice dove finira' il
+  preset importato (`0..9`, oppure "solo file (fuori lista)"). Il default e' il
+  primo slot libero. Sta a sinistra perche' e' la destinazione dell'azione che
+  segue, non un'opzione del preset corrente.
+- **Importa** — legge un `.json` dal disco e lo scrive in
   `config/presets/<nome>.json` (`POST /api/presets/upload`, con l'header
   `X-Filename`). Se il nome esiste gia' la UI chiede conferma e ripete la
   richiesta con `?overwrite=1`; senza conferma il server risponde 409.

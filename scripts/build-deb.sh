@@ -232,7 +232,16 @@ fi
 # comunque, ma il preset che li cita avvisa e va avanti.
 mkdir -p "$STAGE/opt/$PKG/models"
 if [ -d models ]; then
-  rsync -a --exclude '.DS_Store' models/ "$STAGE/opt/$PKG/models/"
+  rsync -a --exclude '.DS_Store' --exclude '*.zip' models/ "$STAGE/opt/$PKG/models/"
+  # Gli zip sono archivi scaricati: il .nam che contengono va incluso, altrimenti
+  # il pacchetto dipende da un'estrazione manuale che nessuno ha fatto.
+  # (Nel repo attuale i due zip contengono copie identiche dei .nam gia'
+  # presenti: l'estrazione non aggiunge nulla, ma rende il pacchetto corretto
+  # anche quando gli zip portassero modelli nuovi.)
+  while IFS= read -r -d '' z; do
+    unzip -j -o -q "$z" '*.nam' -d "$STAGE/opt/$PKG/models/" 2>/dev/null || \
+      echo "ATTENZIONE: non riesco a estrarre $z" >&2
+  done < <(find models -name '*.zip' -print0)
 fi
 if ! find "$STAGE/opt/$PKG/models" -type f -name '*.nam' | grep -q .; then
   echo "ATTENZIONE: nessun modello .nam in models/: il pacchetto avra' solo i preset" >&2
@@ -245,9 +254,16 @@ fi
 # Senza questo i preset con IR non suonano: lo slot IR resta spento.
 mkdir -p "$STAGE/opt/$PKG/irs-factory"
 if [ -d irs ]; then
-  # Solo .wav: i .zip del repo sono archivi sorgente, non IR pronte.
+  # Solo .wav sciolti: i .zip sono archivi d'origine, li si estrae qui sotto.
   find irs -maxdepth 1 -type f -name '*.wav' -exec install -m 0644 {} \
     "$STAGE/opt/$PKG/irs-factory/" \;
+  # Ogni .zip di IR contiene piu' varianti (posizione microfono, preamp).
+  # Vanno incluse tutte: sono la scelta che l'utente fa da Impostazioni, e
+  # senza di loro i preset che citano un nome specifico restano senza cassa.
+  while IFS= read -r -d '' z; do
+    unzip -j -o -q "$z" '*.wav' -d "$STAGE/opt/$PKG/irs-factory/" 2>/dev/null || \
+      echo "ATTENZIONE: non riesco a estrarre $z" >&2
+  done < <(find irs -name '*.zip' -print0)
 fi
 ir_count="$(find "$STAGE/opt/$PKG/irs-factory" -name '*.wav' | wc -l | tr -d ' ')"
 if [ "$ir_count" -eq 0 ]; then

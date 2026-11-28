@@ -150,19 +150,29 @@ regola sudoers, nessun drop-in DNS.
 
 ### Modelli e IR
 
-Il pacchetto include **tutti** i file audio presenti nel checkout al momento
-della build, perché senza di loro i preset non suonano:
+Il pacchetto include **tutti** i file audio disponibili al momento della build,
+perché senza di loro i preset non suonano:
 
-- i modelli NAM di `models/` (`*.nam`, ~1.1 MB), copiati in
-  `/opt/namzero-lite/models`;
-- le IR di `irs/` (`*.wav`, ~6 MB), copiate in `/opt/namzero-lite/irs-factory`.
-  `irs/` è un symlink ai dati utente, quindi le IR di fabbrica vivono in una
-  directory separata: `postinst` le copia in `/var/lib/namzero/irs` (modalità
-  servizio) e il launcher in `~/.local/share/namzero/irs` (desktop), solo se la
-  destinazione è vuota, per non sovrascrivere gli upload dell'utente.
+- i modelli NAM di `models/` (`*.nam`), copiati in `/opt/namzero-lite/models`;
+- le IR di `irs/` (`*.wav`, 86 file, ~5,7 MB), copiate in
+  `/opt/namzero-lite/irs-factory`. `irs/` è un symlink ai dati utente, quindi
+  le IR di fabbrica vivono in una directory separata: `postinst` le copia in
+  `/var/lib/namzero/irs` (modalità servizio) e il launcher in
+  `~/.local/share/namzero/irs` (desktop), solo se la destinazione è vuota, per
+  non sovrascrivere gli upload dell'utente.
 
-I `.zip` in `irs/` e `models/` sono archivi sorgente e **non** vengono
-inclusi: solo i `.wav` e i `.nam` pronti all'uso.
+I `.zip` presenti in `models/` e `irs/` sono **estratti durante la build**: i
+`.nam` e i `.wav` che contengono finiscono nel pacchetto insieme agli altri.
+(Nel repo attuale i due zip dei modelli contengono copie dei `.nam` già
+presenti, quindi non aggiungono nulla; gli zip delle IR invece portano 84
+varianti che prima non venivano distribuite.)
+
+> **File mancanti nei preset.** Alcuni preset citano file che non esistono nel
+> repo e che quindi **non possono** essere inclusi: `models/FNDR-BFSR-VB-Edge-
+> WRM2-CAB-FREE.nam` (fenderish, plexi), `irs/celestion.wav`,
+> `irs/ir_lr_vp28.wav`, `irs/ir_lr_cl.wav`. `models/*.nam` e `irs/*.wav` sono
+> in `.gitignore`: se il modello del Fender serve, va messo a mano in `models/`
+> e la build successiva lo include.
 
 Se un preset cita un file che non esiste, il motore **non si ferma**: lo slot
 ampli va in bypass, lo slot IR viene saltato, e la UI mostra l'avviso. Prima

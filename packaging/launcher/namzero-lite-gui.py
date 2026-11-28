@@ -903,6 +903,19 @@ def main(argv=None) -> int:
     GLib.set_prgname("namzero-lite")
     GLib.set_application_name("namzero-lite")
 
+    # Tema scuro per i controlli nativi. I <select> della UI sono widget GTK,
+    # non HTML: il popup lo disegna GTK con il tema di sistema, ignorando il
+    # CSS della pagina. Con un tema chiaro il popup veniva chiaro mentre il
+    # testo restava bianco (CSS), cioe' illeggibile. Questa preferenza fa
+    # usare a GTK la variante scura anche per quei widget. E' la seconda
+    # linea di difesa: la prima e' color-scheme:dark nel CSS delle pagine.
+    try:
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+    except (TypeError, AttributeError) as exc:  # pragma: no cover - dipende dal tema
+        print("namzero-lite-gui: tema scuro non applicato (%s)" % exc, file=sys.stderr)
+
     try:
         launcher = Launcher(args)
     except ValueError as exc:

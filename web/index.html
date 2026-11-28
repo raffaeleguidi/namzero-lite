@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>namzero-lite</title>
 <style>
-:root { --bg:#15171c; --card:#1e222b; --line:#2c3240; --txt:#e6e9ef; --dim:#8b93a7; --acc:#4fd1c5; --on:#f6c453; }
+:root { --bg:#15171c; --card:#1e222b; --line:#2c3240; --txt:#e6e9ef; --dim:#8b93a7; --acc:#4fd1c5; --on:#f6c453; color-scheme: dark; }
 * { box-sizing:border-box; }
 /* clip (non hidden): evita lo scroll orizzontale senza creare un contenitore
    di scorrimento, che romperebbe l'header sticky. */
@@ -51,6 +51,18 @@ main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-w
 select, option { background-color:var(--card); color:var(--txt); }
 option:checked { background-color:var(--line); color:#fff; }
 option:disabled { background-color:var(--card); color:var(--dim); }
+/* Il popup di un <select> NON e' HTML: in WebKitGTK lo disegna GTK con il
+   widget nativo del tema, quindi le regole su `option` non lo raggiungono.
+   color-scheme:dark (su :root) e' il segnale che fa usare a WebKit la
+   variante scura dei controlli di form, popup compreso. Il launcher imposta
+   anche gtk-application-prefer-dark-theme come seconda linea di difesa. */
+select { -webkit-appearance: none; appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%),
+                    linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: right 10px center, right 5px center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 22px; }
 .pedal .knob { display:grid; grid-template-columns:1fr auto; gap:2px 6px; margin-top:6px; font-size:11px; color:rgba(0,0,0,.62); }
 .pedal .knob output { color:#16181d; font-variant-numeric:tabular-nums; }
 .pedal .knob input { grid-column:1 / -1; width:100%; -webkit-appearance:none; appearance:none; height:18px; background:transparent; }
@@ -221,7 +233,7 @@ option:disabled { background-color:var(--card); color:var(--dim); }
 <body>
 <header>
   <h1>namzero-lite</h1>
-  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><a class="act" id="presetDownload" href="#" download title="Scarica questo preset come file per copiarlo su un'altra macchina" aria-label="scarica preset" style="padding:3px 8px;font-size:13px">Scarica</a><button class="act" id="presetUploadBtn" type="button" title="Carica un preset da file, per copiarlo da un'altra macchina" aria-label="carica preset" style="padding:3px 8px;font-size:13px">Carica</button><select id="presetSlotSelect" title="Slot in cui mettere il preset caricato: senza slot il file resta su disco ma non compare nella lista" aria-label="slot di destinazione" style="font-size:12px;padding:3px 4px"></select><input id="presetUpload" type="file" accept=".json,application/json" hidden>
+  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><select id="presetSlotSelect" title="Dove mettere il preset che stai per importare" aria-label="slot di destinazione dell'import" style="font-size:12px;padding:3px 4px"></select><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
   <div id="right">
     <button class="act" id="menu" type="button" aria-label="menu" aria-expanded="false" aria-controls="actions">☰</button>
     <div id="actions">
@@ -885,24 +897,28 @@ function presetFlash(text, ok) {
   presetUploadBtn.textContent = text;
   presetUploadBtn.classList.add(ok ? "saved" : "err");
   presetFlash._t = setTimeout(() => {
-    presetUploadBtn.textContent = "Carica";
+    presetUploadBtn.textContent = "Importa";
     presetUploadBtn.classList.remove("saved", "err");
   }, ok ? 1400 : 2200);
 }
 // Slot di destinazione del preset caricato: si popola da /api/presets/slots
 // (che elenca anche gli slot vuoti) e conserva la scelta fra un upload e
 // l'altro. Default: il primo slot libero; se non ce ne sono, "solo file".
-// "solo file" serve per trasferire un preset senza occupare uno slot, es.
+// La combo sta PRIMA del bottone perche' dice dove finira' il preset importato:
+// senza una scelta esplicita il file resta su disco e non compare nella lista
+// (la lista mostra gli slot, non i file). Etichette esplicite: "slot N" da
+// solo non faceva capire a cosa servisse.
 // quando lo si vuole solo archiviare sulla macchina.
 function loadSlotChoices() {
   fetch("/api/presets/slots").then(r => r.json()).then(j => {
     if (!j || !Array.isArray(j.slots)) return;
     const prev = presetSlotSelect.value;
     presetSlotSelect.textContent = "";
-    presetSlotSelect.append(el("option", {value:"", textContent:"solo file"}));
+    presetSlotSelect.append(el("option", {value:"", textContent:"solo file (fuori lista)"}));
     let firstFree = null;
     j.slots.forEach(s => {
-      const label = s.name ? `slot ${s.slot}: ${s.name}` : `slot ${s.slot}: libero`;
+      const label = s.name ? `in slot ${s.slot} — sovrascrive ${s.name}`
+                          : `in slot ${s.slot} (libero)`;
       presetSlotSelect.append(el("option", {value:String(s.slot), textContent:label}));
       if (!s.name && firstFree === null) firstFree = String(s.slot);
     });
@@ -936,7 +952,7 @@ function uploadPreset(file, overwrite) {
       }
       if (j && j.ok) {
         presetUploadBtn.title = j.warning || presetUploadTitle;
-        presetFlash("Caricato ✓", true);
+        presetFlash("Importato ✓", true);
         loadPresets();
         loadSlotChoices();
       } else {

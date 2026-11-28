@@ -2,6 +2,10 @@
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>namzero-lite · impostazioni</title>
 <style>
+:root { color-scheme: dark; }
+/* color-scheme:dark serve ai controlli nativi (popup dei <select>): in
+   WebKitGTK li disegna GTK, non il CSS, e senza questo segnale restano
+   chiari mentre il testo e' bianco. */
 body { margin:0; font:14px/1.4 -apple-system,system-ui,sans-serif; background:#15171c; color:#e6e9ef; }
 header { padding:12px 16px; border-bottom:1px solid #2c3240; display:flex; gap:12px; align-items:center; }
 h1 { font-size:16px; margin:0; }
