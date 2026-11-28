@@ -2127,6 +2127,14 @@ int main(int argc, char** argv) {
     };
     std::array<GboardLed, 8> gboard_led_state{};
     std::mutex led_mtx;  // serializza apply_leds (chiamato da piu' thread)
+    // Il cambio preset ri-esegue il processo (switch_slot -> execv): la nuova
+    // immagine parte con gboard_led_state tutto a "spento", quindi la
+    // deduplica qui sotto non manderebbe MAI il note-off ai LED rimasti accesi
+    // dal preset precedente. Risultato: si accendevano i LED del nuovo preset
+    // e restavano accesi quelli del vecchio.
+    // Al primo giro si forza quindi lo scarico completo: note-off su tutte le
+    // note possibili (0-7, i tasti della G-Board), poi lo stato reale.
+    bool led_primed = false;
     auto apply_leds = [&]() {
         std::lock_guard<std::mutex> lk(led_mtx);
         static const int mod_led_type[4] = {0, 1, 2, 3};  // tremolo/univibe/flanger/phaser
@@ -2135,8 +2143,23 @@ int main(int argc, char** argv) {
         // cambia davvero. Prima si rimandavano tutte le 8 note a ogni cambio
         // di stato, e il G-Board (firmware 1.06) andava in tilt con la raffica.
         std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
+        if (!led_primed) {
+            for (int n = 0; n < 8; ++n) {
+                pending.emplace_back(static_cast<uint8_t>(n), 0);
+            }
+        }
         auto note_on = [&](std::size_t idx, int note, bool on) {
             GboardLed& st = gboard_led_state[idx];
+            if (!led_primed) {
+                // Primo giro: lo stato del processo precedente non lo
+                // conosciamo, quindi si manda lo stato voluto senza dedurre.
+                st.note = note;
+                st.on = on;
+                if (note >= 0 && note <= 7) {
+                    pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
+                }
+                return;
+            }
             if (note != st.note) {
                 // nota cambiata a runtime: spegni la precedente se era accesa
                 if (st.on && st.note >= 0 && st.note <= 7) {
@@ -2163,6 +2186,7 @@ int main(int argc, char** argv) {
                     cfg.drive_on && dt == i);
         }
         note_on(7, midi_cfg.gboard_boost_led, g_boost_on);
+        led_primed = true;
         if (led_out.is_open()) {
             for (const auto& p : pending) {
                 led_out.send_note(0, p.first, p.second);

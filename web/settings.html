@@ -21,6 +21,9 @@ nav.tabs .tab:focus-visible { outline:2px solid #4fd1c5; outline-offset:1px; }
 main { padding:16px; }
 .panel { display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start; }
 .panel[hidden] { display:none; }
+/* Tab nascoste a runtime (es. WiFi in modalità desktop): restano nel DOM ma
+   non occupano spazio e non sono selezionabili. */
+nav.tabs .tab.hidden, .panel.hidden { display:none; }
 section { background:#1e222b; border:1px solid #2c3240; border-radius:12px; padding:12px; min-width:260px; max-width:420px; box-sizing:border-box; }
 h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:#8b93a7; margin:0 0 8px; }
 input[type=file] { color:#e6e9ef; max-width:100%; }
@@ -37,6 +40,15 @@ li { color:#4fd1c5; font-family:ui-monospace,monospace; font-size:12px; }
 .btn:active { background:#12151b; }
 .field select { width:190px; max-width:100%; padding:4px 6px; background:#12151b; color:#e6e9ef;
   border:1px solid #2c3240; border-radius:6px; font-size:14px; }
+/* Combo (select): in WebKitGTK il menu aperto lo disegna GTK, quindi le option
+   non ereditano il tema scuro della pagina (testo chiaro su fondo chiaro del
+   tema GTK). Impostare background-color E color sulle option è l'unico modo
+   affidabile per avere contrasto nel menu aperto. Solo colori: nessuna modifica
+   a dimensioni o layout. Il selettore `option` copre tutte le select della
+   pagina (#audio-device, #audio-input, #audio-output). */
+select, option { background-color:#1e222b; color:#e6e9ef; }
+option:checked { background-color:#2c3240; color:#fff; }
+option:disabled { background-color:#1e222b; color:#8b93a7; }
 .err { color:#f6a5a5; }
 #spinner { position:fixed; inset:0; background:rgba(8,10,14,.6); display:flex;
   align-items:center; justify-content:center; z-index:50; backdrop-filter:blur(2px); }
@@ -163,12 +175,20 @@ li { color:#4fd1c5; font-family:ui-monospace,monospace; font-size:12px; }
 // può aprire un pannello dal link (#tab=audio, #tab=wifi, ...).
 const TABS = ["models", "audio", "wifi", "tuner"];
 const TAB_KEY = "namzero-settings-tab";
+// Tab nascoste a runtime (oggi solo "wifi" in modalità desktop). Restano in
+// TABS: cambia solo l'insieme selezionabile, così la navigazione da tastiera e
+// i deep-link non finiscono mai su una tab invisibile.
+const hiddenTabs = new Set();
+function availTabs() { return TABS.filter(t => !hiddenTabs.has(t)); }
 function tabFromHash() {
   const m = /(?:^|[#&])tab=([a-z]+)/.exec(location.hash || "");
-  return m && TABS.indexOf(m[1]) >= 0 ? m[1] : "";
+  return m && availTabs().indexOf(m[1]) >= 0 ? m[1] : "";
 }
 function applyTab(id) {
-  if (TABS.indexOf(id) < 0) id = TABS[0];
+  // Se la tab richiesta è nascosta (o non esiste) si ripiega sulla prima
+  // disponibile: mai una pagina vuota.
+  const avail = availTabs();
+  if (avail.indexOf(id) < 0) id = avail[0] || TABS[0];
   TABS.forEach(t => {
     const btn = document.getElementById("tab-" + t);
     const panel = document.getElementById("panel-" + t);
@@ -201,6 +221,29 @@ function initTabs() {
   }
   applyTab(id);
 }
+
+// ── Modalità di esecuzione (desktop / service) ─────────────────────────────
+// In modalità desktop non c'è WiFi da gestire: il tab sparisce. La fetch parte
+// dopo initTabs e non blocca il rendering; se l'endpoint manca o fallisce
+// (server vecchio, errore di rete) non si nasconde nulla.
+function hideWifiTab() {
+  if (hiddenTabs.has("wifi")) return;
+  hiddenTabs.add("wifi");
+  const btn = document.getElementById("tab-wifi");
+  const panel = document.getElementById("panel-wifi");
+  if (btn) { btn.classList.add("hidden"); btn.setAttribute("aria-hidden", "true"); btn.tabIndex = -1; }
+  if (panel) panel.classList.add("hidden");
+  // Se la tab attiva (da localStorage o da #tab=wifi) era proprio il WiFi si
+  // passa alla prima disponibile, usando lo stesso applyTab di sempre.
+  const active = document.querySelector("#settings-tabs .tab.active");
+  const cur = active ? active.getAttribute("data-tab") : "";
+  if (!cur || hiddenTabs.has(cur)) applyTab(availTabs()[0] || TABS[0]);
+}
+function loadMode() {
+  fetch("/api/mode").then(r => r.json()).then(j => {
+    if (j && j.mode === "desktop") hideWifiTab();
+  }).catch(() => {}); // endpoint assente/errore: tutto resta com'è
+}
 document.getElementById("settings-tabs").addEventListener("click", e => {
   const btn = e.target.closest("[data-tab]");
   if (btn) applyTab(btn.getAttribute("data-tab"));
@@ -212,7 +255,8 @@ document.getElementById("settings-tabs").addEventListener("keydown", e => {
   const i = TABS.indexOf(cur);
   if (i < 0) return;
   e.preventDefault();
-  const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+  const avail = availTabs();
+  const next = avail[(i + (e.key === "ArrowRight" ? 1 : avail.length - 1)) % avail.length];
   applyTab(next);
   const btn = document.getElementById("tab-" + next);
   if (btn) btn.focus();
@@ -653,6 +697,7 @@ $("t3k-disc").onclick = () => fetch("/api/t3k/disconnect", {method:"POST"}).then
 $("audio-apply").onclick = applyAudio;
 
 initTabs();
+loadMode();
 loadAudioForm();
 loadTuner();
 loadFiles();

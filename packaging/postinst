@@ -140,6 +140,17 @@ configure)
     if [ "$MODE" != "desktop" ]; then
         install -d -m 0755 -o "$SVC_USER" -g "$SVC_USER" \
             "$STATE" "$STATE/irs" "$STATE/models" "$STATE/backups"
+        # IR di fabbrica: senza, i preset che citano irs/*.wav suonano senza
+        # cassa (lo slot IR si disattiva). Si copiano solo se la directory e'
+        # ancora vuota, per non sovrascrivere quelle caricate dall'utente.
+        if [ -d "$APP/irs-factory" ] && [ -z "$(find "$STATE/irs" -maxdepth 1 -name '*.wav' -print -quit 2>/dev/null)" ]; then
+            n=0
+            for f in "$APP"/irs-factory/*.wav; do
+                [ -f "$f" ] || continue
+                install -m 0644 -o "$SVC_USER" -g "$SVC_USER" "$f" "$STATE/irs/" && n=$((n + 1))
+            done
+            [ "$n" -gt 0 ] && log "$n IR di fabbrica copiate in $STATE/irs"
+        fi
     else
         # In desktop i dati stanno nella home dell'utente: qui resta solo lo
         # stato del pacchetto (modalita' scelta, backup factory).

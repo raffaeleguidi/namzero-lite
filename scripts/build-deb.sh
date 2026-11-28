@@ -238,6 +238,24 @@ if ! find "$STAGE/opt/$PKG/models" -type f -name '*.nam' | grep -q .; then
   echo "ATTENZIONE: nessun modello .nam in models/: il pacchetto avra' solo i preset" >&2
 fi
 
+# IR di fabbrica. /opt/$PKG/irs e' un symlink a /var/lib/namzero/irs (dati
+# utente, non ridistribuibili una volta caricati), quindi le IR del pacchetto
+# vanno in una directory separata: irs-factory/. Il postinst le copia in
+# /var/lib (modalita' servizio) e il launcher nella root per-utente (desktop).
+# Senza questo i preset con IR non suonano: lo slot IR resta spento.
+mkdir -p "$STAGE/opt/$PKG/irs-factory"
+if [ -d irs ]; then
+  # Solo .wav: i .zip del repo sono archivi sorgente, non IR pronte.
+  find irs -maxdepth 1 -type f -name '*.wav' -exec install -m 0644 {} \
+    "$STAGE/opt/$PKG/irs-factory/" \;
+fi
+ir_count="$(find "$STAGE/opt/$PKG/irs-factory" -name '*.wav' | wc -l | tr -d ' ')"
+if [ "$ir_count" -eq 0 ]; then
+  echo "ATTENZIONE: nessuna IR .wav in irs/: i preset che le citano suoneranno senza cassa" >&2
+else
+  echo "   IR incluse: $ir_count"
+fi
+
 # Config factory: solo i file richiesti, tutti registrati come conffiles.
 cp config/presets.json config/midi.json config/wifi.json config/tone3000.json \
   "$STAGE/etc/namzero/"

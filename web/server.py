@@ -143,6 +143,57 @@ def t3k_cfg():
         return {"client_id": "", "tokens": None}
 
 
+def detect_mode():
+    """Modalita' di installazione: "desktop" o "service".
+
+    La scrive il postinst in /var/lib/namzero/install-mode. Serve alla UI per
+    nascondere cio' che non ha senso in desktop (il pannello WiFi: su un
+    laptop non c'e' un access point da gestire). In assenza del file si assume
+    "service": e' il comportamento storico, e non nascondere nulla e' l'errore
+    meno dannoso.
+    """
+    try:
+        with open("/var/lib/namzero/install-mode") as f:
+            mode = f.read().strip()
+    except OSError:
+        return "service"
+    return mode if mode in ("desktop", "service") else "service"
+
+
+def t3k_redirect_uri(host_header, cfg=None):
+    """URI di callback OAuth, con override esplicito se configurato.
+
+    TONE3000 valida il redirect_uri contro quello registrato sull'app: deve
+    combaciare al carattere. Dedurre l'host dalla richiesta non basta, perche'
+    la WebView puo' caricare 127.0.0.1 mentre l'app e' registrata su
+    localhost (o viceversa), e l'utente vede un errore di redirect.
+
+    Precedenza: NAMZERO_T3K_REDIRECT -> tone3000.json:redirect_uri -> host
+    della richiesta (con fallback all'IP LAN se l'host non e' utilizzabile).
+    """
+    if cfg is None:
+        cfg = t3k_cfg()
+    override = (os.environ.get("NAMZERO_T3K_REDIRECT", "").strip()
+                or str(cfg.get("redirect_uri") or "").strip())
+    if override:
+        return override
+
+    host, _, port = (host_header or "").partition(":")
+    port = port or "80"
+    h = host.strip("[]").lower()
+    ok = h in ("localhost", "127.0.0.1", "::1") or h.endswith(".local")
+    if not ok:
+        try:
+            ok = ipaddress.ip_address(h).version == 4
+        except ValueError:
+            ok = False
+    if not ok:
+        # TONE3000 accetta http solo per IP letterale/.local: se l'utente
+        # ha aperto il Pi per nome, si usa l'IP risolto.
+        h = _lan_ip()
+    return "http://%s:%s/t3k/callback" % (h, port)
+
+
 def t3k_save(cfg):
     with open(T3K_CFG, "w") as f:
         json.dump(cfg, f, indent=2)
@@ -782,6 +833,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
+        if path == "/api/mode":
+            self._json({"mode": detect_mode()})
+            return
         if path == "/api/ping":
             # Identita' del servizio: serve al launcher per non scambiare per
             # proprio un altro processo che occupa la stessa porta. Il campo
@@ -855,8 +909,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/api/t3k/status"):
             cfg = t3k_cfg()
+            # redirect_uri: e' il valore che va registrato sull'app TONE3000.
+            # Mostrarlo evita il tirare a indovinare quando il login fallisce
+            # con un errore di redirect.
             self._json({"configured": bool(cfg.get("client_id")),
-                        "connected": bool(cfg.get("tokens"))})
+                        "connected": bool(cfg.get("tokens")),
+                        "redirect_uri": t3k_redirect_uri(
+                            self.headers.get("Host", ""), cfg),
+                        "redirect_override": bool(
+                            os.environ.get("NAMZERO_T3K_REDIRECT")
+                            or cfg.get("redirect_uri"))})
             return
         if self.path.startswith("/api/t3k/tone"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -875,21 +937,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             gear = (q.get("gear", ["amp"])[0] or "amp").lower()
-            host_hdr = self.headers.get("Host", "")
-            host, _, port = host_hdr.partition(":")
-            port = port or "80"
-            h = host.strip("[]").lower()
-            ok = h in ("localhost", "127.0.0.1", "::1") or h.endswith(".local")
-            if not ok:
-                try:
-                    ok = ipaddress.ip_address(h).version == 4
-                except ValueError:
-                    ok = False
-            if not ok:
-                # TONE3000 accetta http solo per IP letterale/.local: se l'utente
-                # ha aperto il Pi per nome, si usa l'IP risolto.
-                h = _lan_ip()
-            redirect_uri = "http://%s:%s/t3k/callback" % (h, port)
+            redirect_uri = t3k_redirect_uri(self.headers.get("Host", ""), cfg)
             verifier = _b64u(secrets.token_bytes(32))
             challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
             state = _b64u(secrets.token_bytes(16))

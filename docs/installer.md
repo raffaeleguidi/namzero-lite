@@ -123,7 +123,8 @@ Dettagli utili:
 |---|---|
 | `/opt/namzero-lite/` | binario `namzero-lite`, `web/`, `scripts/`, `ble-bridge-py/`, `models/`, `docs/`, `venv/` (creato dal postinst) |
 | `/opt/namzero-lite/config` | **symlink** a `/etc/namzero` (il motore usa path relativi `config/...`) |
-| `/opt/namzero-lite/irs` | **symlink** a `/var/lib/namzero/irs` (le IR non sono nel pacchetto) |
+| `/opt/namzero-lite/irs` | **symlink** a `/var/lib/namzero/irs` (dati utente) |
+| `/opt/namzero-lite/irs-factory/` | IR di fabbrica incluse nel pacchetto (`*.wav`): il postinst le copia in `/var/lib/namzero/irs` se vuota, il launcher nella root per-utente |
 | `/etc/namzero/` | config viva: `presets.json`, `midi.json`, `presets/*.json`, `wifi.json`, `tone3000.json` — tutti **conffiles** |
 | `/etc/default/namzero` | conffile con `NAMZERO_CTL_USER` (default `pi`) |
 | `/var/lib/namzero/` | dati utente: `irs/`, `models/`, `backups/`, `factory-defaults/` (creata dal postinst) |
@@ -149,11 +150,23 @@ regola sudoers, nessun drop-in DNS.
 
 ### Modelli e IR
 
-Il pacchetto include i modelli NAM presenti nel checkout al momento della
-build (`models/`, ~1.1 MB) e i preset di default (11 file). Le IR **non** sono
-ridistribuite: `/opt/namzero-lite/irs` punta a `/var/lib/namzero/irs`, quindi
-gli upload finiscono nei dati utente. I preset che citano un file IR assente
-avvisano a video/journal e il motore continua senza di esso.
+Il pacchetto include **tutti** i file audio presenti nel checkout al momento
+della build, perché senza di loro i preset non suonano:
+
+- i modelli NAM di `models/` (`*.nam`, ~1.1 MB), copiati in
+  `/opt/namzero-lite/models`;
+- le IR di `irs/` (`*.wav`, ~6 MB), copiate in `/opt/namzero-lite/irs-factory`.
+  `irs/` è un symlink ai dati utente, quindi le IR di fabbrica vivono in una
+  directory separata: `postinst` le copia in `/var/lib/namzero/irs` (modalità
+  servizio) e il launcher in `~/.local/share/namzero/irs` (desktop), solo se la
+  destinazione è vuota, per non sovrascrivere gli upload dell'utente.
+
+I `.zip` in `irs/` e `models/` sono archivi sorgente e **non** vengono
+inclusi: solo i `.wav` e i `.nam` pronti all'uso.
+
+Se un preset cita un file che non esiste, il motore **non si ferma**: lo slot
+ampli va in bypass, lo slot IR viene saltato, e la UI mostra l'avviso. Prima
+usciva con errore e la web UI restava muta.
 
 Nessun segreto reale è nel pacchetto: `wifi.json` e `tone3000.json` contengono
 gli esempi del repo (`Casa-Esempio`, client id `...ESEMPIO...`).

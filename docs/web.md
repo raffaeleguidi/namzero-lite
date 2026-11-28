@@ -120,7 +120,11 @@ orizzontale subito sotto l'header:
   sezione TONE3000 (stato, **Scegli ampli**, **Scegli IR**, **Disconnetti**);
 - **Interfaccia audio**: device, PCM manuale, buffer, periodi, ingresso, canale
   di uscita, **Applica** e stato del motore;
-- **WiFi**: reti conosciute e access point di fallback (SSID, password, stato);
+- **WiFi**: reti conosciute e access point di fallback (SSID, password, stato).
+  **Nascosta in modalità desktop**: su un laptop non c'è un access point da
+  gestire. La UI chiede `GET /api/mode` e nasconde tab e pannello quando la
+  risposta è `{"mode":"desktop"}`; se l'endpoint non risponde il tab resta
+  visibile (non nascondere nulla per un errore è l'errore meno dannoso).
 - **Accordatore**: riferimento A4, transpose e riferimento effettivo.
 
 La tab bar è sticky e su mobile scorre in orizzontale (le voci non vanno a capo;
@@ -375,6 +379,53 @@ Il flusso è pensato per la UI: `EventSource` è il canale principale, il pollin
   termina subito; nessun client appeso.
 - **Uso da terminale**: `curl -N http://127.0.0.1:8080/api/events` stampa gli
   eventi in tempo reale (Ctrl-C per uscire).
+
+## TONE3000: redirect_uri
+
+Il flusso è OAuth con PKCE: `GET /t3k/start` rimanda il browser a TONE3000, che
+autentica e poi reindirizza a `/t3k/callback`. TONE3000 **valida** il
+`redirect_uri` contro quello registrato sull'applicazione: deve combaciare al
+carattere, altrimenti il login si blocca con un errore di redirect.
+
+Dedurre l'host dalla richiesta non basta: la WebView carica
+`http://127.0.0.1:8080`, ma se l'app su TONE3000 è registrata con
+`http://localhost:8080/...` (o con l'IP del Pi) i valori non combaciano e il
+login fallisce anche se tutto il resto è corretto.
+
+Per questo il valore è fissabile, in ordine di precedenza:
+
+1. variabile d'ambiente `NAMZERO_T3K_REDIRECT`;
+2. campo `redirect_uri` in `config/tone3000.json`;
+3. calcolato dall'host della richiesta (comportamento storico).
+
+Esempio: se sull'app TONE3000 avete registrato
+`http://localhost:8080/t3k/callback`, mettete in `config/tone3000.json`:
+
+```json
+{
+  "client_id": "t3k_pub_...",
+  "redirect_uri": "http://localhost:8080/t3k/callback",
+  "tokens": null
+}
+```
+
+`GET /api/t3k/status` riporta il `redirect_uri` **effettivamente usato**
+(campo `redirect_uri`) e se viene da un override (`redirect_override`): è il
+valore da copiare nella configurazione dell'app su TONE3000.
+
+```bash
+curl -s http://127.0.0.1:8080/api/t3k/status | python3 -m json.tool
+```
+
+## Modalità dell'installazione (`GET /api/mode`)
+
+Restituisce `{"mode":"desktop"}` o `{"mode":"service"}`, letto da
+`/var/lib/namzero/install-mode` (lo scrive il postinst). In assenza del file si
+risponde `service`, che è il comportamento storico.
+
+La UI lo usa per nascondere il tab WiFi in modalità desktop: su un laptop non
+c'è un access point da gestire. Se l'endpoint non risponde il tab resta
+visibile.
 
 ## Reti WiFi e AP di fallback
 

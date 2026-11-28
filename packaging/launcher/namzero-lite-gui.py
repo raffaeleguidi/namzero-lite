@@ -235,21 +235,44 @@ def seed_models(data: str) -> int:
     copia locale il preset non trova l'amplificatore. Si copiano solo i .nam,
     solo se la directory e' ancora vuota: gli upload della UI restano intatti.
     """
-    dst = os.path.join(data, "models")
+    return _seed_dir(os.path.join(APP_DIR, "models"),
+                     os.path.join(data, "models"), (".nam",))
+
+
+def seed_irs(data: str) -> int:
+    """Primo avvio: copia le IR di fabbrica nella root per-utente.
+
+    Stesso motivo dei modelli: i preset citano "irs/xxx.wav". Le IR di
+    fabbrica stanno in irs-factory/ del pacchetto, non in irs/ (che e' un
+    symlink ai dati utente). Senza questa copia lo slot IR resta spento e la
+    chitarra suona senza cassa.
+    """
+    return _seed_dir(os.path.join(APP_DIR, "irs-factory"),
+                     os.path.join(data, "irs"), (".wav",))
+
+
+def _seed_dir(src: str, dst: str, exts) -> int:
+    """Copia i file con quelle estensioni da src a dst, solo se dst e' vuota.
+
+    Non si sovrascrive mai: se l'utente ha gia' caricato roba sua, quella
+    resta. Il conteggio torna per il log.
+    """
     try:
-        if any(n.endswith(".nam") for n in os.listdir(dst)):
+        if any(n.lower().endswith(exts) for n in os.listdir(dst)):
             return 0
     except OSError:
         return 0
-    src = os.path.join(APP_DIR, "models")
     if not os.path.isdir(src):
         return 0
     copied = 0
     for name in sorted(os.listdir(src)):
-        if not name.endswith(".nam"):
+        if not name.lower().endswith(exts):
             continue
-        shutil.copy2(os.path.join(src, name), os.path.join(dst, name))
-        copied += 1
+        try:
+            shutil.copy2(os.path.join(src, name), os.path.join(dst, name))
+            copied += 1
+        except OSError:
+            continue
     return copied
 
 
@@ -506,6 +529,11 @@ class Launcher:
         if copied:
             self._note(
                 "%d modelli di fabbrica copiati in %s/models" % (copied, self.data)
+            )
+        irs = seed_irs(self.data)
+        if irs:
+            self._note(
+                "%d IR di fabbrica copiate in %s/irs" % (irs, self.data)
             )
 
         self._build_window()

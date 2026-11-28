@@ -41,6 +41,16 @@ main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-w
 .power { width:26px; height:26px; border-radius:50%; border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.45); color:#16181d; cursor:pointer; font-size:12px; }
 .power.on { background:#2563eb; color:#fff; border-color:#2563eb; box-shadow:0 0 10px rgba(37,99,235,.55); }
 .pedal select { width:100%; background:rgba(255,255,255,.55); color:#16181d; border:1px solid rgba(0,0,0,.2); border-radius:6px; padding:4px; margin:6px 0; }
+/* Combo (select): in WebKitGTK il menu aperto lo disegna GTK, quindi le option
+   non ereditano il tema scuro della pagina (testo chiaro su fondo chiaro del
+   tema GTK). Impostare background-color E color sulle option è l'unico modo
+   affidabile per avere contrasto nel menu aperto. Solo colori: nessuna modifica
+   a dimensioni o layout. Il selettore `option` copre tutte le select della
+   pagina (#presetselect, #presetSlotSelect, i select dei pedali e quelli creati
+   via JS dentro .pedal). */
+select, option { background-color:var(--card); color:var(--txt); }
+option:checked { background-color:var(--line); color:#fff; }
+option:disabled { background-color:var(--card); color:var(--dim); }
 .pedal .knob { display:grid; grid-template-columns:1fr auto; gap:2px 6px; margin-top:6px; font-size:11px; color:rgba(0,0,0,.62); }
 .pedal .knob output { color:#16181d; font-variant-numeric:tabular-nums; }
 .pedal .knob input { grid-column:1 / -1; width:100%; -webkit-appearance:none; appearance:none; height:18px; background:transparent; }
