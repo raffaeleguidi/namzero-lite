@@ -46,7 +46,7 @@ main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-w
    tema GTK). Impostare background-color E color sulle option è l'unico modo
    affidabile per avere contrasto nel menu aperto. Solo colori: nessuna modifica
    a dimensioni o layout. Il selettore `option` copre tutte le select della
-   pagina (#presetselect, #presetSlotSelect, i select dei pedali e quelli creati
+   pagina (#presetselect, i select dei pedali e quelli creati
    via JS dentro .pedal). */
 select, option { background-color:var(--card); color:var(--txt); }
 option:checked { background-color:var(--line); color:#fff; }
@@ -233,7 +233,7 @@ select { -webkit-appearance: none; appearance: none;
 <body>
 <header>
   <h1>namzero-lite</h1>
-  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><select id="presetSlotSelect" title="Dove mettere il preset che stai per importare" aria-label="slot di destinazione dell'import" style="font-size:12px;padding:3px 4px"></select><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
+  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
   <div id="right">
     <button class="act" id="menu" type="button" aria-label="menu" aria-expanded="false" aria-controls="actions">☰</button>
     <div id="actions">
@@ -856,21 +856,23 @@ presetSelect.onchange = () => {
 };
 loadPresets();
 
-// Scarica/Carica di un singolo preset: copia un preset fra due macchine
-// (es. Mac -> Raspberry Pi) senza sync automatica. Il download usa un <a
-// download> perche' su WebKitGTK evita dialoghi strani. L'upload scrive il
-// file e, se e' scelto uno slot, lo assegna li' e chiede il reload: senza
-// slot il file resta su disco ma non compare nella combo, che elenca gli
-// slot del motore, non i file.
+// Esporta/Importa del preset CORRENTE: copia il preset selezionato fra due
+// macchine (es. Mac -> Raspberry Pi) senza sync automatica. Entrambi agiscono
+// sulla combo dei preset, quindi non c'e' una seconda scelta da fare.
+//   - Esporta: <a download>, perche' su WebKitGTK evita dialoghi strani.
+//   - Importa: sovrascrive il file del preset selezionato e chiede il reload,
+//     cosi' quello che si sente e' il preset importato e non quello vecchio
+//     rimasto in memoria nel motore (che legge i preset solo all'avvio).
 const presetDownload = document.getElementById("presetDownload");
 const presetUploadBtn = document.getElementById("presetUploadBtn");
 const presetUpload = document.getElementById("presetUpload");
-const presetSlotSelect = document.getElementById("presetSlotSelect");
 const presetUploadTitle = presetUploadBtn.title;
+
 function selectedPresetName() {
   const opt = presetSelect.options[presetSelect.selectedIndex];
   return opt ? opt.textContent : "";
 }
+
 function syncDownloadHref() {
   const name = selectedPresetName();
   if (!name) {
@@ -883,12 +885,14 @@ function syncDownloadHref() {
   presetDownload.href = "/api/presets/download?name=" + encodeURIComponent(name);
   presetDownload.setAttribute("download", name + ".json");
 }
-// La combo puo' cambiare anche via SSE (senza evento change): l'href si
-// ricalcola al click, cosi' scarica sempre il preset selezionato.
+
+// La combo cambia anche via SSE (senza evento change): l'href si ricalcola al
+// click, cosi' esporta sempre il preset selezionato.
 presetDownload.addEventListener("click", (e) => {
   syncDownloadHref();
   if (!presetDownload.getAttribute("href")) e.preventDefault();
 });
+
 // Messaggio breve riusando il pattern gia' usato dal bottone Salva
 // (testo + .saved/.err per ~2 s); nessun banner nuovo.
 function presetFlash(text, ok) {
@@ -901,72 +905,48 @@ function presetFlash(text, ok) {
     presetUploadBtn.classList.remove("saved", "err");
   }, ok ? 1400 : 2200);
 }
-// Slot di destinazione del preset caricato: si popola da /api/presets/slots
-// (che elenca anche gli slot vuoti) e conserva la scelta fra un upload e
-// l'altro. Default: il primo slot libero; se non ce ne sono, "solo file".
-// La combo sta PRIMA del bottone perche' dice dove finira' il preset importato:
-// senza una scelta esplicita il file resta su disco e non compare nella lista
-// (la lista mostra gli slot, non i file). Etichette esplicite: "slot N" da
-// solo non faceva capire a cosa servisse.
-// quando lo si vuole solo archiviare sulla macchina.
-function loadSlotChoices() {
-  fetch("/api/presets/slots").then(r => r.json()).then(j => {
-    if (!j || !Array.isArray(j.slots)) return;
-    const prev = presetSlotSelect.value;
-    presetSlotSelect.textContent = "";
-    presetSlotSelect.append(el("option", {value:"", textContent:"solo file (fuori lista)"}));
-    let firstFree = null;
-    j.slots.forEach(s => {
-      const label = s.name ? `in slot ${s.slot} — sovrascrive ${s.name}`
-                          : `in slot ${s.slot} (libero)`;
-      presetSlotSelect.append(el("option", {value:String(s.slot), textContent:label}));
-      if (!s.name && firstFree === null) firstFree = String(s.slot);
-    });
-    // La scelta precedente vale solo se lo slot esiste ancora.
-    const values = Array.from(presetSlotSelect.options).map(o => o.value);
-    if (prev !== "" && values.includes(prev)) {
-      presetSlotSelect.value = prev;
-    } else {
-      presetSlotSelect.value = firstFree === null ? "" : firstFree;
-    }
-  }).catch(() => {});
-}
-loadSlotChoices();
-function uploadPreset(file, overwrite) {
-  const slot = presetSlotSelect.value;
-  let url = "/api/presets/upload";
-  const qs = [];
-  if (overwrite) qs.push("overwrite=1");
-  if (slot !== "") qs.push("slot=" + encodeURIComponent(slot));
-  if (qs.length) url += "?" + qs.join("&");
-  fetch(url, {method:"POST", headers:{"X-Filename": file.name}, body: file})
+
+// L'import sovrascrive il preset selezionato: il nome del file di destinazione
+// e' quello della combo, non quello del file scelto. Il file importato serve
+// solo come contenuto; il nome resta quello del preset, cosi' la lista degli
+// slot (e i riferimenti in presets.json) non cambiano.
+function uploadPreset(file) {
+  const target = selectedPresetName();
+  if (!target) {
+    presetFlash("Nessun preset", false);
+    return;
+  }
+  fetch("/api/presets/upload?overwrite=1", {
+    method:"POST",
+    headers:{"X-Filename": target + ".json"},
+    body: file
+  })
     .then(r => r.json().catch(() => ({})).then(j => ({status:r.status, j})))
     .then(({status, j}) => {
-      if (status === 409 && !overwrite) {
-        if (confirm(`Il preset "${file.name}" esiste gia'. Sovrascriverlo?`)) {
-          uploadPreset(file, true);
-        } else {
-          presetFlash("Annullato", false);
-        }
-        return;
-      }
       if (j && j.ok) {
         presetUploadBtn.title = j.warning || presetUploadTitle;
-        presetFlash("Importato ✓", true);
-        loadPresets();
-        loadSlotChoices();
+        presetFlash("Importato \u2713", true);
       } else {
-        presetUploadBtn.title = (j && j.error) || "caricamento non riuscito";
+        presetUploadBtn.title = (j && j.error) || "import non riuscito";
         presetFlash("Errore", false);
       }
     })
     .catch(() => presetFlash("Errore", false));
 }
-presetUploadBtn.onclick = () => presetUpload.click();
+
+presetUploadBtn.onclick = () => {
+  const name = selectedPresetName();
+  if (!name) return;
+  // Sovrascrive: si chiede conferma col nome giusto (quello del preset), non
+  // con quello del file scelto, altrimenti il messaggio confonde.
+  if (!confirm(`Sovrascrivere il preset "${name}" con il file scelto?`)) return;
+  presetUpload.click();
+};
+
 presetUpload.onchange = () => {
   const file = presetUpload.files && presetUpload.files[0];
-  if (file) uploadPreset(file, false);
-  presetUpload.value = "";  // permette di ricaricare lo stesso file
+  if (file) uploadPreset(file);
+  presetUpload.value = "";  // permette di reimportare lo stesso file
 };
 
 // Rinomina del preset corrente: l'icona apre un input al posto della combo;

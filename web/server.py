@@ -267,56 +267,6 @@ def presets_list():
     return out
 
 
-# Slot del motore: std::array<std::string, 10> in presets_config.h. Il
-# motore legge questa tabella UNA VOLTA all'avvio, quindi assegnare un preset
-# a uno slot richiede un reload (re-exec) per renderlo selezionabile.
-MAX_SLOTS = 10
-
-
-def _write_slot_assignment(name, slot):
-    """Scrive `slots[slot] = presets/<name>.json` in config/presets.json.
-
-    Scrittura atomica con backup, stesso schema di _write_audio: il file e'
-    letto dal motore e dalla web UI, quindi non deve mai restare a meta'.
-    Restituisce il path precedente dello slot (o stringa vuota) per poterlo
-    riportare nella risposta.
-    """
-    raw = _read_presets()
-    slots = raw.get("slots")
-    if not isinstance(slots, list):
-        slots = []
-    # La lista puo' essere piu' corta di MAX_SLOTS: il motore riempie il resto
-    # con stringhe vuote, un file piu' corto va comunque bene.
-    while len(slots) < slot + 1:
-        slots.append("")
-    previous = slots[slot] if isinstance(slots[slot], str) else ""
-    slots[slot] = "presets/%s" % name
-    raw["slots"] = slots
-
-    tmp = PRESETS_CFG + ".tmp"
-    try:
-        parent = os.path.dirname(PRESETS_CFG)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        if os.path.exists(PRESETS_CFG):
-            shutil.copy2(PRESETS_CFG, PRESETS_CFG + ".bak")
-            mode = os.stat(PRESETS_CFG).st_mode & 0o777
-        else:
-            mode = 0o644
-        with open(tmp, "w") as f:
-            json.dump(raw, f, indent=2)
-            f.write("\n")
-        os.chmod(tmp, mode)
-        os.replace(tmp, PRESETS_CFG)
-    finally:
-        if os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-    return previous
-
-
 def _preset_filename(raw):
     """Nome file di un preset validato, oppure None se non e' accettabile.
 
@@ -695,6 +645,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def end_headers(self):
+        # Niente cache per gli asset della UI. Dopo un aggiornamento del
+        # pacchetto i file cambiano ma l'URL no: con la cache HTTP (o quella
+        # della WebView) il browser continuava a mostrare la pagina vecchia,
+        # e sembrava che il pacchetto nuovo non fosse installato. Gli asset
+        # sono locali e piccoli: ricaricarli costa niente.
+        #
+        # no-store vale per tutti i file serviti da WEB; le risposte JSON e
+        # SSE dei metodi sotto aggiungono le loro intestazioni, e in piu' qui
+        # non si rompe nulla perche' end_headers() e' chiamata una volta sola
+        # per risposta.
+        if not getattr(self, "_no_store_sent", False):
+            self._no_store_sent = True
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+        super().end_headers()
+
     def _json(self, obj, code=200):
         body = json.dumps(obj).encode()
         self.send_response(code)
@@ -721,6 +688,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            # end_headers() aggiungerebbe un secondo Cache-Control: qui il
+            # valore e' gia' quello giusto per uno stream, e il flag lo dice.
+            self._no_store_sent = True
             self.send_header("Cache-Control", "no-cache, no-transform")
             self.send_header("Connection", "close")
             self.send_header("X-Accel-Buffering", "no")
@@ -868,18 +838,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                              'attachment; filename="%s"' % name)
             self.end_headers()
             self.wfile.write(blob)
-            return
-        if path == "/api/presets/slots":
-            # Elenco completo degli slot (anche vuoti): serve alla UI per
-            # scegliere dove mettere un preset caricato. /api/presets elenca
-            # solo quelli occupati, perche' e' la lista della combo.
-            try:
-                used = {p["slot"]: p["name"] for p in presets_list()}
-                slots = [{"slot": i, "name": used.get(i, "")}
-                         for i in range(MAX_SLOTS)]
-                self._json({"total": MAX_SLOTS, "slots": slots})
-            except Exception as exc:
-                self._json({"error": str(exc)}, 500)
             return
         if self.path.startswith("/api/presets"):
             try:
@@ -1089,25 +1047,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 overwrite = q.get("overwrite", ["0"])[0] in ("1", "true", "yes")
-                # Slot di destinazione, facoltativo: senza, il preset resta un
-                # file in config/presets/ e non compare nella combo (che
-                # elenca gli slot). Con lo slot, il file diventa selezionabile.
-                slot_raw = q.get("slot", [""])[0]
-                slot = None
-                if slot_raw != "":
-                    try:
-                        slot = int(slot_raw)
-                    except ValueError:
-                        self._json({"error": "slot non numerico"}, 400)
-                        return
-                    if not 0 <= slot < MAX_SLOTS:
-                        self._json({"error": "slot fuori da 0..%d" % (MAX_SLOTS - 1)}, 400)
-                        return
                 os.makedirs(PRESET_DIR, exist_ok=True)
                 dest = os.path.join(PRESET_DIR, name)
-                if os.path.exists(dest) and not overwrite:
+                existed = os.path.exists(dest)
+                if existed and not overwrite:
                     self._json({"error": "preset '%s' esiste gia'" % name}, 409)
                     return
+                # Backup del file che si sta per sovrascrivere: l'import e'
+                # distruttivo (il nome del file di destinazione e' quello del
+                # preset, non quello del file scelto), quindi si deve poter
+                # tornare indietro senza git.
+                if existed:
+                    try:
+                        shutil.copy2(dest, dest + ".bak")
+                    except OSError:
+                        pass
                 tmp = "%s.%s.tmp" % (dest, secrets.token_hex(4))
                 try:
                     with open(tmp, "w") as f:
@@ -1117,24 +1071,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 finally:
                     if os.path.exists(tmp):
                         os.remove(tmp)
-                result = {"ok": True, "name": name}
-                if slot is not None:
-                    previous = _write_slot_assignment(name, slot)
-                    result["slot"] = slot
-                    if previous:
-                        result["replaced"] = os.path.basename(previous)
-                    # Il motore ha la tabella degli slot in memoria: senza
-                    # reload il preset non sarebbe selezionabile fino al
-                    # prossimo avvio. Se il motore non c'e' (modalita' solo
-                    # UI) la config resta salvata e si applica al primo avvio.
-                    try:
+                result = {"ok": True, "name": name, "replaced": existed}
+                # Il motore legge un preset UNA VOLTA all'avvio: se quello
+                # importato e' anche il preset in riproduzione, senza reload
+                # continuerebbe a suonare quello vecchio (rimasto in memoria) e
+                # l'import sembrerebbe non aver fatto nulla. Si ricarica solo in
+                # quel caso: un re-exec costa ~300 ms e non va sprecato quando
+                # il preset importato non e' quello attivo.
+                try:
+                    state = ctl(None) or {}
+                    active = state.get("slot")
+                    target_slots = [p["slot"] for p in presets_list()
+                                    if p["name"] == name[:-5]]
+                    if active is not None and active in target_slots:
                         ctl({"cmd": "reload"})
                         result["reloaded"] = True
-                    except Exception as exc:
+                    else:
                         result["reloaded"] = False
-                        result["warning"] = (
-                            "motore non raggiungibile (%s): slot salvato, "
-                            "sara' attivo al prossimo avvio" % exc)
+                except Exception as exc:
+                    result["reloaded"] = False
+                    result["warning"] = (
+                        "motore non raggiungibile (%s): il file e' salvato, "
+                        "sara' usato al prossimo avvio" % exc)
                 self._json(result)
                 return
             if self.path.startswith("/api/upload"):
