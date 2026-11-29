@@ -58,12 +58,23 @@ preset è il prossimo passo.
 - Tasti `+`/`-` per il volume dell'ampli (salvato nel preset con `s`)
 
 **Preset**
-- `config/presets.json`: 8 slot (0-7) verso i file, opzioni globali (gate,
-  boost, auto-engage, EQ, volume, tuner, looper), `start_slot`
-- Combo preset nella web UI (lista da `GET /api/presets`); tasti `0`-`9`,
-  navigazione blu dell'XTONE per cambiare slot; banner
-  `[N] - file.json (modello.nam)` a ogni caricamento
+- `config/presets.json`: **numero di slot libero** (nessun limite fisso: si
+  aggiungono e tolgono preset), opzioni globali (gate, boost, auto-engage, EQ,
+  volume, tuner, looper), `start_slot`. I tasti `0`-`9` e i Program Change
+  coprono i primi 8-10; gli altri si scelgono dalla UI
+- Combo preset nella web UI (lista da `GET /api/presets`), navigazione blu
+  dell'XTONE su tutti gli slot; banner `[N] - file.json (modello.nam)`
+- **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea in fondo copiando
+  il preset attivo, l'eliminazione chiede conferma, chiude il buco (gli slot
+  successivi scalano) e conserva il file come `.bak`
+- **Esporta / Importa** il preset selezionato: trasferimento manuale fra due
+  macchine. L'import sovrascrive il preset corrente, con backup
+- **Tab Preset** in Impostazioni: elenco completo con Su/Giù/Rinomina/Cancella,
+  conteggio degli slot liberi e avviso sui preset il cui file non esiste
 - Salvataggio con `s` (on/off e trim dell'ampli), altri parametri intatti
+- **`gear_type` dal modello**: se il `.nam` dichiara la cassa inclusa
+  (`amp_cab`), la pedaliera lo dice e avvisa quando anche l'IR è accesa (la
+  cassa verrebbe applicata due volte)
 - Verifica dei preset con `--print-config` e `scripts/verify_presets.py`
 
 **MIDI**
@@ -84,7 +95,16 @@ preset è il prossimo passo.
 - **Web UI** locale (porta 8080): pedaliera con manopole live, stato
   bidirezionale via **SSE** (`GET /api/events`, polling come fallback),
   accordatore modale a 10-20 Hz, salvataggio preset, upload NAM/IR e sezione
-  **Interfaccia audio** con stato del device/fallback ([docs/web.md](docs/web.md))
+  **Interfaccia audio** con stato del device/fallback ([docs/web.md](docs/web.md)).
+  Barra rossa quando l'audio è offline (device che non si apre), con device ed
+  errore: prima il sintomo era solo "non si sente nulla"
+- **TONE3000**: tre ricerche separate (amp head, amp & cab, IR) con il login
+  fatto nel browser; la sessione si rinnova da sola e sopravvive ai riavvii,
+  e i cookie del browser restano su disco (senza, il login veniva richiesto a
+  ogni scelta del tono). `client_id` incluso nel pacchetto
+- **Modalità desktop**: GUI nel menu applicazioni (GTK + WebKitGTK, niente
+  Electron), config per utente in `~/.config/namzero`. Il titolo della finestra
+  riporta la versione, e `/api/ping` la espone per chi non ha la finestra
 - **WiFi**: reti note con priorità e **AP di fallback** (`namzero-wifi`). Se
   all'avvio nessuna rete nota è raggiungibile entro ~10 s avvia un hotspot
   WPA2 con DHCP condiviso; in AP ricontrolla ogni ~50 s e torna in STA appena
@@ -104,10 +124,9 @@ preset è il prossimo passo.
 
 ## Prossimi passi
 
-- **GUI di gestione** (web locale sul Pi o app desktop): elenco degli slot,
-  editor dei parametri del preset, **upload di modelli NAM e file IR**, salvataggio
-  di `presets.json` e anteprima dei file disponibili.
 - **MIDI learn** per assegnare i CC dal pedale invece della mappa fissa.
+- **Pagina di preset** per raggiungere dal pedale anche gli slot oltre l'ottavo
+  (oggi i tasti e i Program Change coprono solo i primi).
 - Cambio preset **a caldo** (~200 ms) al posto del ri-exec attuale (~300 ms).
 - LED per gli altri slot (gate/comp/delay/reverb) quando ci saranno LED liberi.
 
@@ -120,8 +139,8 @@ stesso binario e stesso codice, cambia solo la modalita' scelta
 all'installazione.
 
 ```bash
-sudo apt install ./namzero-lite_0.1.0_amd64.deb   # laptop Ubuntu
-sudo apt install ./namzero-lite_0.1.0_arm64.deb   # Raspberry Pi
+sudo apt install ./namzero-lite_0.1.18_amd64.deb  # laptop Ubuntu
+sudo apt install ./namzero-lite_0.1.18_arm64.deb  # Raspberry Pi
 sudo apt install ./namzero-lite_0.2.0_arm64.deb   # upgrade, config preservata
 sudo apt purge namzero-lite                       # pulizia completa
 ```

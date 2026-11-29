@@ -447,6 +447,22 @@ grep -iE "apertura|nessun device" ~/.local/state/namzero/namzero-lite-gui.log
 
 ## Limiti noti / fase 2
 
+### In questa versione
+
+- **Program Change e tasti coprono solo i primi 8-10 slot.** Con la lista
+  illimitata, gli slot oltre l'ottavo si scelgono dalla UI (combo o tab Preset),
+  non dal pedale. Una "pagina" di preset è nella roadmap.
+- **TONE3000 richiede un'applicazione registrata.** Il pacchetto include il
+  `client_id` dell'applicazione di namzero-lite (è una publishable key), quindi
+  funziona senza configurazione; chi vuole la propria la cambia in
+  `config/tone3000.json`. Il `redirect_uri` deve essere registrato sull'app.
+- **I file audio assenti dai preset non si possono inventare.** Alcuni preset
+  citano `models/FNDR-BFSR-VB-Edge-WRM2-CAB-FREE.nam`, `irs/celestion.wav`,
+  `irs/ir_lr_vp28.wav`, `irs/ir_lr_cl.wav`, che non sono nel repo: lo slot va in
+  bypass (o viene saltato) e la UI avvisa. Vanno aggiunti a mano in `models/` e
+  `irs/` e la build successiva li include.
+
+
 - Non c'è ancora un repository APT (`dists/`): l'upgrade è `apt install
   ./nuovo.deb`, non `apt upgrade`.
 - Le wheel di `dbus-fast` non sono vendute nel `.deb`: senza rete il bridge
