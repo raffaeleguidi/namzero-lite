@@ -10,9 +10,10 @@
   "slots": {
     "amp": {
       "file": "models/FNDR-BFSR-VB-Edge-WRM2-CAB-FREE.nam",
+      "gear_type": "amp_cab",
       "on": true,
       "slim": 0.49,
-      "trim_db": -6.0
+      "trim_db": 6.0
     },
     "comp": {
       "attack_ms": 10.0,
@@ -31,14 +32,14 @@
       "tone": 0.5
     },
     "drive": {
-      "amount": 0.15,
+      "amount": 0.63,
       "blend": 0.4,
-      "level_db": 0.0,
+      "level_db": -9.0,
       "low_db": 5.0,
       "mid_db": 4.0,
       "on": true,
       "tone": 0.55,
-      "type": "tubescreamer"
+      "type": "fuzz"
     },
     "filter": {
       "depth": 0.5,
@@ -55,7 +56,7 @@
     },
     "ir": {
       "file": "irs/celestion.wav",
-      "on": true,
+      "on": false,
       "taps": 2048
     },
     "mod": {
@@ -65,7 +66,7 @@
       "high_hz": 2200.0,
       "low_hz": 350.0,
       "mix": 1.0,
-      "on": false,
+      "on": true,
       "position": "pre_amp",
       "q": 3.0,
       "rate_hz": 4.5,

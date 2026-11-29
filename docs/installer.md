@@ -158,8 +158,9 @@ regola sudoers, nessun drop-in DNS.
 Il pacchetto include **tutti** i file audio disponibili al momento della build,
 perché senza di loro i preset non suonano:
 
-- i modelli NAM di `models/` (`*.nam`), copiati in `/opt/namzero-lite/models`;
-- le IR di `irs/` (`*.wav`, 86 file, ~5,7 MB), copiate in
+- i modelli NAM di `models/` (`*.nam`, 14 file, ~4 MB), copiati in
+  `/opt/namzero-lite/models`;
+- le IR di `irs/` (`*.wav`, 93 file), copiate in
   `/opt/namzero-lite/irs-factory`. `irs/` è un symlink ai dati utente, quindi
   le IR di fabbrica vivono in una directory separata: `postinst` le copia in
   `/var/lib/namzero/irs` (modalità servizio) e il launcher in
@@ -172,12 +173,15 @@ I `.zip` presenti in `models/` e `irs/` sono **estratti durante la build**: i
 presenti, quindi non aggiungono nulla; gli zip delle IR invece portano 84
 varianti che prima non venivano distribuite.)
 
-> **File mancanti nei preset.** Alcuni preset citano file che non esistono nel
-> repo e che quindi **non possono** essere inclusi: `models/FNDR-BFSR-VB-Edge-
-> WRM2-CAB-FREE.nam` (fenderish, plexi), `irs/celestion.wav`,
-> `irs/ir_lr_vp28.wav`, `irs/ir_lr_cl.wav`. `models/*.nam` e `irs/*.wav` sono
-> in `.gitignore`: se il modello del Fender serve, va messo a mano in `models/`
-> e la build successiva lo include.
+> **Due preset citano IR che non esistono.** `fenderish` usa
+> `irs/celestion.wav` e `plexi` usa `irs/ir_lr_vp28.wav`: quei nomi non
+> corrispondono a nessun file, né nel repo né sul dispositivo. Lo slot IR viene
+> quindi saltato (il preset suona senza cassa) e la UI avvisa. Gli altri
+> riferimenti dei preset ora risolvono tutti, incluso il modello Fender.
+>
+> `models/*.nam` e `irs/*.wav` sono in `.gitignore`: non stanno in git ma la
+> build li prende dal checkout. Per aggiungerne altri basta metterli in
+> `models/` o `irs/` e rifare il pacchetto.
 
 Se un preset cita un file che non esiste, il motore **non si ferma**: lo slot
 ampli va in bypass, lo slot IR viene saltato, e la UI mostra l'avviso. Prima
@@ -449,13 +453,14 @@ grep -iE "apertura|nessun device" ~/.local/state/namzero/namzero-lite-gui.log
 
 ### In questa versione
 
-- **Program Change e tasti coprono solo i primi 8-10 slot.** Con la lista
-  illimitata, gli slot oltre l'ottavo si scelgono dalla UI (combo o tab Preset),
-  non dal pedale. Una "pagina" di preset è nella roadmap.
-- **TONE3000 richiede un'applicazione registrata.** Il pacchetto include il
-  `client_id` dell'applicazione di namzero-lite (è una publishable key), quindi
-  funziona senza configurazione; chi vuole la propria la cambia in
-  `config/tone3000.json`. Il `redirect_uri` deve essere registrato sull'app.
+- **I tasti `0`-`9` della UI coprono dieci slot**; i Program Change arrivano a
+  127 (tutti i valori MIDI) sul canale configurato, quindi una pedaliera che li
+  manda raggiunge qualunque preset. La G-Board ne ha otto tasti: con lei si
+  arriva all'ottavo slot.
+- **TONE3000 è già configurato.** Il pacchetto include il `client_id`
+  dell'applicazione di namzero-lite (una publishable key, non un segreto) e il
+  `redirect_uri` è registrato sull'app: il login funziona senza toccare nulla.
+  Chi vuole una propria applicazione cambia `config/tone3000.json`.
 - **I file audio assenti dai preset non si possono inventare.** Alcuni preset
   citano `models/FNDR-BFSR-VB-Edge-WRM2-CAB-FREE.nam`, `irs/celestion.wav`,
   `irs/ir_lr_vp28.wav`, `irs/ir_lr_cl.wav`, che non sono nel repo: lo slot va in

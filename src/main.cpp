@@ -1330,8 +1330,9 @@ int main(int argc, char** argv) {
     if (midi_cfg.gboard_preset_pc && midi_cfg.gboard_pc_effects) {
         std::fprintf(stderr,
                      "avviso: gboard.preset_pc e gboard.pc_effects sono entrambi true: "
-                     "i PC 0-7 cambiano preset (priorita' preset); le azioni effetti "
-                     "legacy restano possibili solo per PC diversi da 0-7\n");
+                     "i PC cambiano preset (priorita' preset, fino a 127); le azioni "
+                     "effetti legacy restano solo sui PC che non corrispondono a uno "
+                     "slot esistente\n");
     }
 
     std::signal(SIGINT, on_signal);
@@ -3507,11 +3508,15 @@ int main(int argc, char** argv) {
                     last_pc_num = e.cc;
                     last_pc_at = pc_now;
                     if (pc_repeat) continue;
-                    // La G-Board ha 8 tasti: i Program Change coprono solo i
-                    // primi 8 preset, anche con la lista piu' lunga. Gli altri
-                    // si scelgono dalla UI.
+                    // Un Program Change copre tutti i 128 valori possibili
+                    // (0-127): il numero e' l'indice dello slot. Prima ci si
+                    // fermava a 7 perche' la G-Board ha otto tasti, ma la
+                    // pedaliera puo' mandarne di piu' (banchi, altri
+                    // controller) e con gli slot illimitati quel limite non ha
+                    // piu' ragione. Il canale resta separato da quello degli
+                    // effetti legacy (default 9), quindi non c'e' ambiguita'.
                     if (ch == midi_cfg.gboard_pc_preset_channel &&
-                        midi_cfg.gboard_preset_pc && e.cc <= 7 &&
+                        midi_cfg.gboard_preset_pc && e.cc <= 127 &&
                         e.cc < slot_count()) {
                         switch_slot.store(e.cc);
                         current_slot.store(e.cc);

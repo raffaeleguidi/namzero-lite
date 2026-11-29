@@ -55,7 +55,7 @@
     },
     "ir": {
       "file": "",
-      "on": true,
+      "on": false,
       "taps": 2048
     },
     "mod": {

@@ -60,8 +60,9 @@ preset è il prossimo passo.
 **Preset**
 - `config/presets.json`: **numero di slot libero** (nessun limite fisso: si
   aggiungono e tolgono preset), opzioni globali (gate, boost, auto-engage, EQ,
-  volume, tuner, looper), `start_slot`. I tasti `0`-`9` e i Program Change
-  coprono i primi 8-10; gli altri si scelgono dalla UI
+  volume, tuner, looper), `start_slot`. I tasti `0`-`9` coprono dieci slot; i
+  Program Change tutti i 128 valori MIDI, quindi qualunque preset è
+  raggiungibile da una pedaliera che li manda
 - Combo preset nella web UI (lista da `GET /api/presets`), navigazione blu
   dell'XTONE su tutti gli slot; banner `[N] - file.json (modello.nam)`
 - **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea in fondo copiando
