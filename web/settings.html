@@ -104,7 +104,16 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 <section><h2>IR (.wav)</h2><input type="file" id="up-irs" accept=".wav"><ul id="list-irs"></ul></section>
 <section><h2>TONE3000</h2>
 <p id="t3k-status" class="hint">…</p>
+<!-- client_id: prima si poteva impostare solo a mano in tone3000.json. Se e'
+     ancora il segnaposto del repo, TONE3000 risponde "invalid_client" e non si
+     capisce dove intervenire. Il campo lo rende evidente e modificabile. -->
+<div class="field" style="margin-top:8px">
+  <label for="t3k-cid">client_id</label>
+  <input id="t3k-cid" placeholder="t3k_pub_..." autocomplete="off" style="width:260px">
+</div>
+<p class="hint" id="t3k-redirect"></p>
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+  <button class="btn" id="t3k-save">Salva client_id</button>
   <a class="btn" href="/t3k/start?gear=amp">Scegli ampli</a>
   <a class="btn" href="/t3k/start?gear=ir">Scegli IR</a>
   <button class="btn" id="t3k-disc">Disconnetti</button>
@@ -709,10 +718,43 @@ setInterval(loadWifiStatus, 5000);
 function t3kStatus() {
   fetch("/api/t3k/status").then(r => r.json()).then(j => {
     const el = $("t3k-status");
-    if (!j.configured) el.textContent = "client_id mancante in config/tone3000.json";
-    else el.textContent = j.connected ? "account collegato" : "account non collegato";
+    if (!j.configured) {
+      el.textContent = "non configurato — " + (j.problem || "client_id mancante");
+      el.className = "hint err";
+    } else {
+      el.textContent = j.connected ? "account collegato" : "account non collegato";
+      el.className = "hint";
+    }
+    // Il campo mostra il valore attuale (il client_id non e' un segreto) ma
+    // non lo sovrascrive mentre l'utente sta scrivendo.
+    const cid = $("t3k-cid");
+    if (cid && document.activeElement !== cid) cid.value = j.client_id || "";
+    const red = $("t3k-redirect");
+    if (red) {
+      red.textContent = j.redirect_uri
+        ? "redirect URI da registrare su TONE3000: " + j.redirect_uri
+          + (j.redirect_override ? " (impostato a mano)" : "")
+        : "";
+    }
   }).catch(() => {});
 }
+$("t3k-save").onclick = () => {
+  const cid = $("t3k-cid").value.trim();
+  if (!cid) { t3kStatus(); return; }
+  fetch("/api/t3k/config", {method:"POST", headers:{"Content-Type":"application/json"},
+                            body: JSON.stringify({client_id: cid})})
+    .then(r => r.json()).then(j => {
+      const el = $("t3k-status");
+      if (j && j.ok) {
+        el.textContent = "client_id salvato — ora scegli ampli o IR";
+        el.className = "hint";
+      } else {
+        el.textContent = "client_id non valido — " + ((j && j.problem) || (j && j.error) || "errore");
+        el.className = "hint err";
+      }
+      t3kStatus();
+    }).catch(() => {});
+};
 $("t3k-disc").onclick = () => fetch("/api/t3k/disconnect", {method:"POST"}).then(t3kStatus);
 
 $("audio-apply").onclick = applyAudio;

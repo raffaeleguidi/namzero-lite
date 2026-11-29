@@ -399,7 +399,30 @@ In più `select { -webkit-appearance: none }` con una freccia disegnata in CSS:
 la parte chiusa del controllo è HTML e quindi resta coerente col tema scuro
 anche se il tema di sistema è chiaro.
 
-## TONE3000: redirect_uri
+## TONE3000: client_id e redirect_uri
+
+### Il client_id non e' un dato dell'utente
+
+`client_id` e' la **publishable key della tua applicazione** registrata su
+TONE3000 (sito → impostazioni account → API keys). Non e' un username e non si
+puo' ricavare al login: TONE3000 deve conoscere l'app *prima* di autenticare
+l'utente. Non esiste una registrazione dinamica: gli endpoint standard
+(`/api/v1/oauth/register`, `/.well-known/oauth-authorization-server`)
+rispondono 404.
+
+Va quindi creato **una volta**, per te o per chi distribuisce il pacchetto. Il
+valore del repo (`t3k_pub_ESEMPIO-SOSTITUISCI`) e' un segnaposto: se lo si usa,
+TONE3000 risponde `invalid_client` / `Unknown client_id`.
+
+Si imposta da *Impostazioni → TONE3000 → client_id* (o a mano in
+`config/tone3000.json`). Se il valore e' ancora il segnaposto, `/t3k/start`
+mostra una pagina di configurazione invece di rimandare a TONE3000 e farti
+leggere un errore incomprensibile. `GET /api/t3k/status` riporta `configured`,
+`problem`, `client_id` e il `redirect_uri` da registrare.
+
+### redirect_uri
+
+
 
 Il flusso è OAuth con PKCE: `GET /t3k/start` rimanda il browser a TONE3000, che
 autentica e poi reindirizza a `/t3k/callback`. TONE3000 **valida** il

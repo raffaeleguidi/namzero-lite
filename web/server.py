@@ -194,6 +194,32 @@ def t3k_redirect_uri(host_header, cfg=None):
     return "http://%s:%s/t3k/callback" % (h, port)
 
 
+# Valore di esempio del repo: NON e' un client_id valido. Se lo si manda a
+# TONE3000 la risposta e' "invalid_client / Unknown client_id", che l'utente
+# vede come pagina di errore dopo aver cliccato "Scegli ampli" senza capire
+# che il problema e' nel proprio file di configurazione.
+T3K_PLACEHOLDER = "SOSTITUISCI"
+
+
+def t3k_client_problem(cfg):
+    """Problema con il client_id, oppure "" se sembra valido.
+
+    Non si puo' validare davvero senza chiamare TONE3000 (il client_id ha un
+    formato pubblico, non e' un segreto): qui si intercettano i casi che
+    falliscono sempre, per dare un messaggio utile al posto dell'errore HTTP.
+    """
+    cid = str((cfg or {}).get("client_id") or "").strip()
+    if not cid:
+        return "client_id mancante: registra un'app su TONE3000 e incollalo qui"
+    if T3K_PLACEHOLDER.lower() in cid.lower():
+        return ("client_id ancora quello di esempio (%s): registra un'app su "
+                "TONE3000 e incolla il tuo" % cid)
+    if not cid.startswith("t3k_"):
+        return ("client_id sospetto: atteso un valore che inizia con \"t3k_\", "
+                "trovato \"%s\"" % cid[:24])
+    return ""
+
+
 def t3k_save(cfg):
     with open(T3K_CFG, "w") as f:
         json.dump(cfg, f, indent=2)
@@ -670,6 +696,79 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _html(self, markup, code=200):
+        body = markup.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _t3k_config_page(self, problem, cfg):
+        """Pagina mostrata al posto del redirect quando il client_id non va.
+
+        Si arriva qui cliccando "Scegli ampli/IR": una schermata con la
+        spiegazione e il campo da compilare e' piu' utile della risposta grezza
+        di TONE3000 ("invalid_client / Unknown client_id").
+        """
+        import html as _html
+        shown = _html.escape(problem)
+        cid = _html.escape(str(cfg.get("client_id") or ""))
+        redirect = _html.escape(t3k_redirect_uri(self.headers.get("Host", ""), cfg))
+        self._html("""<!doctype html><html lang="it"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TONE3000 non configurato</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;padding:24px;font:14px/1.5 system-ui,sans-serif;background:#15171c;color:#e6e9ef}
+.box{max-width:640px;margin:0 auto}
+h1{font-size:18px;margin:0 0 12px}
+p{margin:8px 0}
+.err{color:#f6a5a5}
+code{background:#12151b;border:1px solid #2c3240;border-radius:4px;padding:1px 5px}
+input{width:100%;box-sizing:border-box;padding:8px 10px;margin:6px 0;
+  background:#1e222b;color:#e6e9ef;border:1px solid #2c3240;border-radius:6px;font:inherit}
+button{padding:8px 14px;background:#1e222b;color:#e6e9ef;border:1px solid #4fd1c5;
+  border-radius:6px;font:inherit;cursor:pointer}
+a{color:#4fd1c5}
+#msg{margin-top:10px}
+</style></head><body><div class="box">
+<h1>TONE3000 non e' configurato</h1>
+<p class="err">@@PROBLEM@@</p>
+<p>Passi:</p>
+<ol>
+<li>Su <a href="https://www.tone3000.com" target="_blank" rel="noopener">tone3000.com</a>
+    crea un'applicazione OAuth (una volta sola).</li>
+<li>Come <b>redirect URI</b> registra esattamente:<br><code>@@REDIRECT@@</code></li>
+<li>Incolla qui il <b>client_id</b> dell'app e salva.</li>
+<li>Torna alle impostazioni e riprova <em>Scegli ampli</em>.</li>
+</ol>
+<form method="POST" action="/api/t3k/config" id="f">
+  <label for="cid">client_id</label>
+  <input id="cid" name="client_id" value="@@CID@@" placeholder="t3k_pub_..." autocomplete="off">
+  <button type="submit">Salva client_id</button>
+</form>
+<p id="msg" class="hint"></p>
+<p style="margin-top:18px"><a href="settings.html">Torna alle impostazioni</a></p>
+</div>
+<script>
+document.getElementById("f").addEventListener("submit", function(ev){
+  ev.preventDefault();
+  var cid = document.getElementById("cid").value.trim();
+  var msg = document.getElementById("msg");
+  fetch("/api/t3k/config", {method:"POST", headers:{"Content-Type":"application/json"},
+                            body: JSON.stringify({client_id: cid})})
+    .then(function(r){ return r.json().then(function(j){ return {s:r.status, j:j}; }); })
+    .then(function(o){
+      if (o.j && o.j.ok) { msg.className = "hint"; msg.textContent = "Salvato. Torna alle impostazioni e riprova."; }
+      else { msg.className = "err"; msg.textContent = (o.j && o.j.error) || "salvataggio non riuscito"; }
+    })
+    .catch(function(){ msg.className = "err"; msg.textContent = "salvataggio non riuscito"; });
+});
+</script></body></html>""".replace("@@PROBLEM@@", shown)
+            .replace("@@REDIRECT@@", redirect)
+            .replace("@@CID@@", cid))
+
     def _redirect(self, location):
         self.send_response(302)
         self.send_header("Location", location)
@@ -870,7 +969,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # redirect_uri: e' il valore che va registrato sull'app TONE3000.
             # Mostrarlo evita il tirare a indovinare quando il login fallisce
             # con un errore di redirect.
-            self._json({"configured": bool(cfg.get("client_id")),
+            problem = t3k_client_problem(cfg)
+            self._json({"configured": not problem,
+                        "problem": problem,
+                        "client_id": str(cfg.get("client_id") or ""),
                         "connected": bool(cfg.get("tokens")),
                         "redirect_uri": t3k_redirect_uri(
                             self.headers.get("Host", ""), cfg),
@@ -890,8 +992,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if self.path.startswith("/t3k/start"):
             cfg = t3k_cfg()
-            if not cfg.get("client_id"):
-                self._json({"error": "client_id mancante in config/tone3000.json"}, 500)
+            # Con un client_id non valido TONE3000 risponde "invalid_client /
+            # Unknown client_id": sembra un errore dell'app, e non si capisce
+            # che il problema e' la configurazione locale. Meglio dirlo qui.
+            problem = t3k_client_problem(cfg)
+            if problem:
+                self._t3k_config_page(problem, cfg)
                 return
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             gear = (q.get("gear", ["amp"])[0] or "amp").lower()
@@ -1009,6 +1115,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with open(os.path.join(d, name), "wb") as f:
                     f.write(blob)
                 self._json({"ok": True, "name": name, "kind": kind})
+                return
+            if self.path.startswith("/api/t3k/config"):
+                # Imposta il client_id senza dover modificare a mano
+                # config/tone3000.json. Il client_id di un'app OAuth pubblica
+                # non e' un segreto; i token restano dove sono.
+                try:
+                    raw = body.decode("utf-8", "replace").strip()
+                    if raw.startswith("{"):
+                        data = json.loads(raw)
+                    else:
+                        data = {k: v[0] for k, v in
+                                urllib.parse.parse_qs(raw).items()}
+                except (ValueError, UnicodeDecodeError):
+                    self._json({"error": "corpo non valido"}, 400)
+                    return
+                cid = str(data.get("client_id") or "").strip()
+                if not cid:
+                    self._json({"error": "client_id vuoto"}, 400)
+                    return
+                if any(ch in cid for ch in " \t\r\n/\\"):
+                    self._json({"error": "client_id con caratteri non ammessi"}, 400)
+                    return
+                if len(cid) > 200:
+                    self._json({"error": "client_id troppo lungo"}, 400)
+                    return
+                cfg = t3k_cfg()
+                cfg["client_id"] = cid
+                # Se cambia il client, i token del vecchio non valgono piu'.
+                if str(cfg.get("tokens") or ""):
+                    cfg["tokens"] = None
+                t3k_save(cfg)
+                problem = t3k_client_problem(cfg)
+                self._json({"ok": not problem, "problem": problem,
+                            "client_id": cid})
                 return
             if self.path.startswith("/api/t3k/disconnect"):
                 cfg = t3k_cfg()
