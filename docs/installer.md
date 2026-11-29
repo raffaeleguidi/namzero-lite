@@ -89,7 +89,12 @@ un'installazione non presidiata sul Pi resta `service` e sul laptop diventa
 ## Modalita' desktop
 
 Il launcher `/usr/bin/namzero-lite-gui` (Python 3 + GTK3 + WebKit2GTK,
-nessuna dipendenza pip) prepara al primo avvio un layout per-utente e avvia
+nessuna dipendenza pip). Il titolo della finestra riporta la versione
+installata (`namzero-lite v0.1.17`), letta da `/opt/namzero-lite/VERSION`:
+serve a distinguere a colpo d'occhio una copia di sviluppo da quella
+installata, che per il resto sono identiche.
+
+Il launcher prepara al primo avvio un layout per-utente e avvia
 motore e web server come processi figli:
 
 ```

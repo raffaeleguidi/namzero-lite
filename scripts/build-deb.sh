@@ -283,6 +283,12 @@ cp config/presets/*.json "$STAGE/etc/namzero/presets/"
 ln -s /etc/namzero "$STAGE/opt/$PKG/config"
 ln -s /var/lib/namzero/irs "$STAGE/opt/$PKG/irs"
 
+# VERSION: il launcher lo legge a runtime per mettere il numero nel titolo
+# della finestra. Copiare il file (invece di compilare il numero dentro il
+# launcher) evita che titolo e pacchetto possano divergere.
+printf '%s\n' "$VERSION" >"$STAGE/opt/$PKG/VERSION"
+chmod 0644 "$STAGE/opt/$PKG/VERSION"
+
 # Documentazione utile a bordo e referenziata dalle unit.
 install -m 0644 README.md "$STAGE/opt/$PKG/README.md"
 mkdir -p "$STAGE/opt/$PKG/docs"

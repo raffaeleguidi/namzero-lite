@@ -144,6 +144,25 @@ except (ImportError, ValueError) as exc:  # pragma: no cover - dipende dal siste
 # ── directory XDG ──────────────────────────────────────────────────────────
 
 
+def app_version() -> str:
+    """Versione del pacchetto, letta da APP_DIR/VERSION.
+
+    Letta a runtime e non compilata dentro il launcher: cosi' il numero mostrato
+    nel titolo e' sempre quello del pacchetto installato, senza possibilita' di
+    divergere. Se il file manca (checkout git senza installazione) si torna
+    "namzero-lite" senza versione, invece di mostrare un numero inventato.
+    """
+    for name in ("VERSION", "version"):
+        try:
+            with open(os.path.join(APP_DIR, name)) as f:
+                v = f.read().strip().lstrip("v")
+                if v:
+                    return v
+        except OSError:
+            continue
+    return ""
+
+
 def _xdg_dir(var: str, fallback: str) -> str:
     """Directory XDG: una variabile vuota o relativa vale come non impostata."""
     value = os.environ.get(var, "").strip()
@@ -618,7 +637,11 @@ class Launcher:
 
     def _build_window(self) -> None:
         window = Gtk.Window()
-        window.set_title("namzero-lite")
+        v = app_version()
+        # Il numero nel titolo serve a non confondere versioni diverse quando
+        # si prova una copia di sviluppo accanto a quella installata: prima
+        # erano indistinguibili.
+        window.set_title("namzero-lite v" + v if v else "namzero-lite")
         window.set_default_size(1100, 800)
         # Nome dell'icona, non un file: l'icona e' installata in hicolor come
         # namzero-lite.svg, cosi' il tema puo' fornirne una sua.
