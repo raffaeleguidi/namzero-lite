@@ -752,8 +752,16 @@ function t3kStatus() {
     if (!j || !j.configured) {
       t3kSetStatus("TONE3000 non configurato — " +
                    ((j && j.problem) || "client_id mancante in config/tone3000.json"), true);
+    } else if (j.connected) {
+      // La sessione si rinnova da sola finche' il refresh token e' valido:
+      // dire quando scade l'access token darebbe un'idea sbagliata (sembra
+      // che serva rifare il login). Si dice solo se il rinnovo automatico e'
+      // disponibile.
+      t3kSetStatus(j.can_refresh
+        ? "account collegato (la sessione si rinnova da sola)"
+        : "account collegato (sessione senza rinnovo: scadra' e andra' rifatto il login)");
     } else {
-      t3kSetStatus(j.connected ? "account collegato" : "account non collegato");
+      t3kSetStatus("account non collegato");
     }
     return j;
   }).catch(() => { t3kConnected = false; return null; });

@@ -16,6 +16,7 @@ import select
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -261,29 +262,90 @@ def _http(method, url, data=None, headers=None, timeout=60):
         return r.status, r.read(), dict(r.headers)
 
 
+# Serializza il refresh. I token endpoint ruotano il refresh_token: due
+# richieste simultanee (UI + SSE, o due schede) farebbero fallire la seconda
+# con invalid_grant, e si perderebbe la sessione per una gara.
+_t3k_refresh_lock = threading.Lock()
+
+
+def t3k_drop_tokens(motivo=""):
+    """Cancella i token: la UI torna "non collegato" e richiede il login."""
+    cfg = t3k_cfg()
+    if cfg.get("tokens"):
+        cfg["tokens"] = None
+        try:
+            t3k_save(cfg)
+        except OSError:
+            pass
+
+
 def t3k_token():
+    """Access token valido, rinnovandolo se serve. None se non c'e' sessione.
+
+    La sessione vive in config/tone3000.json e sopravvive ai riavvii: si
+    rinnova da sola finche' il refresh token e' valido. Se il rinnovo viene
+    rifiutato (refresh scaduto/revocato) i token vengono cancellati, cosi' la
+    UI chiede di nuovo il codice invece di fallire a ogni richiesta.
+    """
     cfg = t3k_cfg()
     toks = cfg.get("tokens") or {}
     if not toks or not cfg.get("client_id"):
         return None
-    if time.time() > float(toks.get("expires_at", 0)) - 60:
+    # Margine di 60 s: un token che scade mentre la richiesta e' in volo
+    # produrrebbe un 401 inutile.
+    if time.time() <= float(toks.get("expires_at", 0)) - 60:
+        return toks.get("access_token")
+
+    with _t3k_refresh_lock:
+        # Un'altra richiesta puo' aver gia' rinnovato mentre aspettavamo.
+        cfg = t3k_cfg()
+        toks = cfg.get("tokens") or {}
+        if not toks:
+            return None
+        if time.time() <= float(toks.get("expires_at", 0)) - 60:
+            return toks.get("access_token")
+
+        rt = str(toks.get("refresh_token") or "")
+        if not rt:
+            t3k_drop_tokens("nessun refresh token")
+            return None
         body = urllib.parse.urlencode({
             "grant_type": "refresh_token",
-            "refresh_token": toks.get("refresh_token", ""),
+            "refresh_token": rt,
             "client_id": cfg["client_id"],
         }).encode()
         try:
             _, raw, _ = _http("POST", T3K_API + "/api/v1/oauth/token", body,
                               {"Content-Type": "application/x-www-form-urlencoded"})
             d = json.loads(raw)
+            if not d.get("access_token"):
+                raise ValueError("risposta senza access_token")
+        except urllib.error.HTTPError as exc:
+            # 400 invalid_grant = refresh scaduto o revocato: la sessione e'
+            # finita, va rifatto il login. Un 5xx invece e' un guasto
+            # temporaneo di TONE3000: i token restano, si riprova dopo.
+            try:
+                payload = json.loads(exc.read().decode("utf-8", "replace"))
+            except Exception:
+                payload = {}
+            if exc.code in (400, 401) and payload.get("error") in (
+                    "invalid_grant", "invalid_client", "invalid_request"):
+                t3k_drop_tokens("refresh rifiutato: %s" % payload.get("error"))
+            return None
         except Exception:
             return None
+
         toks = {"access_token": d["access_token"],
-                "refresh_token": d.get("refresh_token", toks.get("refresh_token", "")),
+                # Se il server non ruota il refresh token, si tiene quello che
+                # abbiamo: sovrascriverlo con "" perderebbe la sessione.
+                "refresh_token": d.get("refresh_token") or rt,
                 "expires_at": time.time() + float(d.get("expires_in", 3600))}
         cfg["tokens"] = toks
-        t3k_save(cfg)
-    return toks["access_token"]
+        try:
+            t3k_save(cfg)
+        except OSError:
+            pass
+        return toks["access_token"]
 
 
 def t3k_get(path, raw=False):
@@ -959,15 +1021,28 @@ a{color:#4fd1c5}
             # Mostrarlo evita il tirare a indovinare quando il login fallisce
             # con un errore di redirect.
             problem = t3k_client_problem(cfg)
-            self._json({"configured": not problem,
-                        "problem": problem,
-                        "client_id": str(cfg.get("client_id") or ""),
-                        "connected": bool(cfg.get("tokens")),
-                        "redirect_uri": t3k_redirect_uri(
-                            self.headers.get("Host", ""), cfg),
-                        "redirect_override": bool(
-                            os.environ.get("NAMZERO_T3K_REDIRECT")
-                            or cfg.get("redirect_uri"))})
+            toks = cfg.get("tokens") or {}
+            exp = float(toks.get("expires_at", 0) or 0)
+            # "connected" = c'e' una sessione riutilizzabile, cioe' un access
+            # token valido oppure un refresh token con cui rinnovarlo. Non
+            # basta che il file contenga qualcosa: un access scaduto senza
+            # refresh non e' una sessione.
+            has_session = bool(toks.get("access_token") or toks.get("refresh_token"))
+            info = {
+                "configured": not problem,
+                "problem": problem,
+                "client_id": str(cfg.get("client_id") or ""),
+                "connected": has_session,
+                "expires_at": exp,
+                "expires_in": int(exp - time.time()) if exp else None,
+                "can_refresh": bool(toks.get("refresh_token")),
+                "redirect_uri": t3k_redirect_uri(
+                    self.headers.get("Host", ""), cfg),
+                "redirect_override": bool(
+                    os.environ.get("NAMZERO_T3K_REDIRECT")
+                    or cfg.get("redirect_uri")),
+            }
+            self._json(info)
             return
         if self.path.startswith("/api/t3k/tone"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

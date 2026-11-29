@@ -421,6 +421,27 @@ rispetta l'`interval` dichiarato da TONE3000 (se si polla troppo spesso
 l'endpoint risponde `slow_down` e l'attesa aumenta). Chiudendo la pagina si
 ferma tutto, senza thread pendenti nel server.
 
+### La sessione si conserva fino alla scadenza
+
+I token stanno in `config/tone3000.json` (permessi `0600`) e sopravvivono ai
+riavvii della macchina e del motore: non serve rifare il login a ogni avvio.
+
+L'access token scade (un'ora), il **refresh token** no: `t3k_token()` lo rinnova
+da solo 60 secondi prima della scadenza e salva il nuovo valore. Con la
+rotazione dei refresh token, due richieste simultanee potrebbero invalidarsi a
+vicenda: il rinnovo è serializzato da un lock e rilegge il file dentro la
+sezione critica.
+
+Casi di errore, distinti apposta:
+
+| Risposta del rinnovo | Cosa succede |
+|---|---|
+| `invalid_grant` / `invalid_client` (400/401) | sessione finita: i token vengono cancellati e la UI torna "non collegato", così il codice viene richiesto di nuovo |
+| errore 5xx o rete assente | guasto temporaneo: i token restano, si riprova alla chiamata successiva |
+
+`GET /api/t3k/status` riporta `connected` (c'è una sessione riutilizzabile),
+`can_refresh`, `expires_at` e `expires_in`.
+
 ### Il client_id non e' un dato dell'utente
 
 `client_id` e' la **publishable key della tua applicazione** registrata su
