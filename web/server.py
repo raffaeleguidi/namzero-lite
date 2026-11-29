@@ -728,14 +728,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _t3k_config_page(self, problem, cfg):
         """Pagina mostrata al posto del redirect quando il client_id non va.
 
-        Si arriva qui cliccando "Scegli ampli/IR": una schermata con la
-        spiegazione e il campo da compilare e' piu' utile della risposta grezza
-        di TONE3000 ("invalid_client / Unknown client_id").
+        Il client_id non si imposta dalla UI: e' configurazione, presente fin
+        dalla prima installazione. Questa pagina spiega il problema e dove
+        intervenire (config/tone3000.json), invece di lasciare l'utente davanti
+        alla risposta grezza di TONE3000 ("invalid_client").
         """
         import html as _html
-        shown = _html.escape(problem)
-        cid = _html.escape(str(cfg.get("client_id") or ""))
-        redirect = _html.escape(t3k_redirect_uri(self.headers.get("Host", ""), cfg))
         self._html("""<!doctype html><html lang="it"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TONE3000 non configurato</title>
@@ -747,48 +745,18 @@ h1{font-size:18px;margin:0 0 12px}
 p{margin:8px 0}
 .err{color:#f6a5a5}
 code{background:#12151b;border:1px solid #2c3240;border-radius:4px;padding:1px 5px}
-input{width:100%;box-sizing:border-box;padding:8px 10px;margin:6px 0;
-  background:#1e222b;color:#e6e9ef;border:1px solid #2c3240;border-radius:6px;font:inherit}
-button{padding:8px 14px;background:#1e222b;color:#e6e9ef;border:1px solid #4fd1c5;
-  border-radius:6px;font:inherit;cursor:pointer}
 a{color:#4fd1c5}
-#msg{margin-top:10px}
 </style></head><body><div class="box">
 <h1>TONE3000 non e' configurato</h1>
 <p class="err">@@PROBLEM@@</p>
-<p>Passi:</p>
-<ol>
-<li>Su <a href="https://www.tone3000.com" target="_blank" rel="noopener">tone3000.com</a>
-    crea un'applicazione OAuth (una volta sola).</li>
-<li>Come <b>redirect URI</b> registra esattamente:<br><code>@@REDIRECT@@</code></li>
-<li>Incolla qui il <b>client_id</b> dell'app e salva.</li>
-<li>Torna alle impostazioni e riprova <em>Scegli ampli</em>.</li>
-</ol>
-<form method="POST" action="/api/t3k/config" id="f">
-  <label for="cid">client_id</label>
-  <input id="cid" name="client_id" value="@@CID@@" placeholder="t3k_pub_..." autocomplete="off">
-  <button type="submit">Salva client_id</button>
-</form>
-<p id="msg" class="hint"></p>
+<p>Il <code>client_id</code> vive in <code>config/tone3000.json</code> e arriva
+   con il pacchetto. Se hai aggiornato da una versione precedente, il file puo'
+   contenere ancora il segnaposto di esempio.</p>
+<p>Per risolvere, imposta in quel file il client_id dell'applicazione
+   registrata su TONE3000 (e' una publishable key, non un segreto), oppure
+   reinstalla il pacchetto aggiornato.</p>
 <p style="margin-top:18px"><a href="settings.html">Torna alle impostazioni</a></p>
-</div>
-<script>
-document.getElementById("f").addEventListener("submit", function(ev){
-  ev.preventDefault();
-  var cid = document.getElementById("cid").value.trim();
-  var msg = document.getElementById("msg");
-  fetch("/api/t3k/config", {method:"POST", headers:{"Content-Type":"application/json"},
-                            body: JSON.stringify({client_id: cid})})
-    .then(function(r){ return r.json().then(function(j){ return {s:r.status, j:j}; }); })
-    .then(function(o){
-      if (o.j && o.j.ok) { msg.className = "hint"; msg.textContent = "Salvato. Torna alle impostazioni e riprova."; }
-      else { msg.className = "err"; msg.textContent = (o.j && o.j.error) || "salvataggio non riuscito"; }
-    })
-    .catch(function(){ msg.className = "err"; msg.textContent = "salvataggio non riuscito"; });
-});
-</script></body></html>""".replace("@@PROBLEM@@", shown)
-            .replace("@@REDIRECT@@", redirect)
-            .replace("@@CID@@", cid))
+</div></body></html>""".replace("@@PROBLEM@@", _html.escape(problem)))
 
     def _redirect(self, location):
         self.send_response(302)

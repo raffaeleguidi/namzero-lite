@@ -403,6 +403,11 @@ anche se il tema di sistema è chiaro.
 
 ### Due modi per accedere
 
+Il device flow parte **alla prima pressione di "Scegli ampli/IR"** se
+l'account non e' collegato; appena il login riesce si prosegue da soli verso la
+scelta del tono. A account collegato la pressione porta direttamente alla
+scelta.
+
 - **Codice dispositivo** (`/api/t3k/device/start` + `/api/t3k/device/poll`):
   niente `redirect_uri`, quindi niente URI da registrare e nessuna dipendenza
   da host e porta. L'app mostra un codice a 8 caratteri, lo si inserisce su
@@ -429,8 +434,9 @@ Va quindi creato **una volta**, per te o per chi distribuisce il pacchetto.
 Il pacchetto include il client_id dell'applicazione registrata per namzero-lite:
 e' una *publishable key*, pensata per essere distribuita, e non e' un segreto
 (i token di accesso invece sì, e stanno solo in `config/tone3000.json` con
-permessi `0600`). Chi vuole usare una propria applicazione la incolla da
-*Impostazioni → TONE3000 → client_id*.
+permessi `0600`). Non si imposta dalla UI: chi vuole usare una propria
+applicazione lo cambia in `config/tone3000.json` (o via `POST
+/api/t3k/config`).
 
 Le installazioni precedenti hanno ancora il segnaposto
 `t3k_pub_ESEMPIO-SOSTITUISCI`: `tone3000.json` e' un conffile, quindi dpkg non

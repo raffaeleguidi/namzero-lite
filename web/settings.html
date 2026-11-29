@@ -105,33 +105,24 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 <section><h2>IR (.wav)</h2><input type="file" id="up-irs" accept=".wav"><ul id="list-irs"></ul></section>
 <section><h2>TONE3000</h2>
 <p id="t3k-status" class="hint">…</p>
-<!-- client_id: prima si poteva impostare solo a mano in tone3000.json. Se e'
-     ancora il segnaposto del repo, TONE3000 risponde "invalid_client" e non si
-     capisce dove intervenire. Il campo lo rende evidente e modificabile. -->
-<div class="field" style="margin-top:8px">
-  <label for="t3k-cid">client_id</label>
-  <input id="t3k-cid" placeholder="t3k_pub_..." autocomplete="off" style="width:260px">
-</div>
-<p class="hint" id="t3k-redirect"></p>
+<!-- Il client_id non si imposta da qui: e' configurazione, presente fin dalla
+     prima installazione (config/tone3000.json). La UI mostra solo lo stato. -->
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-  <button class="btn" id="t3k-save">Salva client_id</button>
-  <button class="btn" id="t3k-device">Accedi con codice</button>
+  <button class="btn" id="t3k-amp">Scegli ampli</button>
+  <button class="btn" id="t3k-ir">Scegli IR</button>
   <button class="btn" id="t3k-disc">Disconnetti</button>
 </div>
-<!-- Device flow: niente redirect_uri da registrare, e funziona anche senza
-     browser sulla macchina (il codice si inserisce da un altro dispositivo).
-     Il flusso con redirect resta disponibile qui sotto come ripiego. -->
+<!-- Device flow, mostrato alla PRIMA pressione di "Scegli ampli/IR" se
+     l'account non e' collegato: si inserisce un codice su tone3000.com da
+     qualunque browser. Niente redirect_uri da registrare, e funziona anche
+     senza browser sulla macchina. Una volta collegati, la pressione successiva
+     porta direttamente alla scelta del tono. -->
 <div id="t3k-device-box" class="hidden" style="margin-top:10px;padding:10px;
      background:#12151b;border:1px solid #2c3240;border-radius:8px">
   <p class="hint" style="margin:0 0 6px">Apri questo indirizzo e inserisci il codice:</p>
   <p style="margin:0 0 6px"><a id="t3k-verify" href="#" target="_blank" rel="noopener"></a></p>
   <p style="margin:0;font-size:22px;font-weight:700;letter-spacing:2px" id="t3k-code"></p>
   <p class="hint" id="t3k-device-msg" style="margin-top:8px"></p>
-</div>
-<div class="hint" style="margin-top:10px">
-  Oppure, tramite browser su questa macchina:
-  <a href="/t3k/start?gear=amp">scegli ampli</a> ·
-  <a href="/t3k/start?gear=ir">scegli IR</a>
 </div></section>
 </div>
 <div class="panel" id="panel-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
@@ -730,53 +721,18 @@ $("ap-save").onclick = () => {
 setInterval(loadWifiStatus, 5000);
 
 // ── TONE3000 ───────────────────────────────────────────────────────────────
-function t3kStatus() {
-  fetch("/api/t3k/status").then(r => r.json()).then(j => {
-    const el = $("t3k-status");
-    if (!j.configured) {
-      el.textContent = "non configurato — " + (j.problem || "client_id mancante");
-      el.className = "hint err";
-    } else {
-      el.textContent = j.connected ? "account collegato" : "account non collegato";
-      el.className = "hint";
-    }
-    // Il campo mostra il valore attuale (il client_id non e' un segreto) ma
-    // non lo sovrascrive mentre l'utente sta scrivendo.
-    const cid = $("t3k-cid");
-    if (cid && document.activeElement !== cid) cid.value = j.client_id || "";
-    const red = $("t3k-redirect");
-    if (red) {
-      red.textContent = j.redirect_uri
-        ? "redirect URI da registrare su TONE3000: " + j.redirect_uri
-          + (j.redirect_override ? " (impostato a mano)" : "")
-        : "";
-    }
-  }).catch(() => {});
-}
-$("t3k-save").onclick = () => {
-  const cid = $("t3k-cid").value.trim();
-  if (!cid) { t3kStatus(); return; }
-  fetch("/api/t3k/config", {method:"POST", headers:{"Content-Type":"application/json"},
-                            body: JSON.stringify({client_id: cid})})
-    .then(r => r.json()).then(j => {
-      const el = $("t3k-status");
-      if (j && j.ok) {
-        el.textContent = "client_id salvato — ora scegli ampli o IR";
-        el.className = "hint";
-      } else {
-        el.textContent = "client_id non valido — " + ((j && j.problem) || (j && j.error) || "errore");
-        el.className = "hint err";
-      }
-      t3kStatus();
-    }).catch(() => {});
-};
-$("t3k-disc").onclick = () => fetch("/api/t3k/disconnect", {method:"POST"}).then(t3kStatus);
-
-// ── TONE3000: device flow ────────────────────────────────────────────────
-// Il polling lo guida il browser: il server tiene solo lo stato del flusso
-// (device_code) e rispetta l'interval dichiarato da TONE3000. Cosi' non serve
-// un thread nel server e chiudendo la pagina si ferma tutto.
+// Il client_id non si tocca dalla UI: e' configurazione, presente fin dalla
+// prima installazione. Qui si gestiscono solo lo stato dell'account e la
+// scelta del tono.
+//
+// Flusso: la prima pressione di "Scegli ampli/IR" senza account collegato
+// avvia il device flow (codice da inserire su tone3000.com). Appena il login
+// riesce si prosegue da soli verso la scelta del tono, cosi' l'utente non deve
+// premere di nuovo.
+let t3kConnected = false;
 let t3kTimer = null;
+let t3kPendingGear = "";     // "amp" | "ir": cosa fare appena il login riesce
+
 function t3kStopPolling() {
   if (t3kTimer) { clearTimeout(t3kTimer); t3kTimer = null; }
 }
@@ -785,6 +741,30 @@ function t3kDeviceMsg(text, isError) {
   el.textContent = text || "";
   el.className = "hint" + (isError ? " err" : "");
 }
+function t3kSetStatus(text, isError) {
+  const el = $("t3k-status");
+  el.textContent = text;
+  el.className = "hint" + (isError ? " err" : "");
+}
+function t3kStatus() {
+  return fetch("/api/t3k/status").then(r => r.json()).then(j => {
+    t3kConnected = !!(j && j.connected);
+    if (!j || !j.configured) {
+      t3kSetStatus("TONE3000 non configurato — " +
+                   ((j && j.problem) || "client_id mancante in config/tone3000.json"), true);
+    } else {
+      t3kSetStatus(j.connected ? "account collegato" : "account non collegato");
+    }
+    return j;
+  }).catch(() => { t3kConnected = false; return null; });
+}
+
+// Prosegue verso la scelta del tono con il flusso OAuth (browser su questa
+// macchina). Richiede che il redirect_uri sia registrato sull'app TONE3000.
+function t3kChoose(gear) {
+  window.location = "/t3k/start?gear=" + encodeURIComponent(gear || "amp");
+}
+
 function t3kPoll() {
   fetch("/api/t3k/device/poll", {method:"POST"})
     .then(r => r.json().then(j => ({s:r.status, j})))
@@ -792,9 +772,13 @@ function t3kPoll() {
       if (!j) return;
       if (j.status === "ok") {
         t3kStopPolling();
+        t3kConnected = true;
         t3kDeviceMsg("Collegato.");
         $("t3k-device-box").classList.add("hidden");
         t3kStatus();
+        const gear = t3kPendingGear;
+        t3kPendingGear = "";
+        if (gear) t3kChoose(gear);   // continua da dove l'utente aveva premuto
         return;
       }
       if (j.status === "pending") {
@@ -803,32 +787,70 @@ function t3kPoll() {
         return;
       }
       t3kStopPolling();
+      t3kPendingGear = "";
       t3kDeviceMsg(j.error || "login non riuscito", true);
     })
     .catch(() => {
       t3kStopPolling();
+      t3kPendingGear = "";
       t3kDeviceMsg("server non raggiungibile", true);
     });
 }
-$("t3k-device").onclick = () => {
+
+// Primo passo del device flow: chiede il codice e lo mostra.
+function t3kStartLogin(gear) {
   t3kStopPolling();
+  t3kPendingGear = gear || "";
   t3kDeviceMsg("Preparo il codice…");
+  $("t3k-device-box").classList.remove("hidden");
   fetch("/api/t3k/device/start", {method:"POST"})
     .then(r => r.json().then(j => ({s:r.status, j})))
     .then(({j}) => {
       if (!j || !j.ok) {
         t3kDeviceMsg((j && j.error) || "avvio non riuscito", true);
+        t3kPendingGear = "";
         return;
       }
       $("t3k-code").textContent = j.user_code || "";
       const link = $("t3k-verify");
       link.href = j.verification_uri_complete || j.verification_uri || "#";
       link.textContent = j.verification_uri || "";
-      $("t3k-device-box").classList.remove("hidden");
       t3kDeviceMsg("In attesa dell'approvazione…");
       t3kPoll();
     })
-    .catch(() => t3kDeviceMsg("server non raggiungibile", true));
+    .catch(() => {
+      t3kPendingGear = "";
+      t3kDeviceMsg("server non raggiungibile", true);
+    });
+}
+
+// "Scegli ampli/IR": se c'e' gia' l'account si va dritti alla scelta, altrimenti
+// si chiede prima il codice. Lo stato viene riletto dal server invece di
+// fidarsi della variabile locale: i token possono essere scaduti.
+function t3kOnChoose(gear) {
+  t3kStatus().then(j => {
+    if (j && j.configured && j.connected) {
+      t3kChoose(gear);
+      return;
+    }
+    if (j && !j.configured) {
+      // Senza client_id valido TONE3000 risponderebbe invalid_client: inutile
+      // chiedere un codice che non si potrebbe riscattare.
+      t3kSetStatus("TONE3000 non configurato — " +
+                   (j.problem || "client_id mancante in config/tone3000.json"), true);
+      return;
+    }
+    t3kStartLogin(gear);
+  });
+}
+
+$("t3k-amp").onclick = () => t3kOnChoose("amp");
+$("t3k-ir").onclick = () => t3kOnChoose("ir");
+$("t3k-disc").onclick = () => {
+  t3kStopPolling();
+  t3kPendingGear = "";
+  $("t3k-device-box").classList.add("hidden");
+  fetch("/api/t3k/disconnect", {method:"POST"}).then(t3kStatus);
 };
 
 $("audio-apply").onclick = applyAudio;
