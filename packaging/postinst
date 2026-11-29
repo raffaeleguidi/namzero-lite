@@ -173,6 +173,36 @@ configure)
         fi
     fi
 
+    # ── migrazione del client_id TONE3000 ────────────────────────────────
+    # tone3000.json e' un conffile: dpkg conserva la versione dell'utente, e le
+    # installazioni precedenti hanno il segnaposto "ESEMPIO-SOSTITUISCI". Senza
+    # questa migrazione chi aggiorna si ritroverebbe "invalid_client" e
+    # penserebbe a un guasto. Si tocca solo il segnaposto, mai una key reale;
+    # i token restano come sono.
+    T3K_JSON="$CFG/tone3000.json"
+    T3K_DEFAULT='t3k_pub_QOuDudRAy_RjBkTR3MRmAShNt4MxuXbd'
+    if [ -f "$T3K_JSON" ] && grep -q 'SOSTITUISCI' "$T3K_JSON" 2>/dev/null; then
+        if command -v python3 >/dev/null 2>&1 &&
+            python3 - "$T3K_JSON" "$T3K_DEFAULT" <<'PYEOF'
+import json, sys
+path, cid = sys.argv[1], sys.argv[2]
+with open(path) as f:
+    cfg = json.load(f)
+if "SOSTITUISCI" in str(cfg.get("client_id", "")):
+    cfg["client_id"] = cid
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    sys.exit(0)
+sys.exit(1)
+PYEOF
+        then
+            log "client_id TONE3000 aggiornato dal segnaposto al valore predefinito"
+        else
+            log "ATTENZIONE: client_id TONE3000 ancora al segnaposto; impostalo dalla UI (Impostazioni > TONE3000)"
+        fi
+    fi
+
     # Copia factory per ripristinare un file rotto senza reinstallare.
     if [ ! -f "$STATE/factory-defaults/presets.json" ] && [ -d "$CFG" ]; then
         rm -rf "$STATE/factory-defaults"

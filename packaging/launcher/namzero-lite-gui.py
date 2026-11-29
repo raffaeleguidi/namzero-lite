@@ -54,6 +54,11 @@ SYSTEM_PYTHON = "/usr/bin/python3"
 # Lock esclusivo del motore: se e' preso, un secondo motore uscirebbe subito.
 ENGINE_LOCK = "/tmp/namzero-lite.lock"
 
+# Client_id pubblico dell'applicazione TONE3000 registrata per namzero-lite.
+# E' una "publishable key": sicura da distribuire, non e' un segreto
+# (i token di accesso sì, e vivono solo in tone3000.json).
+T3K_DEFAULT_CLIENT_ID = "t3k_pub_QOuDudRAy_RjBkTR3MRmAShNt4MxuXbd"
+
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 # Il motore deve aprire device e modelli: 10 s coprono un Pi Zero sotto carico.
@@ -192,6 +197,37 @@ def ensure_config() -> tuple[str, bool]:
         except OSError:
             continue
     return cfg, False
+
+
+def migrate_t3k_client() -> bool:
+    """Sostituisce il vecchio segnaposto TONE3000 con il client_id predefinito.
+
+    tone3000.json e' un conffile: chi aggiorna da una versione precedente si
+    ritrova ancora "t3k_pub_ESEMPIO-SOSTITUISCI" nella propria config, e il
+    login fallisce con "invalid_client" sembrando un guasto dell'app. Il
+    postinst migra /etc/namzero, ma la config per-utente della modalita'
+    desktop non la tocca nessuno: la si sistema qui.
+
+    Si modifica solo il segnaposto: una key diversa (anche se sbagliata) e'
+    una scelta dell'utente e non va sovrascritta. I token restano intatti.
+    Ritorna True se il file e' stato cambiato.
+    """
+    path = os.path.join(config_dir(), "tone3000.json")
+    try:
+        with open(path) as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if "SOSTITUISCI" not in str(cfg.get("client_id", "")):
+        return False
+    cfg["client_id"] = T3K_DEFAULT_CLIENT_ID
+    try:
+        with open(path, "w") as f:
+            json.dump(cfg, f, indent=2)
+            f.write("\n")
+    except OSError:
+        return False
+    return True
 
 
 def ensure_data_root(cfg: str) -> tuple[str, bool]:
@@ -519,6 +555,10 @@ class Launcher:
         cfg, seeded = ensure_config()
         if seeded:
             self._note("config per-utente creata in %s" % cfg)
+        if migrate_t3k_client():
+            self._note(
+                "client_id TONE3000 aggiornato dal segnaposto al valore predefinito"
+            )
         self.data, linked = ensure_data_root(cfg)
         if not linked:
             self._note(

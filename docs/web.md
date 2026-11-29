@@ -401,6 +401,21 @@ anche se il tema di sistema è chiaro.
 
 ## TONE3000: client_id e redirect_uri
 
+### Due modi per accedere
+
+- **Codice dispositivo** (`/api/t3k/device/start` + `/api/t3k/device/poll`):
+  niente `redirect_uri`, quindi niente URI da registrare e nessuna dipendenza
+  da host e porta. L'app mostra un codice a 8 caratteri, lo si inserisce su
+  <https://www.tone3000.com/activate> da qualunque browser — funziona anche sul
+  Pi senza browser. È il modo consigliato.
+- **Browser sulla macchina** (`/t3k/start`): flusso OAuth con PKCE e redirect a
+  `/t3k/callback`. Richiede che il `redirect_uri` sia registrato sull'app.
+
+Il polling lo guida il browser: il server tiene solo il `device_code` e
+rispetta l'`interval` dichiarato da TONE3000 (se si polla troppo spesso
+l'endpoint risponde `slow_down` e l'attesa aumenta). Chiudendo la pagina si
+ferma tutto, senza thread pendenti nel server.
+
 ### Il client_id non e' un dato dell'utente
 
 `client_id` e' la **publishable key della tua applicazione** registrata su
@@ -410,9 +425,18 @@ l'utente. Non esiste una registrazione dinamica: gli endpoint standard
 (`/api/v1/oauth/register`, `/.well-known/oauth-authorization-server`)
 rispondono 404.
 
-Va quindi creato **una volta**, per te o per chi distribuisce il pacchetto. Il
-valore del repo (`t3k_pub_ESEMPIO-SOSTITUISCI`) e' un segnaposto: se lo si usa,
-TONE3000 risponde `invalid_client` / `Unknown client_id`.
+Va quindi creato **una volta**, per te o per chi distribuisce il pacchetto.
+Il pacchetto include il client_id dell'applicazione registrata per namzero-lite:
+e' una *publishable key*, pensata per essere distribuita, e non e' un segreto
+(i token di accesso invece sì, e stanno solo in `config/tone3000.json` con
+permessi `0600`). Chi vuole usare una propria applicazione la incolla da
+*Impostazioni → TONE3000 → client_id*.
+
+Le installazioni precedenti hanno ancora il segnaposto
+`t3k_pub_ESEMPIO-SOSTITUISCI`: `tone3000.json` e' un conffile, quindi dpkg non
+lo sostituisce. Il postinst migra `/etc/namzero`, il launcher migra la config
+per-utente. In entrambi i casi si tocca **solo** il segnaposto: una key diversa
+non viene mai sovrascritta.
 
 Si imposta da *Impostazioni → TONE3000 → client_id* (o a mano in
 `config/tone3000.json`). Se il valore e' ancora il segnaposto, `/t3k/start`

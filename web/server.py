@@ -17,6 +17,7 @@ import shutil
 import socket
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -47,7 +48,9 @@ WIFI = os.environ.get("NAMZERO_WIFI_CONFIG") or os.path.join(ROOT, "config/wifi.
 WIFI_AP_DEFAULT = {"enabled": True, "ssid": "namzero-lite",
                    "password": "namzero-lite"}
 WIFI_AP_CON = "namzero-lite-ap"
-T3K_API = "https://www.tone3000.com"
+# Override solo per test: punta a un server TONE3000 simulato cosi' i test
+# possono esercitare il flusso OAuth senza rete e senza un client_id vero.
+T3K_API = os.environ.get("NAMZERO_T3K_API") or "https://www.tone3000.com"
 T3K_CFG = os.path.join(ROOT, "config/tone3000.json")
 PORT = int(os.environ.get("NAMZERO_WEB_PORT", "8080"))
 _pending = {}  # state -> {verifier, redirect_uri}
@@ -224,6 +227,24 @@ def t3k_save(cfg):
     with open(T3K_CFG, "w") as f:
         json.dump(cfg, f, indent=2)
     os.chmod(T3K_CFG, 0o600)
+
+
+# Device Authorization flow: stato fra /device/start e i poll successivi.
+# Un solo flusso alla volta (una persona davanti a una macchina): una nuova
+# richiesta sostituisce la precedente, che altrimenti resterebbe appesa.
+_device = {}
+
+
+def t3k_save_tokens(d):
+    """Salva i token della risposta token endpoint (formato comune ai flussi)."""
+    cfg = t3k_cfg()
+    cfg["tokens"] = {
+        "access_token": d.get("access_token", ""),
+        "refresh_token": d.get("refresh_token", ""),
+        "expires_at": time.time() + float(d.get("expires_in", 3600)),
+    }
+    t3k_save(cfg)
+    return cfg
 
 
 def _b64u(raw):
@@ -1115,6 +1136,105 @@ document.getElementById("f").addEventListener("submit", function(ev){
                 with open(os.path.join(d, name), "wb") as f:
                     f.write(blob)
                 self._json({"ok": True, "name": name, "kind": kind})
+                return
+            if self.path.startswith("/api/t3k/device/start"):
+                # Device flow: niente redirect_uri, quindi niente URI da
+                # registrare sull'app e niente dipendenza da host/porta.
+                # L'utente inserisce un codice su tone3000.com da qualunque
+                # browser; funziona anche sul Pi senza browser.
+                cfg = t3k_cfg()
+                problem = t3k_client_problem(cfg)
+                if problem:
+                    self._json({"error": problem}, 400)
+                    return
+                body_in = urllib.parse.urlencode(
+                    {"client_id": cfg["client_id"]}).encode()
+                try:
+                    _, raw, _ = _http(
+                        "POST", T3K_API + "/api/v1/oauth/device_authorization",
+                        body_in,
+                        {"Content-Type": "application/x-www-form-urlencoded"})
+                    d = json.loads(raw)
+                except Exception as exc:
+                    self._json({"error": "TONE3000 non raggiungibile: %s" % exc}, 502)
+                    return
+                if not d.get("device_code") or not d.get("user_code"):
+                    self._json({"error": "risposta inattesa da TONE3000",
+                                "detail": str(d)[:200]}, 502)
+                    return
+                _device.clear()
+                _device.update({
+                    "device_code": d["device_code"],
+                    "client_id": cfg["client_id"],
+                    "interval": max(1.0, float(d.get("interval", 5))),
+                    "expires_at": time.time() + float(d.get("expires_in", 600)),
+                    "next_poll": time.time(),   # il primo poll si puo' fare subito
+                })
+                self._json({"ok": True,
+                            "user_code": d["user_code"],
+                            "verification_uri": d.get("verification_uri",
+                                                      "https://www.tone3000.com/activate"),
+                            "verification_uri_complete": d.get(
+                                "verification_uri_complete", ""),
+                            "expires_in": int(d.get("expires_in", 600)),
+                            "interval": _device["interval"]})
+                return
+            if self.path.startswith("/api/t3k/device/poll"):
+                if not _device:
+                    self._json({"status": "none",
+                                "error": "nessun flusso in corso: riavvia il login"}, 409)
+                    return
+                now = time.time()
+                if now >= _device["expires_at"]:
+                    _device.clear()
+                    self._json({"status": "expired",
+                                "error": "codice scaduto: riavvia il login"}, 410)
+                    return
+                if now < _device["next_poll"]:
+                    # Il server fa rispettare l'interval dichiarato: TONE3000
+                    # risponde slow_down se si polla troppo spesso, e ripetere
+                    # il poll non accelera nulla.
+                    self._json({"status": "pending",
+                                "retry_in": round(_device["next_poll"] - now, 1)})
+                    return
+                body_in = urllib.parse.urlencode({
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code": _device["device_code"],
+                    "client_id": _device["client_id"],
+                }).encode()
+                try:
+                    _, raw, _ = _http(
+                        "POST", T3K_API + "/api/v1/oauth/token", body_in,
+                        {"Content-Type": "application/x-www-form-urlencoded"})
+                    d = json.loads(raw)
+                except urllib.error.HTTPError as exc:
+                    # In attesa l'endpoint risponde 400 con un codice preciso.
+                    try:
+                        d = json.loads(exc.read().decode("utf-8", "replace"))
+                    except Exception:
+                        d = {}
+                    err = str(d.get("error", ""))
+                    if err == "authorization_pending":
+                        _device["next_poll"] = now + _device["interval"]
+                        self._json({"status": "pending"})
+                        return
+                    if err == "slow_down":
+                        _device["interval"] += 5
+                        _device["next_poll"] = now + _device["interval"]
+                        self._json({"status": "pending"})
+                        return
+                    _device.clear()
+                    msg = (d.get("error_description") or err or
+                           "login non riuscito")
+                    self._json({"status": "error", "error": msg}, 400)
+                    return
+                except Exception as exc:
+                    self._json({"status": "error",
+                                "error": "TONE3000 non raggiungibile: %s" % exc}, 502)
+                    return
+                _device.clear()
+                t3k_save_tokens(d)
+                self._json({"status": "ok", "connected": True})
                 return
             if self.path.startswith("/api/t3k/config"):
                 # Imposta il client_id senza dover modificare a mano

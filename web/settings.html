@@ -28,6 +28,7 @@ main { padding:16px; }
 /* Tab nascoste a runtime (es. WiFi in modalità desktop): restano nel DOM ma
    non occupano spazio e non sono selezionabili. */
 nav.tabs .tab.hidden, .panel.hidden { display:none; }
+.hidden { display:none; }
 section { background:#1e222b; border:1px solid #2c3240; border-radius:12px; padding:12px; min-width:260px; max-width:420px; box-sizing:border-box; }
 h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:#8b93a7; margin:0 0 8px; }
 input[type=file] { color:#e6e9ef; max-width:100%; }
@@ -114,9 +115,23 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 <p class="hint" id="t3k-redirect"></p>
 <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
   <button class="btn" id="t3k-save">Salva client_id</button>
-  <a class="btn" href="/t3k/start?gear=amp">Scegli ampli</a>
-  <a class="btn" href="/t3k/start?gear=ir">Scegli IR</a>
+  <button class="btn" id="t3k-device">Accedi con codice</button>
   <button class="btn" id="t3k-disc">Disconnetti</button>
+</div>
+<!-- Device flow: niente redirect_uri da registrare, e funziona anche senza
+     browser sulla macchina (il codice si inserisce da un altro dispositivo).
+     Il flusso con redirect resta disponibile qui sotto come ripiego. -->
+<div id="t3k-device-box" class="hidden" style="margin-top:10px;padding:10px;
+     background:#12151b;border:1px solid #2c3240;border-radius:8px">
+  <p class="hint" style="margin:0 0 6px">Apri questo indirizzo e inserisci il codice:</p>
+  <p style="margin:0 0 6px"><a id="t3k-verify" href="#" target="_blank" rel="noopener"></a></p>
+  <p style="margin:0;font-size:22px;font-weight:700;letter-spacing:2px" id="t3k-code"></p>
+  <p class="hint" id="t3k-device-msg" style="margin-top:8px"></p>
+</div>
+<div class="hint" style="margin-top:10px">
+  Oppure, tramite browser su questa macchina:
+  <a href="/t3k/start?gear=amp">scegli ampli</a> ·
+  <a href="/t3k/start?gear=ir">scegli IR</a>
 </div></section>
 </div>
 <div class="panel" id="panel-audio" role="tabpanel" aria-labelledby="tab-audio" hidden>
@@ -756,6 +771,65 @@ $("t3k-save").onclick = () => {
     }).catch(() => {});
 };
 $("t3k-disc").onclick = () => fetch("/api/t3k/disconnect", {method:"POST"}).then(t3kStatus);
+
+// ── TONE3000: device flow ────────────────────────────────────────────────
+// Il polling lo guida il browser: il server tiene solo lo stato del flusso
+// (device_code) e rispetta l'interval dichiarato da TONE3000. Cosi' non serve
+// un thread nel server e chiudendo la pagina si ferma tutto.
+let t3kTimer = null;
+function t3kStopPolling() {
+  if (t3kTimer) { clearTimeout(t3kTimer); t3kTimer = null; }
+}
+function t3kDeviceMsg(text, isError) {
+  const el = $("t3k-device-msg");
+  el.textContent = text || "";
+  el.className = "hint" + (isError ? " err" : "");
+}
+function t3kPoll() {
+  fetch("/api/t3k/device/poll", {method:"POST"})
+    .then(r => r.json().then(j => ({s:r.status, j})))
+    .then(({j}) => {
+      if (!j) return;
+      if (j.status === "ok") {
+        t3kStopPolling();
+        t3kDeviceMsg("Collegato.");
+        $("t3k-device-box").classList.add("hidden");
+        t3kStatus();
+        return;
+      }
+      if (j.status === "pending") {
+        t3kDeviceMsg("In attesa dell'approvazione…");
+        t3kTimer = setTimeout(t3kPoll, 5000);
+        return;
+      }
+      t3kStopPolling();
+      t3kDeviceMsg(j.error || "login non riuscito", true);
+    })
+    .catch(() => {
+      t3kStopPolling();
+      t3kDeviceMsg("server non raggiungibile", true);
+    });
+}
+$("t3k-device").onclick = () => {
+  t3kStopPolling();
+  t3kDeviceMsg("Preparo il codice…");
+  fetch("/api/t3k/device/start", {method:"POST"})
+    .then(r => r.json().then(j => ({s:r.status, j})))
+    .then(({j}) => {
+      if (!j || !j.ok) {
+        t3kDeviceMsg((j && j.error) || "avvio non riuscito", true);
+        return;
+      }
+      $("t3k-code").textContent = j.user_code || "";
+      const link = $("t3k-verify");
+      link.href = j.verification_uri_complete || j.verification_uri || "#";
+      link.textContent = j.verification_uri || "";
+      $("t3k-device-box").classList.remove("hidden");
+      t3kDeviceMsg("In attesa dell'approvazione…");
+      t3kPoll();
+    })
+    .catch(() => t3kDeviceMsg("server non raggiungibile", true));
+};
 
 $("audio-apply").onclick = applyAudio;
 
