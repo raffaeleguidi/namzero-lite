@@ -507,6 +507,25 @@ valore da copiare nella configurazione dell'app su TONE3000.
 curl -s http://127.0.0.1:8080/api/t3k/status | python3 -m json.tool
 ```
 
+## Versione (`GET /api/ping`)
+
+`/api/ping` riporta il nome, la **versione** del pacchetto, il PID e la root
+dati:
+
+```bash
+curl -s http://127.0.0.1:8080/api/ping
+{"app":"namzero-lite","version":"0.1.18","pid":6669,"root":"/home/raffaele/.local/share/namzero"}
+```
+
+Serve a distinguere una copia di sviluppo da quella installata anche senza
+finestra (sul Pi, o via SSH): prima erano indistinguibili. La versione viene
+letta da `VERSION` accanto all'applicazione — lo stesso file da cui il launcher
+prende il numero nel titolo, così le due non possono divergere. Se il file manca
+il campo è vuoto, non inventato.
+
+La pagina delle impostazioni mostra la stessa versione in alto a destra, presa
+dal ping della build che sta rispondendo.
+
 ## Modalità dell'installazione (`GET /api/mode`)
 
 Restituisce `{"mode":"desktop"}` o `{"mode":"service"}`, letto da

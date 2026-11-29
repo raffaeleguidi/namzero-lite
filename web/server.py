@@ -147,6 +147,25 @@ def t3k_cfg():
         return {"client_id": "", "tokens": None}
 
 
+def app_version():
+    """Versione del pacchetto, da APP/VERSION (o "" se manca).
+
+    Letta dal file e non scritta nel codice: la stessa sorgente che usa il
+    launcher per il titolo della finestra, cosi' le due non possono divergere.
+    Su un checkout git senza installazione il file c'e' comunque (e' in repo),
+    su un pacchetto lo scrive build-deb.sh.
+    """
+    for name in ("VERSION", "version"):
+        try:
+            with open(os.path.join(APP, name)) as f:
+                v = f.read().strip().lstrip("v")
+                if v:
+                    return v
+        except OSError:
+            continue
+    return ""
+
+
 def detect_mode():
     """Modalita' di installazione: "desktop" o "service".
 
@@ -1069,7 +1088,11 @@ a{color:#4fd1c5}
             # proprio un altro processo che occupa la stessa porta. Il campo
             # "root" distingue anche due istanze nostre con dati diversi
             # (es. un vecchio web server rimasto attivo come root in /root).
-            self._json({"app": "namzero-lite", "pid": os.getpid(),
+            # "version" serve a capire a colpo d'occhio quale build sta
+            # rispondendo: senza, una copia di sviluppo e quella installata
+            # sono indistinguibili anche via curl.
+            self._json({"app": "namzero-lite", "version": app_version(),
+                        "pid": os.getpid(),
                         "root": os.path.realpath(ROOT)})
             return
         if path == "/api/presets/download":
