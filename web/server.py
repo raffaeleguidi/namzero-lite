@@ -230,24 +230,6 @@ def t3k_save(cfg):
     os.chmod(T3K_CFG, 0o600)
 
 
-# Device Authorization flow: stato fra /device/start e i poll successivi.
-# Un solo flusso alla volta (una persona davanti a una macchina): una nuova
-# richiesta sostituisce la precedente, che altrimenti resterebbe appesa.
-_device = {}
-
-
-def t3k_save_tokens(d):
-    """Salva i token della risposta token endpoint (formato comune ai flussi)."""
-    cfg = t3k_cfg()
-    cfg["tokens"] = {
-        "access_token": d.get("access_token", ""),
-        "refresh_token": d.get("refresh_token", ""),
-        "expires_at": time.time() + float(d.get("expires_in", 3600)),
-    }
-    t3k_save(cfg)
-    return cfg
-
-
 def _b64u(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
@@ -1064,7 +1046,16 @@ a{color:#4fd1c5}
                 self._t3k_config_page(problem, cfg)
                 return
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            gear = (q.get("gear", ["amp"])[0] or "amp").lower()
+            # Tre ricerche distinte, come chiesto: testata, testata+cassa, IR.
+            # I valori sono quelli del catalogo TONE3000 (docs API, parametro
+            # `gears`): "amp" = solo testata, "amp-cab" = testata con cassa,
+            # "ir" = impulsi (alias deprecato, per le IR si usa anche
+            # format=ir). Si accettano anche i nomi espliciti head/ampcab per
+            # rendere leggibile l'URL.
+            gear = (q.get("gear", ["amp"])[0] or "amp").strip().lower()
+            gears = {"head": "amp", "amp": "amp",
+                     "ampcab": "amp-cab", "amp-cab": "amp-cab",
+                     "ir": "ir"}.get(gear, "amp")
             redirect_uri = t3k_redirect_uri(self.headers.get("Host", ""), cfg)
             verifier = _b64u(secrets.token_bytes(32))
             challenge = _b64u(hashlib.sha256(verifier.encode()).digest())
@@ -1080,9 +1071,12 @@ a{color:#4fd1c5}
                 "prompt": "select_tone",
                 "architecture": "2",
                 "menubar": "true",
-                "gears": "ir" if gear == "ir" else "amp_amp-cab",
+                "gears": gears,
             }
-            if gear != "ir":
+            # format restringe i modelli scaricabili: i nostri slot leggono
+            # .nam per ampli/IR? No: le IR sono .wav. Con "nam" il catalogo con
+            # gears=ir mostrerebbe cose non importabili, quindi si omette.
+            if gears != "ir":
                 params["format"] = "nam"
             self._redirect(T3K_API + "/api/v1/oauth/authorize?" + urllib.parse.urlencode(params))
             return
@@ -1179,139 +1173,6 @@ a{color:#4fd1c5}
                 with open(os.path.join(d, name), "wb") as f:
                     f.write(blob)
                 self._json({"ok": True, "name": name, "kind": kind})
-                return
-            if self.path.startswith("/api/t3k/device/start"):
-                # Device flow: niente redirect_uri, quindi niente URI da
-                # registrare sull'app e niente dipendenza da host/porta.
-                # L'utente inserisce un codice su tone3000.com da qualunque
-                # browser; funziona anche sul Pi senza browser.
-                cfg = t3k_cfg()
-                problem = t3k_client_problem(cfg)
-                if problem:
-                    self._json({"error": problem}, 400)
-                    return
-                body_in = urllib.parse.urlencode(
-                    {"client_id": cfg["client_id"]}).encode()
-                try:
-                    _, raw, _ = _http(
-                        "POST", T3K_API + "/api/v1/oauth/device_authorization",
-                        body_in,
-                        {"Content-Type": "application/x-www-form-urlencoded"})
-                    d = json.loads(raw)
-                except Exception as exc:
-                    self._json({"error": "TONE3000 non raggiungibile: %s" % exc}, 502)
-                    return
-                if not d.get("device_code") or not d.get("user_code"):
-                    self._json({"error": "risposta inattesa da TONE3000",
-                                "detail": str(d)[:200]}, 502)
-                    return
-                _device.clear()
-                _device.update({
-                    "device_code": d["device_code"],
-                    "client_id": cfg["client_id"],
-                    "interval": max(1.0, float(d.get("interval", 5))),
-                    "expires_at": time.time() + float(d.get("expires_in", 600)),
-                    "next_poll": time.time(),   # il primo poll si puo' fare subito
-                })
-                self._json({"ok": True,
-                            "user_code": d["user_code"],
-                            "verification_uri": d.get("verification_uri",
-                                                      "https://www.tone3000.com/activate"),
-                            "verification_uri_complete": d.get(
-                                "verification_uri_complete", ""),
-                            "expires_in": int(d.get("expires_in", 600)),
-                            "interval": _device["interval"]})
-                return
-            if self.path.startswith("/api/t3k/device/poll"):
-                if not _device:
-                    self._json({"status": "none",
-                                "error": "nessun flusso in corso: riavvia il login"}, 409)
-                    return
-                now = time.time()
-                if now >= _device["expires_at"]:
-                    _device.clear()
-                    self._json({"status": "expired",
-                                "error": "codice scaduto: riavvia il login"}, 410)
-                    return
-                if now < _device["next_poll"]:
-                    # Il server fa rispettare l'interval dichiarato: TONE3000
-                    # risponde slow_down se si polla troppo spesso, e ripetere
-                    # il poll non accelera nulla.
-                    self._json({"status": "pending",
-                                "retry_in": round(_device["next_poll"] - now, 1)})
-                    return
-                body_in = urllib.parse.urlencode({
-                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code": _device["device_code"],
-                    "client_id": _device["client_id"],
-                }).encode()
-                try:
-                    _, raw, _ = _http(
-                        "POST", T3K_API + "/api/v1/oauth/token", body_in,
-                        {"Content-Type": "application/x-www-form-urlencoded"})
-                    d = json.loads(raw)
-                except urllib.error.HTTPError as exc:
-                    # In attesa l'endpoint risponde 400 con un codice preciso.
-                    try:
-                        d = json.loads(exc.read().decode("utf-8", "replace"))
-                    except Exception:
-                        d = {}
-                    err = str(d.get("error", ""))
-                    if err == "authorization_pending":
-                        _device["next_poll"] = now + _device["interval"]
-                        self._json({"status": "pending"})
-                        return
-                    if err == "slow_down":
-                        _device["interval"] += 5
-                        _device["next_poll"] = now + _device["interval"]
-                        self._json({"status": "pending"})
-                        return
-                    _device.clear()
-                    msg = (d.get("error_description") or err or
-                           "login non riuscito")
-                    self._json({"status": "error", "error": msg}, 400)
-                    return
-                except Exception as exc:
-                    self._json({"status": "error",
-                                "error": "TONE3000 non raggiungibile: %s" % exc}, 502)
-                    return
-                _device.clear()
-                t3k_save_tokens(d)
-                self._json({"status": "ok", "connected": True})
-                return
-            if self.path.startswith("/api/t3k/config"):
-                # Imposta il client_id senza dover modificare a mano
-                # config/tone3000.json. Il client_id di un'app OAuth pubblica
-                # non e' un segreto; i token restano dove sono.
-                try:
-                    raw = body.decode("utf-8", "replace").strip()
-                    if raw.startswith("{"):
-                        data = json.loads(raw)
-                    else:
-                        data = {k: v[0] for k, v in
-                                urllib.parse.parse_qs(raw).items()}
-                except (ValueError, UnicodeDecodeError):
-                    self._json({"error": "corpo non valido"}, 400)
-                    return
-                cid = str(data.get("client_id") or "").strip()
-                if not cid:
-                    self._json({"error": "client_id vuoto"}, 400)
-                    return
-                if any(ch in cid for ch in " \t\r\n/\\"):
-                    self._json({"error": "client_id con caratteri non ammessi"}, 400)
-                    return
-                if len(cid) > 200:
-                    self._json({"error": "client_id troppo lungo"}, 400)
-                    return
-                cfg = t3k_cfg()
-                cfg["client_id"] = cid
-                # Se cambia il client, i token del vecchio non valgono piu'.
-                if str(cfg.get("tokens") or ""):
-                    cfg["tokens"] = None
-                t3k_save(cfg)
-                problem = t3k_client_problem(cfg)
-                self._json({"ok": not problem, "problem": problem,
-                            "client_id": cid})
                 return
             if self.path.startswith("/api/t3k/disconnect"):
                 cfg = t3k_cfg()

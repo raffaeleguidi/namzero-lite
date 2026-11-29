@@ -401,25 +401,23 @@ anche se il tema di sistema è chiaro.
 
 ## TONE3000: client_id e redirect_uri
 
-### Due modi per accedere
+### Tre ricerche: amp head, amp & cab, IR
 
-Il device flow parte **alla prima pressione di "Scegli ampli/IR"** se
-l'account non e' collegato; appena il login riesce si prosegue da soli verso la
-scelta del tono. A account collegato la pressione porta direttamente alla
-scelta.
+*Impostazioni → TONE3000* ha tre pulsanti, ognuno un link a
+`/t3k/start?gear=...`, che restringe il catalogo TONE3000 al tipo giusto:
 
-- **Codice dispositivo** (`/api/t3k/device/start` + `/api/t3k/device/poll`):
-  niente `redirect_uri`, quindi niente URI da registrare e nessuna dipendenza
-  da host e porta. L'app mostra un codice a 8 caratteri, lo si inserisce su
-  <https://www.tone3000.com/activate> da qualunque browser — funziona anche sul
-  Pi senza browser. È il modo consigliato.
-- **Browser sulla macchina** (`/t3k/start`): flusso OAuth con PKCE e redirect a
-  `/t3k/callback`. Richiede che il `redirect_uri` sia registrato sull'app.
+| Pulsante | `gear` | `gears` inviato | `format` |
+|---|---|---|---|
+| Scegli amp head | `head` | `amp` | `nam` |
+| Scegli amp & cab | `ampcab` | `amp-cab` | `nam` |
+| Scegli IR | `ir` | `ir` | — (le IR sono `.wav`) |
 
-Il polling lo guida il browser: il server tiene solo il `device_code` e
-rispetta l'`interval` dichiarato da TONE3000 (se si polla troppo spesso
-l'endpoint risponde `slow_down` e l'attesa aumenta). Chiudendo la pagina si
-ferma tutto, senza thread pendenti nel server.
+I valori di `gears` sono quelli del catalogo TONE3000; `gear` nell'URL usa nomi
+espliciti perche' "head" e "ampcab" si leggono meglio di "amp"/"amp-cab".
+
+Il flusso e' OAuth con PKCE e redirect a `/t3k/callback`, che riporta su
+`/t3k.html?tone_id=...` con il tono scelto. Il `redirect_uri` deve essere
+registrato sull'applicazione TONE3000 (vedi sotto).
 
 ### La sessione si conserva fino alla scadenza
 
@@ -456,8 +454,7 @@ Il pacchetto include il client_id dell'applicazione registrata per namzero-lite:
 e' una *publishable key*, pensata per essere distribuita, e non e' un segreto
 (i token di accesso invece sì, e stanno solo in `config/tone3000.json` con
 permessi `0600`). Non si imposta dalla UI: chi vuole usare una propria
-applicazione lo cambia in `config/tone3000.json` (o via `POST
-/api/t3k/config`).
+applicazione lo cambia in `config/tone3000.json`.
 
 Le installazioni precedenti hanno ancora il segnaposto
 `t3k_pub_ESEMPIO-SOSTITUISCI`: `tone3000.json` e' un conffile, quindi dpkg non
