@@ -126,6 +126,10 @@ struct MidiConfig {
     // Un CC del G-Board che coincide con un altro binding e' un errore: due
     // azioni scattano insieme. Chi lo vuole davvero mette questo a true.
     bool gboard_allow_cc_conflicts = false;
+    // Deprecato: era il ritardo del flash LED al cambio preset, ora non
+    // c'e' piu' nessun flash (accendeva la nota uguale all'indice dello
+    // slot, non uno dei LED degli effetti). Si continua a leggere perche'
+    // i midi.json esistenti lo contengono.
     int gboard_flash_ms = 150;
 
     // Looper: CC del gruppo rosso dell'XTONE (30 toggle, 43 stop, 42 clear).

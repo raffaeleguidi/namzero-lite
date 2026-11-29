@@ -1,8 +1,8 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace namzero {
 
@@ -19,11 +19,15 @@ struct GateSettings {
     double release_ms = 3000.0;
 };
 
-// config/presets.json: slot 0-9 richiamabili da tasto e Program Change.
+// config/presets.json: elenco degli slot, uno per preset.
+//
+// Non c'e' piu' un limite fisso: lo slot e' l'indice nel vettore, quindi si
+// aggiungono e tolgono preset senza ricompilare. La G-Board ha 8 tasti, quindi
+// i Program Change raggiungono solo i primi 8; gli altri si scelgono dalla UI.
 struct PresetsConfig {
     GateSettings gate;
-    std::array<std::string, 10> slots;  // vuoto = slot libero
-    int start_slot = -1;                // -1 = ultimo usato
+    std::vector<std::string> slots;  // vuoto = slot libero
+    int start_slot = -1;             // -1 = ultimo usato
 };
 
 bool load_presets_config(const std::string& path, PresetsConfig& out, std::string& err);

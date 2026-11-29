@@ -358,6 +358,132 @@ def presets_list():
     return out
 
 
+def _read_slots():
+    """Lista grezza degli slot (stringhe, anche vuote) da presets.json."""
+    raw = _read_presets()
+    slots = raw.get("slots")
+    if not isinstance(slots, list):
+        return []
+    return [s if isinstance(s, str) else "" for s in slots]
+
+
+def _write_slots(slots, start_slot=None):
+    """Scrive la lista degli slot, in modo atomico e con backup.
+
+    Il motore rilegge presets.json solo all'avvio, quindi dopo una modifica
+    strutturale serve un reload (lo fa il chiamante): senza, la tabella degli
+    slot resta quella vecchia in memoria.
+    """
+    raw = _read_presets()
+    raw["slots"] = list(slots)
+    if start_slot is not None:
+        raw["start_slot"] = start_slot
+    tmp = PRESETS_CFG + ".tmp"
+    try:
+        if os.path.exists(PRESETS_CFG):
+            shutil.copy2(PRESETS_CFG, PRESETS_CFG + ".bak")
+            mode = os.stat(PRESETS_CFG).st_mode & 0o777
+        else:
+            mode = 0o644
+        with open(tmp, "w") as f:
+            json.dump(raw, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, mode)
+        os.replace(tmp, PRESETS_CFG)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _preset_slug(raw):
+    """Nome file da un nome scelto dall'utente: [A-Za-z0-9_-], niente altro.
+
+    Stessa regola del rename lato motore, cosi' il nome mostrato in UI e il
+    file coincidono sempre.
+    """
+    out = []
+    for ch in str(raw or "").strip():
+        if ch.isalnum() and ord(ch) < 128:
+            out.append(ch)
+        elif ch in "-_":
+            out.append(ch)
+        elif ch in " \t":
+            out.append("_")
+    return "".join(out).strip("_-")
+
+
+def _preset_file(name):
+    return os.path.join(PRESET_DIR, name + ".json")
+
+
+def _unique_name(base):
+    """base, base_2, base_3... primo nome libero."""
+    name, i = base, 2
+    while os.path.exists(_preset_file(name)):
+        name = "%s_%d" % (base, i)
+        i += 1
+    return name
+
+
+def _slot_of_name(name):
+    for i, entry in enumerate(_read_slots()):
+        if entry and os.path.basename(entry) == name + ".json":
+            return i
+    return None
+
+
+def _active_slot():
+    """Slot che il motore sta suonando, o None se non risponde."""
+    try:
+        st = ctl(None) or {}
+        v = st.get("slot")
+        return v if isinstance(v, int) else None
+    except Exception:
+        return None
+
+
+def _follow_active(old_entry, new_slots):
+    """Rimette il motore sul preset che stava suonando dopo un riordino.
+
+    Il motore tiene l'indice, non il file: dopo uno spostamento o una
+    cancellazione lo stesso indice puo' puntare a un altro preset, e l'utente
+    si ritroverebbe a sentire qualcosa che non ha scelto. Si cerca il file che
+    era attivo nella lista nuova e gli si dice di andare li'.
+
+    Se il file non c'e' piu' (e' stato cancellato) si resta sull'indice
+    limitato all'elenco: e' comunque uno slot valido.
+    """
+    if not old_entry:
+        return
+    idx = None
+    for i, entry in enumerate(new_slots):
+        if entry == old_entry:
+            idx = i
+            break
+    if idx is None:
+        a = _active_slot()
+        if a is None:
+            return
+        idx = max(0, min(a, len(new_slots) - 1))
+    try:
+        ctl({"cmd": "slot", "n": idx})
+    except Exception:
+        pass
+
+
+def _reload_engine():
+    """Chiede il reload al motore; ritorna (ok, avviso)."""
+    try:
+        ctl({"cmd": "reload"})
+        return True, ""
+    except Exception as exc:
+        return False, ("motore non raggiungibile (%s): la modifica e' salvata "
+                       "e sara' attiva al prossimo avvio" % exc)
+
+
 def _preset_filename(raw):
     """Nome file di un preset validato, oppure None se non e' accettabile.
 
@@ -971,6 +1097,25 @@ a{color:#4fd1c5}
             self.end_headers()
             self.wfile.write(blob)
             return
+        if path == "/api/presets/all":
+            # Elenco completo per la gestione: include gli slot vuoti e dice
+            # se il file esiste (un preset "orfano" non suona e va visto).
+            try:
+                slots = _read_slots()
+                out = []
+                for i, entry in enumerate(slots):
+                    name = ""
+                    if entry:
+                        name = os.path.basename(entry)
+                        if name.endswith(".json"):
+                            name = name[:-5]
+                    exists = bool(entry) and os.path.isfile(
+                        os.path.join(ROOT, "config", entry))
+                    out.append({"slot": i, "name": name, "missing": bool(entry) and not exists})
+                self._json({"slots": out, "count": len(out), "empty": sum(1 for s_ in slots if not s_)})
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+            return
         if self.path.startswith("/api/presets"):
             try:
                 self._json(presets_list())
@@ -1195,6 +1340,148 @@ a{color:#4fd1c5}
                 cfg = {"networks": clean, "ap": ap}
                 _write_wifi(cfg)
                 self._json({"ok": True, "networks": clean, "ap": ap})
+                return
+            if self.path.split("?", 1)[0] == "/api/presets/create":
+                # Crea un preset nuovo in fondo alla lista. Il contenuto parte
+                # dal preset attivo (se c'e'), cosi' il nuovo suona subito come
+                # quello che si sta ascoltando invece di essere vuoto.
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    data = {}
+                base = _preset_slug(data.get("name") or "") or "preset"
+                name = _unique_name(base)
+                src = None
+                active = data.get("from")
+                slots_now = _read_slots()
+                if isinstance(active, int) and 0 <= active < len(slots_now):
+                    entry = slots_now[active]
+                    if entry:
+                        cand = os.path.join(ROOT, "config", entry)
+                        if os.path.isfile(cand):
+                            src = cand
+                try:
+                    os.makedirs(PRESET_DIR, exist_ok=True)
+                    if src:
+                        shutil.copy2(src, _preset_file(name))
+                    else:
+                        with open(_preset_file(name), "w") as f:
+                            json.dump({"version": 1, "name": name}, f, indent=2)
+                            f.write("\n")
+                except OSError as exc:
+                    self._json({"error": "creazione non riuscita: %s" % exc}, 500)
+                    return
+                slots = _read_slots()
+                slots.append("presets/%s.json" % name)
+                _write_slots(slots)
+                ok, warn = _reload_engine()
+                self._json({"ok": True, "name": name, "slot": len(slots) - 1,
+                            "reloaded": ok, **({"warning": warn} if warn else {})})
+                return
+            if self.path.split("?", 1)[0] == "/api/presets/delete":
+                # Cancella lo slot indicato e chiude il buco: gli slot
+                # successivi scalano di uno. Il file non viene distrutto, viene
+                # rinominato in .bak: una cancellazione per sbaglio si recupera
+                # senza git.
+                try:
+                    data = json.loads(body or b"{}")
+                    slot = int(data.get("slot"))
+                except (ValueError, TypeError):
+                    self._json({"error": "slot mancante o non valido"}, 400)
+                    return
+                slots = _read_slots()
+                if not 0 <= slot < len(slots):
+                    self._json({"error": "slot fuori elenco"}, 404)
+                    return
+                # Prima di modificare: cosa sta suonando il motore.
+                active = _active_slot()
+                active_entry = ""
+                if active is not None and 0 <= active < len(slots):
+                    active_entry = slots[active]
+                entry = slots.pop(slot)
+                moved = ""
+                if entry:
+                    f = os.path.join(ROOT, "config", entry)
+                    if os.path.isfile(f):
+                        moved = f + ".bak"
+                        try:
+                            os.replace(f, moved)
+                        except OSError as exc:
+                            self._json({"error": "cancellazione non riuscita: %s" % exc}, 500)
+                            return
+                _write_slots(slots)
+                ok, warn = _reload_engine()
+                # Il reload ri-esegue sull'indice vecchio: ora si riallinea al
+                # preset che l'utente stava ascoltando (o al primo valido).
+                _follow_active(active_entry, slots)
+                self._json({"ok": True, "deleted": os.path.basename(entry) if entry else "",
+                            "backup": os.path.basename(moved) if moved else "",
+                            "remaining": len(slots), "reloaded": ok,
+                            **({"warning": warn} if warn else {})})
+                return
+            if self.path.split("?", 1)[0] == "/api/presets/move":
+                # Sposta uno slot (from -> to), traslando gli altri. Serve a
+                # mettere i preset piu' usati sui primi 8, gli unici
+                # raggiungibili con i Program Change della G-Board.
+                try:
+                    data = json.loads(body or b"{}")
+                    src = int(data.get("from"))
+                    dst = int(data.get("to"))
+                except (ValueError, TypeError):
+                    self._json({"error": "from/to mancanti o non validi"}, 400)
+                    return
+                slots = _read_slots()
+                n = len(slots)
+                if not (0 <= src < n and 0 <= dst < n):
+                    self._json({"error": "indice fuori elenco (0..%d)" % (n - 1)}, 400)
+                    return
+                active = _active_slot()
+                active_entry = slots[active] if (active is not None
+                                                 and 0 <= active < n) else ""
+                slots.insert(dst, slots.pop(src))
+                _write_slots(slots)
+                ok, warn = _reload_engine()
+                _follow_active(active_entry, slots)
+                self._json({"ok": True, "from": src, "to": dst,
+                            "reloaded": ok, **({"warning": warn} if warn else {})})
+                return
+            if self.path.split("?", 1)[0] == "/api/presets/rename":
+                # Rinomina il file dello slot. Il nome e' normalizzato come
+                # nella UI (lettere, cifre, - e _), e il riferimento in slots
+                # viene aggiornato insieme: se i due divergessero, il preset
+                # sparirebbe dall'elenco.
+                try:
+                    data = json.loads(body or b"{}")
+                    slot = int(data.get("slot"))
+                except (ValueError, TypeError):
+                    self._json({"error": "slot mancante o non valido"}, 400)
+                    return
+                new = _preset_slug(data.get("name") or "")
+                if not new:
+                    self._json({"error": "nome non valido: usa lettere, cifre, - e _"}, 400)
+                    return
+                slots = _read_slots()
+                if not 0 <= slot < len(slots) or not slots[slot]:
+                    self._json({"error": "slot vuoto o inesistente"}, 404)
+                    return
+                old_path = os.path.join(ROOT, "config", slots[slot])
+                old_name = os.path.basename(slots[slot])[:-5]
+                if old_name == new:
+                    self._json({"ok": True, "name": new, "unchanged": True})
+                    return
+                if os.path.exists(_preset_file(new)):
+                    self._json({"error": "esiste gia' un preset '%s'" % new}, 409)
+                    return
+                try:
+                    os.replace(old_path, _preset_file(new))
+                except OSError as exc:
+                    self._json({"error": "rinomina non riuscita: %s" % exc}, 500)
+                    return
+                slots[slot] = "presets/%s.json" % new
+                _write_slots(slots)
+                ok, warn = _reload_engine()
+                self._json({"ok": True, "name": new, "slot": slot,
+                            "reloaded": ok, **({"warning": warn} if warn else {})})
                 return
             if self.path.split("?", 1)[0] == "/api/presets/upload":
                 name = _preset_filename(self.headers.get("X-Filename", ""))

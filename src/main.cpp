@@ -1081,8 +1081,13 @@ int main(int argc, char** argv) {
             have_presets = true;
         }
     }
+    // Il numero di slot e' quello del file: nessun limite fisso. Un indice
+    // fuori range e' semplicemente uno slot che non esiste.
+    auto slot_count = [&]() -> int {
+        return have_presets ? static_cast<int>(presets_cfg.slots.size()) : 0;
+    };
     auto slot_file = [&](int slot) -> std::string {
-        if (!have_presets || slot < 0 || slot >= 10) return {};
+        if (!have_presets || slot < 0 || slot >= slot_count()) return {};
         const std::string& f = presets_cfg.slots[static_cast<std::size_t>(slot)];
         if (f.empty()) return {};
         return f[0] == '/' ? f : "config/" + f;
@@ -1091,7 +1096,7 @@ int main(int argc, char** argv) {
         std::ifstream in("config/.last_slot");
         int slot = 0;
         if (in) in >> slot;
-        if (!have_presets || slot < 0 || slot >= 10) return 0;
+        if (!have_presets || slot < 0 || slot >= slot_count()) return 0;
         return slot;
     };
     auto write_last_slot = [](int slot) {
@@ -1123,12 +1128,20 @@ int main(int argc, char** argv) {
         }
         Config from_file;
         if (!load_preset(preset_path, from_file, err)) {
-            std::fprintf(stderr, "preset: %s\n", err.c_str());
-            return 1;
+            // Un preset mancante o rotto non deve uccidere il motore: stesso
+            // criterio dei modelli e delle IR. Il caso concreto: si cancella
+            // dalla UI lo slot attivo e il processo ri-eseguito non trova piu'
+            // il file. Uscire lasciava la UI senza socket e sembrava un guasto.
+            // Si parte dai default, lo si dice, e la UI puo' correggere.
+            std::fprintf(stderr,
+                         "preset: %s\n"
+                         "     avvio con i valori di default; scegli un altro "
+                         "preset dalla UI.\n", err.c_str());
+        } else {
+            from_file.stats = cfg.stats;
+            from_file.print_config = cfg.print_config;
+            cfg = from_file;
         }
-        from_file.stats = cfg.stats;
-        from_file.print_config = cfg.print_config;
-        cfg = from_file;
         if (have_presets) {
             cfg.gate_threshold_db = presets_cfg.gate.threshold_db;
             cfg.gate_attack_ms = presets_cfg.gate.attack_ms;
@@ -2389,8 +2402,11 @@ int main(int argc, char** argv) {
                 tuner_transpose.store(v, std::memory_order_relaxed);
             }
         } else if (cmd == "slot") {
+            // Il limite era 10 (array fisso). Ora vale il numero di slot del
+            // file: oltre quello si ignora, perche' non c'e' niente da
+            // caricare e il motore ri-eseguirebbe per poi non trovare il file.
             const int n = j.value("n", -1);
-            if (n >= 0 && n < 10) {
+            if (n >= 0 && n < slot_count()) {
                 switch_slot.store(n);
                 current_slot.store(n);
             }
@@ -3457,8 +3473,12 @@ int main(int argc, char** argv) {
                     last_pc_num = e.cc;
                     last_pc_at = pc_now;
                     if (pc_repeat) continue;
+                    // La G-Board ha 8 tasti: i Program Change coprono solo i
+                    // primi 8 preset, anche con la lista piu' lunga. Gli altri
+                    // si scelgono dalla UI.
                     if (ch == midi_cfg.gboard_pc_preset_channel &&
-                        midi_cfg.gboard_preset_pc && e.cc <= 7) {
+                        midi_cfg.gboard_preset_pc && e.cc <= 7 &&
+                        e.cc < slot_count()) {
                         switch_slot.store(e.cc);
                         current_slot.store(e.cc);
                         std::printf("  preset: slot %d (PC ch%d)\n", e.cc, ch);
@@ -3501,10 +3521,15 @@ int main(int argc, char** argv) {
                 if (is_cc) {
                     int target = -1;
                     const int cur = current_slot.load();
-                    // 8 slot: la navigazione gira su 0-7.
-                    if (e.cc == 22) target = (cur + 7) % 8;
-                    else if (e.cc == 24) target = (cur + 1) % 8;
-                    else if (e.cc == 25) target = 0;
+                    // La navigazione usa il numero reale di slot: prima era
+                    // fissa a 8, quindi con piu' preset si girava solo sui
+                    // primi otto e gli altri non erano raggiungibili.
+                    const int n = slot_count();
+                    if (n > 0) {
+                        if (e.cc == 22) target = (cur - 1 + n) % n;
+                        else if (e.cc == 24) target = (cur + 1) % n;
+                        else if (e.cc == 25) target = 0;
+                    }
                     if (target >= 0) {
                         switch_slot.store(target);
                         current_slot.store(target);
@@ -3754,11 +3779,10 @@ int main(int argc, char** argv) {
     if (wanted >= 0 && g_running.load()) {
         const std::string file = slot_file(wanted);
         if (!file.empty()) {
-            if (led_out.is_open()) {
-                led_out.send_note(0, static_cast<uint8_t>(wanted), 127);
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(midi_cfg.gboard_flash_ms));
-            }
+            // Nessun flash del LED all'avvio del preset: la G-Board accendeva
+            // la nota uguale all'indice dello slot, che non ha niente a che
+            // vedere con i LED degli effetti (note 0-7) e faceva lampeggiare un
+            // tasto a caso. I LED vengono riallineati dal processo nuovo.
             write_last_slot(wanted);
             setenv("NAMZERO_SLOT", std::to_string(wanted).c_str(), 1);
             std::printf("slot %d: %s\n", wanted, file.c_str());

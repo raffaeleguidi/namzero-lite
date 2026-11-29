@@ -68,13 +68,21 @@ bool load_presets_config(const std::string& path, PresetsConfig& out, std::strin
             err = "presets.json: \"slots\" deve essere un array di file";
             return false;
         }
-        for (std::size_t i = 0; i < slots.size() && i < out.slots.size(); ++i) {
-            if (slots[i].is_null()) continue;
-            if (!slots[i].is_string()) {
+        // Nessun limite: la lista puo' crescere quanto serve. Gli elementi
+        // null diventano stringhe vuote, cosi' indici e slot restano allineati
+        // (un "buco" e' uno slot libero, non uno scarto).
+        out.slots.clear();
+        out.slots.reserve(slots.size());
+        for (const auto& entry : slots) {
+            if (entry.is_null()) {
+                out.slots.emplace_back();
+                continue;
+            }
+            if (!entry.is_string()) {
                 err = "presets.json: ogni slot deve essere un percorso o null";
                 return false;
             }
-            out.slots[i] = slots[i].get<std::string>();
+            out.slots.push_back(entry.get<std::string>());
         }
     }
 
@@ -84,8 +92,8 @@ bool load_presets_config(const std::string& path, PresetsConfig& out, std::strin
             return false;
         }
         out.start_slot = j["start_slot"].get<int>();
-        if (out.start_slot < -1 || out.start_slot > 9) {
-            err = "presets.json: start_slot deve stare fra -1 (ultimo usato) e 9";
+        if (out.start_slot < -1) {
+            err = "presets.json: start_slot deve essere -1 (ultimo usato) o un indice";
             return false;
         }
     }

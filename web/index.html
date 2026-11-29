@@ -190,7 +190,7 @@ select { -webkit-appearance: none; appearance: none;
   #status { gap:4px; overflow:hidden; min-width:0; }
   #statustext { font-size:15px; flex:0 0 auto; }
   #presetselect { flex:1 1 auto; font-size:16px; padding:3px 6px; max-width:34vw; }
-  #presetDownload, #presetUploadBtn { padding:3px 6px; font-size:12px; flex:0 0 auto; }
+  #presetDownload, #presetUploadBtn, #presetNew, #presetDelete { padding:3px 6px; font-size:12px; flex:0 0 auto; }
   #menu { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
           width:42px; height:42px; padding:0; font-size:18px; margin-left:0; }
   #actions { display:none; position:absolute; top:calc(100% - 2px); right:calc(4px + env(safe-area-inset-right));
@@ -233,7 +233,7 @@ select { -webkit-appearance: none; appearance: none;
 <body>
 <header>
   <h1>namzero-lite</h1>
-  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
+  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><button class="act" id="presetNew" type="button" title="Crea un preset nuovo in fondo alla lista, copiando quello attivo" aria-label="nuovo preset" style="padding:3px 8px;font-size:13px">Nuovo</button><button class="act" id="presetDelete" type="button" title="Cancella il preset selezionato (il file resta come .bak)" aria-label="cancella preset" style="padding:3px 8px;font-size:13px">Elimina</button><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
   <div id="right">
     <button class="act" id="menu" type="button" aria-label="menu" aria-expanded="false" aria-controls="actions">☰</button>
     <div id="actions">
@@ -947,6 +947,66 @@ presetUpload.onchange = () => {
   const file = presetUpload.files && presetUpload.files[0];
   if (file) uploadPreset(file);
   presetUpload.value = "";  // permette di reimportare lo stesso file
+};
+
+// Nuovo / Elimina: agiscono sull'elenco, non sul suono.
+// "Nuovo" crea in fondo copiando il preset attivo (cosi' si parte da qualcosa
+// che suona invece che da un preset vuoto) e poi ci passa sopra.
+// "Elimina" toglie lo slot e chiude il buco: il file resta come .bak, quindi
+// una cancellazione sbagliata si recupera a mano senza git.
+// Messaggio di esito sul pulsante stesso, come fa gia' "Importa": statustext
+// viene riscritto a ogni snapshot SSE, quindi un messaggio scritto li'
+// sparirebbe prima di essere letto.
+function presetOpMsg(btn, text, isErr) {
+  if (!btn) return;
+  const label = btn.dataset.label || btn.textContent;
+  btn.dataset.label = label;
+  clearTimeout(btn._t);
+  btn.textContent = text;
+  btn.classList.toggle("err", !!isErr);
+  btn._t = setTimeout(() => { btn.textContent = label; btn.classList.remove("err"); }, 2200);
+}
+const presetNewBtn = document.getElementById("presetNew");
+const presetDelBtn = document.getElementById("presetDelete");
+presetNewBtn.onclick = () => {
+  const name = prompt("Nome del nuovo preset:", "preset");
+  if (name === null) return;
+  const body = {name: name};
+  if (last && Number.isFinite(last.slot)) body.from = last.slot;
+  fetch("/api/presets/create", {method:"POST", headers:{"Content-Type":"application/json"},
+                                body: JSON.stringify(body)})
+    .then(r => r.json())
+    .then(j => {
+      if (!j || !j.ok) {
+        presetOpMsg(presetNewBtn, "Errore", true);
+        presetNewBtn.title = (j && j.error) || "creazione non riuscita";
+        return;
+      }
+      loadPresets();
+      presetNewBtn.title = "Nuovo preset";
+      // Ci si sposta sul nuovo preset: e' quello che l'utente vuole sentire.
+      send({cmd:"slot", n:j.slot});
+    })
+    .catch(() => presetOpMsg(presetNewBtn, "Errore", true));
+};
+presetDelBtn.onclick = () => {
+  if (!last || !Number.isFinite(last.slot)) return;
+  const cur = selectedPresetName() || ("slot " + last.slot);
+  if (!confirm(`Cancellare il preset "${cur}"?\n\nIl file resta sul disco come .bak.`)) return;
+  fetch("/api/presets/delete", {method:"POST", headers:{"Content-Type":"application/json"},
+                                body: JSON.stringify({slot: last.slot})})
+    .then(r => r.json())
+    .then(j => {
+      if (!j || !j.ok) {
+        presetOpMsg(presetDelBtn, "Errore", true);
+        presetDelBtn.title = (j && j.error) || "cancellazione non riuscita";
+        return;
+      }
+      presetOpMsg(presetDelBtn, "Fatto", false);
+      presetDelBtn.title = j.warning || "Cancella il preset selezionato";
+      loadPresets();
+    })
+    .catch(() => presetOpMsg(presetDelBtn, "Errore", true));
 };
 
 // Rinomina del preset corrente: l'icona apre un input al posto della combo;

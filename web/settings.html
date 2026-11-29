@@ -72,6 +72,27 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   background-color: #12151b;
 }
 .err { color:#f6a5a5; }
+/* Avviso non bloccante (es. preset salvato ma motore non ricaricato): è una
+   modifica andata a buon fine, quindi non usa il rosso di .err, che resta
+   riservato ai fallimenti veri. */
+.warn { color:#e6c07b; }
+/* Gestione preset (#panel-preset): ogni riga porta quattro pulsanti, quindi la
+   card occupa tutta la larghezza del pannello invece dei 420px delle altre. */
+.preset-card { flex:1 1 100%; max-width:none; min-width:0; }
+.preset-list { list-style:none; margin:8px 0 0; padding:0; }
+.preset-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 0;
+  border-top:1px solid #2c3240; }
+.preset-row:first-child { border-top:none; }
+.preset-slot { flex:0 0 auto; min-width:2.4em; text-align:right; color:#8b93a7;
+  font-family:ui-monospace,monospace; font-size:12px; }
+.preset-name { flex:1 1 8em; min-width:0; overflow-wrap:anywhere; }
+/* Slot libero: resta nella lista (è una posizione spostabile) ma in tono
+   spento, così l'occhio segue i preset veri. */
+.preset-name.free { color:#8b93a7; font-style:italic; }
+.preset-missing { flex:0 0 auto; color:#f6a5a5; font-size:12px; }
+.preset-actions { display:flex; gap:4px; flex-wrap:wrap; margin-left:auto; }
+.preset-actions .btn { padding:3px 8px; font-size:12px; }
+.preset-actions .btn:disabled { color:#8b93a7; border-color:#2c3240; cursor:default; }
 #spinner { position:fixed; inset:0; background:rgba(8,10,14,.6); display:flex;
   align-items:center; justify-content:center; z-index:50; backdrop-filter:blur(2px); }
 #spinner.hidden { display:none; }
@@ -98,6 +119,8 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
           aria-controls="panel-wifi" aria-selected="false" tabindex="-1">WiFi</button>
   <button class="tab" type="button" role="tab" id="tab-tuner" data-tab="tuner"
           aria-controls="panel-tuner" aria-selected="false" tabindex="-1">Accordatore</button>
+  <button class="tab" type="button" role="tab" id="tab-preset" data-tab="preset"
+          aria-controls="panel-preset" aria-selected="false" tabindex="-1">Preset</button>
 </nav>
 <main>
 <div class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models">
@@ -191,6 +214,22 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   il riferimento effettivo è A4 × 2^(transpose/12).</p>
 </section>
 </div>
+<div class="panel" id="panel-preset" role="tabpanel" aria-labelledby="tab-preset" hidden>
+<section class="preset-card">
+  <h2>Preset</h2>
+  <p id="preset-state" class="hint">…</p>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0">
+    <button class="btn" id="preset-new" type="button">Nuovo preset</button>
+    <span id="preset-msg" class="hint" role="status" aria-live="polite"></span>
+  </div>
+  <ul id="preset-list" class="preset-list"></ul>
+  <p class="hint">«Su»/«Giù» cambiano la posizione nell'elenco e traslano gli altri
+  slot: servono a tenere davanti i preset che raggiungi con i Program Change.
+  «Nuovo preset» parte dal suono del preset attivo. Cancellare chiude il buco e
+  conserva il file come <code>.bak</code>; «Rinomina» accetta lettere, cifre,
+  <code>-</code> e <code>_</code> (gli spazi diventano <code>_</code>).</p>
+</section>
+</div>
 </main>
 <div id="spinner" class="hidden"><div class="ring"></div></div>
 <script>
@@ -199,7 +238,7 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 // fetch di audio/wifi/tuner/upload/t3k partono comunque al caricamento, anche
 // se il pannello è nascosto. L'ultima tab scelta resta in localStorage e si
 // può aprire un pannello dal link (#tab=audio, #tab=wifi, ...).
-const TABS = ["models", "audio", "wifi", "tuner"];
+const TABS = ["models", "audio", "wifi", "tuner", "preset"];
 const TAB_KEY = "namzero-settings-tab";
 // Tab nascoste a runtime (oggi solo "wifi" in modalità desktop). Restano in
 // TABS: cambia solo l'insieme selezionabile, così la navigazione da tastiera e
@@ -226,6 +265,10 @@ function applyTab(id) {
     }
     if (panel) panel.hidden = !on;
   });
+  // L'elenco dei preset cambia anche da fuori (pedaliera, altre schede), quindi
+  // si rilegge a ogni ingresso nel tab — click, frecce o deep-link passano tutti
+  // da qui — invece di fidarsi di quanto caricato all'apertura della pagina.
+  if (id === "preset") loadPresets();
   try { localStorage.setItem(TAB_KEY, id); } catch (e) {}
   // Deep-link senza ricaricare la pagina. Su file:// replaceState può lanciare
   // SecurityError: in quel caso resta comunque la tab scelta in memoria.
@@ -734,6 +777,181 @@ function t3kStatus() {
   }).catch(() => {});
 }
 $("t3k-disc").onclick = () => fetch("/api/t3k/disconnect", {method:"POST"}).then(t3kStatus);
+
+// ── Preset: elenco, ordine e nomi ──────────────────────────────────────────
+// Qui non si suona: si lavora solo su config/presets.json e sui file .json.
+// Dopo ogni modifica l'elenco si rilegge dal server invece di aggiornarlo in
+// locale, perché è il server a decidere nomi normalizzati, slot creati e
+// scalatura degli indici dopo una cancellazione.
+let presetSlots = [];
+
+function presetMsg(text, isError, isWarn) {
+  const el = $("preset-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  // .err solo per i fallimenti veri: un warning (reloaded:false) è una modifica
+  // già salvata che il motore non ha recepito, e colorarla di rosso farebbe
+  // credere che non sia stato salvato nulla.
+  el.className = "hint" + (isError ? " err" : isWarn ? " warn" : "");
+}
+
+// POST con messaggio d'esito già tradotto. Ritorna null se la richiesta è
+// fallita (messaggio già mostrato): i chiamanti ricaricano l'elenco solo se il
+// risultato è non-null, così un errore non cancella la lista a schermo.
+function presetPost(path, body, okText) {
+  presetMsg("…", false);
+  return fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                      body:JSON.stringify(body)})
+    .then(r => r.json().catch(() => ({})).then(j => ({ok:r.ok, status:r.status, j:j || {}})))
+    .then(({ok, status, j}) => {
+      if (!ok || j.error) {
+        // Il 409 del rename ("esiste già un preset …") è già chiaro dal server:
+        // mostrarlo così com'è è più utile di un generico "errore".
+        presetMsg("Errore: " + (j.error || ("HTTP " + status)), true);
+        return null;
+      }
+      const text = typeof okText === "function" ? okText(j) : okText;
+      if (j.warning || j.reloaded === false) {
+        presetMsg((text || "Fatto") + " · " +
+                  (j.warning || "motore non ricaricato: riavvia per applicare"), false, true);
+      } else {
+        presetMsg(text || "Fatto ✓", false);
+      }
+      return j;
+    })
+    .catch(err => { presetMsg("Errore: " + err.message, true); return null; });
+}
+
+function presetBtn(label, title, disabled, onclick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn";
+  b.textContent = label;
+  b.title = title;
+  b.disabled = !!disabled;
+  b.onclick = onclick;
+  return b;
+}
+
+function renderPresets(count, empty) {
+  const list = $("preset-list");
+  if (!list) return;
+  const n = Number.isFinite(count) ? count : presetSlots.length;
+  const free = Number.isFinite(empty) ? empty
+    : presetSlots.filter(s => !s || !s.name).length;
+  $("preset-state").textContent =
+    n + " slot, " + free + (free === 1 ? " libero" : " liberi");
+  list.innerHTML = "";
+  const last = presetSlots.length - 1;
+  presetSlots.forEach((s, i) => {
+    s = s || {};
+    const slot = Number.isFinite(s.slot) ? s.slot : i;
+    const isFree = !s.name;
+    const li = document.createElement("li");
+    li.className = "preset-row";
+    const num = document.createElement("span");
+    num.className = "preset-slot";
+    // Indice 0-based come nelle API e nel display della pedaliera ("[n]"):
+    // numerare diversamente qui creerebbe un off-by-one da spiegare ogni volta.
+    num.textContent = String(slot);
+    const name = document.createElement("span");
+    name.className = "preset-name" + (isFree ? " free" : "");
+    name.textContent = isFree ? "slot libero" : s.name;
+    li.append(num, name);
+    if (s.missing) {
+      // Un preset orfano non suona: dirlo qui evita di cercare il guasto nel
+      // motore quando manca solo il file indicato dallo slot.
+      const warn = document.createElement("span");
+      warn.className = "preset-missing";
+      warn.textContent = "file mancante";
+      warn.title = "Il file di questo preset non esiste: non suonerà.";
+      li.append(warn);
+    }
+    const acts = document.createElement("span");
+    acts.className = "preset-actions";
+    // Su/Giù restano attivi anche sugli slot liberi: spostare una posizione
+    // vuota è proprio il modo per far scendere i preset che stanno dietro.
+    // Il limite è quindi il bordo dell'elenco (primo/ultimo slot) e non
+    // l'ultimo preset pieno, altrimenti non si potrebbe spostare nulla oltre
+    // la coda di slot liberi — che è dove finiscono i preset appena creati.
+    // Rinomina/Cancella invece si disabilitano sui vuoti: il server li
+    // rifiuterebbe (404), e un pulsante che fallisce sempre è solo rumore.
+    acts.append(
+      presetBtn("Su", "Sposta in su (slot " + (slot - 1) + ")", i === 0,
+                () => presetMove(i, i - 1)),
+      presetBtn("Giù", "Sposta in giù (slot " + (slot + 1) + ")", i === last,
+                () => presetMove(i, i + 1)),
+      presetBtn("Rinomina", "Rinomina questo preset", isFree, () => presetRename(s)),
+      presetBtn("Cancella", "Cancella lo slot (il file resta come .bak)", isFree,
+                () => presetDelete(s))
+    );
+    li.append(acts);
+    list.append(li);
+  });
+}
+
+function loadPresets() {
+  return fetch("/api/presets/all")
+    .then(r => r.json().catch(() => ({})).then(j => ({ok:r.ok, j:j || {}})))
+    .then(({ok, j}) => {
+      if (!ok || j.error || !Array.isArray(j.slots)) {
+        throw new Error(j.error || "elenco preset non disponibile");
+      }
+      presetSlots = j.slots;
+      renderPresets(j.count, j.empty);
+    })
+    .catch(err => {
+      // In errore l'elenco precedente resta a schermo: svuotarlo darebbe
+      // l'impressione che i preset siano spariti.
+      presetMsg("Errore: " + err.message, true);
+    });
+}
+
+function presetMove(from, to) {
+  if (to < 0 || to >= presetSlots.length || from === to) return;
+  presetPost("/api/presets/move", {from:from, to:to}, "Spostato ✓")
+    .then(j => { if (j) loadPresets(); });
+}
+
+function presetRename(s) {
+  if (!s || !s.name) return;
+  const name = prompt("Nuovo nome per «" + s.name + "»:", s.name);
+  if (name === null) return; // annullato: nessuna chiamata al server
+  const clean = name.trim();
+  if (!clean || clean === s.name) return; // niente da cambiare
+  presetPost("/api/presets/rename", {slot:s.slot, name:clean},
+             j => "Rinominato in «" + j.name + "»")
+    .then(j => { if (j) loadPresets(); });
+}
+
+function presetDelete(s) {
+  if (!s) return;
+  const label = s.name || ("slot " + s.slot);
+  // Conferma obbligatoria: la cancellazione chiude il buco e fa scendere di uno
+  // tutti gli slot successivi, quindi non deve partire da un click distratto.
+  if (!confirm("Cancellare il preset «" + label + "»? Il file viene conservato come .bak")) return;
+  presetPost("/api/presets/delete", {slot:s.slot},
+             j => "Cancellato «" + label + "», " + j.remaining + " slot rimasti")
+    .then(j => { if (j) loadPresets(); });
+}
+
+function presetNew() {
+  const name = prompt("Nome del nuovo preset:", "preset");
+  if (name === null) return;
+  const body = {name:name};
+  // Il nuovo preset copia il suono di quello attivo: `from` è lo slot live di
+  // /api/state. Se lo stato non risponde si omette `from` e il preset nasce
+  // vuoto — meglio un preset vuoto che bloccare la creazione.
+  fetch("/api/state")
+    .then(r => r.json())
+    .then(st => { if (st && Number.isFinite(st.slot)) body.from = st.slot; })
+    .catch(() => {})
+    .then(() => presetPost("/api/presets/create", body,
+      j => "Creato «" + j.name + "» nello slot " + j.slot))
+    .then(j => { if (j) loadPresets(); });
+}
+
+$("preset-new").onclick = presetNew;
 
 $("audio-apply").onclick = applyAudio;
 
