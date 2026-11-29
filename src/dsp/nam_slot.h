@@ -39,6 +39,9 @@ public:
     bool slimmable() const;
     bool loaded() const;
     double model_gain() const;
+    // gear_type dichiarato dal modello: "amp", "amp_cab", "cab"...
+    // Vuoto se il file non lo dice (modelli vecchi o non TONE3000).
+    const std::string& gear_type() const;
 
 private:
     struct Impl;

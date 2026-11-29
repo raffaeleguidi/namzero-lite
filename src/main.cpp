@@ -546,7 +546,12 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
     auto ir = slot_or_empty(j, "ir");
     if (!ir.empty()) {
         cfg.ir_on = get_bool(ir, "on", cfg.ir_on);
-        if (get_str(ir, "file", cfg.ir_file)) cfg.ir_on = true;
+        // Il file da solo accendeva l'IR: serviva ai preset vecchi, che non
+        // avevano "on". Ma cosi' un "on": false esplicito veniva ignorato, e
+        // l'IR tornava accesa a ogni ricaricamento del preset. Ora il campo
+        // "on", se c'e', vince; il file accende solo in sua assenza.
+        const bool ir_has_on = ir.contains("on") && ir["on"].is_boolean();
+        if (get_str(ir, "file", cfg.ir_file) && !ir_has_on) cfg.ir_on = true;
         if (ir.contains("taps") && ir["taps"].is_number_integer()) {
             cfg.ir_taps = ir["taps"].get<unsigned>();
         }
@@ -590,7 +595,11 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
 // Riscrive il preset aggiornando gli stati on/off e il volume dell'ampli (trim),
 // preservando nome e campi che non conosciamo: un salvataggio non deve
 // distruggere il file.
-bool save_preset(const std::string& path, const Config& cfg, std::string& err) {
+// gear_type: se non nullo, viene scritto nel blocco amp (viene dal modello
+// caricato). Parametro e non stato globale perche' save_preset e' una funzione
+// libera, chiamata anche dove lo slot ampli non esiste.
+bool save_preset(const std::string& path, const Config& cfg, std::string& err,
+                 const std::string* gear_type = nullptr) {
     nlohmann::json j = nlohmann::json::object();
     {
         std::ifstream in(path);
@@ -648,6 +657,13 @@ bool save_preset(const std::string& path, const Config& cfg, std::string& err) {
     slots["filter"]["position"] = cfg.filter_position;
     slots["amp"]["on"] = cfg.amp_on;
     slots["amp"]["file"] = cfg.amp_file;
+    if (gear_type != nullptr && !gear_type->empty()) {
+        // Conservato nel preset: cosi' la UI sa se la cassa e' inclusa anche
+        // senza ricaricare il modello, e il dato sopravvive al salvataggio.
+        slots["amp"]["gear_type"] = *gear_type;
+    } else {
+        slots["amp"].erase("gear_type");
+    }
     slots["amp"]["slim"] = cfg.amp_slim;
     slots["amp"]["trim_db"] = cfg.amp_trim_db;
     slots["ir"]["on"] = cfg.ir_on;
@@ -1567,6 +1583,10 @@ int main(int argc, char** argv) {
 
     const std::size_t i_amp = chain.size();
     namzero::NamSlot* amp_ptr = nullptr;
+    // gear_type del modello caricato: serve allo stato live e al salvataggio
+    // del preset. Puntatore e non copia, cosi' e' nullptr quando l'amp non e'
+    // caricato (modello assente -> slot in bypass).
+    const std::string* amp_gear = nullptr;
     const bool has_amp = cfg.amp_on && !cfg.amp_file.empty();
     if (has_amp) {
         auto amp = std::make_unique<namzero::NamSlot>();
@@ -1585,7 +1605,11 @@ int main(int argc, char** argv) {
             chain.add(std::make_unique<namzero::GainSlot>(0.0f));
         } else {
             amp_ptr = amp.get();
+            amp_gear = &amp->gear_type();
             amp->set_trim_db(cfg.amp_trim_db);
+            if (!amp->gear_type().empty()) {
+                std::printf("amp: gear_type=%s\n", amp->gear_type().c_str());
+            }
             std::printf("amp: %s | slim %.2f%s | gain modello %.2f | trim %+.1f dB\n",
                         cfg.amp_file.c_str(), cfg.amp_slim,
                         amp->slimmable() ? "" : " (non slimmable)", amp->model_gain(),
@@ -2317,6 +2341,16 @@ int main(int argc, char** argv) {
         sl["amp"]["on"] = cfg.amp_on;
         sl["amp"]["file"] = cfg.amp_file;
         sl["amp"]["trim"] = cfg.amp_trim_db;
+        // Informazione dal file .nam, non dedotta dal nome: con un "amp_cab"
+        // la cassa e' gia' nel modello, quindi accendere anche un'IR la
+        // applicherebbe due volte. La UI lo mostra e puo' avvisare.
+        if (amp_ptr != nullptr) {
+            sl["amp"]["gear_type"] = amp_ptr->gear_type();
+            const std::string& gt = amp_ptr->gear_type();
+            sl["amp"]["has_cab"] = (gt == "amp_cab" || gt == "amp-cab" ||
+                                    gt == "full-rig" || gt == "full_rig" ||
+                                    gt == "cab");
+        }
         sl["ir"]["on"] = cfg.ir_on;
         sl["ir"]["file"] = cfg.ir_file;
         sl["delay"]["on"] = cfg.delay_on;
@@ -2458,7 +2492,7 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         } else if (cmd == "save") {
             std::string e;
-            if (save_preset(preset_path, cfg, e)) {
+            if (save_preset(preset_path, cfg, e, amp_gear)) {
                 std::printf("  preset salvato: %s\n", preset_path.c_str());
             } else {
                 std::printf("  save: %s\n", e.c_str());
@@ -2543,7 +2577,7 @@ int main(int argc, char** argv) {
             } else {
                 return;
             }
-            save_preset(preset_path, cfg, e);  // persiste la scelta solo se valida
+            save_preset(preset_path, cfg, e, amp_gear);  // persiste la scelta solo se valida
             switch_slot.store(current_slot.load());  // ricarica con il nuovo file
         } else if (cmd == "defaults") {
             const std::string slot = j.value("slot", "");
@@ -2789,7 +2823,7 @@ int main(int argc, char** argv) {
                     } else if (position != cfg.mod_position) {
                         cfg.mod_position = position;
                         std::string e;
-                        if (!preset_path.empty() && save_preset(preset_path, cfg, e)) {
+                        if (!preset_path.empty() && save_preset(preset_path, cfg, e, amp_gear)) {
                             std::printf("  mod: posizione %s, ricarico il preset\n",
                                         position.c_str());
                             std::fflush(stdout);
@@ -2908,7 +2942,7 @@ int main(int argc, char** argv) {
     // Il filter non ha un tasto on/off: lo comanda solo l'auto-engage
     // dell'espressione. Qui la tastiera ne regola al massimo la posizione.
     std::thread kb_thread([&chain, &cfg, &preset_path, &ctrl_mtx, &switch_slot, &current_slot, &apply_leds, looper_ptr,
-                           drive_ptr, amp_ptr, i_gate, i_comp, i_drive, i_mod,
+                           drive_ptr, amp_ptr, amp_gear, i_gate, i_comp, i_drive, i_mod,
                            i_delay, i_ir, i_reverb, mod_ptr, filter_ptr, delay_slot,
                            &tuner_reference_hz, &tuner_transpose]() {
         termios oldt{};
@@ -3103,7 +3137,7 @@ int main(int argc, char** argv) {
                         std::printf("  preset: nessun file da salvare (avviato con i flag)\n");
                     } else {
                         std::string e;
-                        if (save_preset(preset_path, cfg, e)) {
+                        if (save_preset(preset_path, cfg, e, amp_gear)) {
                             std::printf("  preset salvato: %s\n", preset_path.c_str());
                 // Il gate e' globale: persiste anche in presets.json, altrimenti
                 // al reload le sue manopole tornano ai valori del file.

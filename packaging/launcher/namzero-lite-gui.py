@@ -47,7 +47,10 @@ import urllib.request
 
 # ── posizioni nel pacchetto ────────────────────────────────────────────────
 
-APP_DIR = "/opt/namzero-lite"
+# Directory dell'applicazione. Nel pacchetto e' /opt/namzero-lite; NAMZERO_APP_DIR
+# permette di puntare a un'installazione diversa (es. una copia di prova nella
+# propria home, avviata senza sudo) senza duplicare il launcher.
+APP_DIR = os.environ.get("NAMZERO_APP_DIR") or "/opt/namzero-lite"
 ENGINE = os.path.join(APP_DIR, "namzero-lite")
 WEB_SERVER = os.path.join(APP_DIR, "web", "server.py")
 SYSTEM_PYTHON = "/usr/bin/python3"
@@ -623,13 +626,41 @@ class Launcher:
         window.set_position(Gtk.WindowPosition.CENTER)
         window.connect("destroy", self._on_destroy)
 
-        self.view = WebKit2.WebView()
+        self.view = self._make_webview()
         if self.args.debug:
             # Ispettore e console servono solo a chi passa --debug.
             self.view.get_settings().set_enable_developer_extras(True)
         window.add(self.view)
         self.window = window
         self.view.load_html(splash_html(self.port), "file:///")
+
+    def _make_webview(self):
+        """WebView con i cookie su disco.
+
+        Il login TONE3000 nel flusso con redirect avviene nel *browser*, non nel
+        motore: la sessione salvata in config/tone3000.json e' un'altra cosa.
+        Con la WebView predefinita i cookie vivevano in memoria e morivano con
+        la finestra, quindi ogni volta che si sceglieva un tono TONE3000
+        richiedeva di nuovo le credenziali, come se il login precedente non
+        fosse mai avvenuto.
+
+        Con lo storage SQLite i cookie sopravvivono alla chiusura della GUI.
+        Se il contesto personalizzato non si puo' creare (versione di WebKit
+        diversa, permessi sulla directory) si ricade sulla WebView normale:
+        meglio un login da rifare che una GUI che non parte.
+        """
+        try:
+            path = os.path.join(state_dir(), "webkit-cookies.sqlite")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            ctx = WebKit2.WebContext()
+            cookies = ctx.get_cookie_manager()
+            cookies.set_persistent_storage(
+                path, WebKit2.CookiePersistentStorage.SQLITE)
+            self._note("cookie del browser salvati in %s" % path)
+            return WebKit2.WebView.new_with_context(ctx)
+        except Exception as exc:
+            self._note("cookie persistenti non disponibili (%s)" % exc)
+            return WebKit2.WebView()
 
     # ── figli ─────────────────────────────────────────────────────────────
 

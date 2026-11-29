@@ -24,6 +24,7 @@ struct NamSlot::Impl {
     double sample_rate = 0.0;
     bool slimmable = false;
     double model_gain = 1.0;   // gain dichiarato dal .nam
+    std::string gear_type;     // "amp" / "amp_cab" / ... dal file
     double trim_db = 0.0;      // trim utente
 };
 
@@ -34,6 +35,34 @@ namespace {
 
 // Il gain di normalizzazione sta in metadata.gain. Nei SlimmableContainer ogni
 // sottomodello ha il suo, quindi si sceglie quello che verra' attivato.
+// gear_type dichiarato dal modello: "amp", "amp_cab", "cab", "pedal"...
+// E' un'informazione del file (.nam e' JSON con un blocco metadata), non una
+// deduzione dal nome: i modelli TONE3000 la portano sempre. Serve a dire
+// all'utente se la cassa e' gia' compresa nell'amplificatore — con un
+// "amp_cab" accendere anche un'IR significa applicare due volte la cassa.
+std::string read_gear_type(const std::string& path) {
+    try {
+        std::ifstream in(path);
+        if (!in) return {};
+        nlohmann::json j;
+        in >> j;
+        // Nei modelli slimmable i metadati stanno anche nei sottomodelli, ma
+        // gear_type e' uguale per tutti: basta quello di primo livello.
+        if (j.contains("metadata") && j["metadata"].is_object()) {
+            const auto& md = j["metadata"];
+            if (md.contains("gear_type") && md["gear_type"].is_string()) {
+                return md["gear_type"].get<std::string>();
+            }
+            // "t3k_gear" e' la stessa cosa in forma TONE3000 ("amp-cab").
+            if (md.contains("t3k_gear") && md["t3k_gear"].is_string()) {
+                return md["t3k_gear"].get<std::string>();
+            }
+        }
+    } catch (...) {
+    }
+    return {};
+}
+
 double read_model_gain(const std::string& path, double slim) {
     try {
         std::ifstream in(path);
@@ -87,6 +116,7 @@ bool NamSlot::load(const std::string& path, double slim, std::string& err) {
 
         impl_->sample_rate = dsp->GetExpectedSampleRate();
         impl_->model_gain = read_model_gain(path, slim);
+        impl_->gear_type = read_gear_type(path);
         impl_->dsp = std::move(dsp);
         impl_->in_ptrs[0] = nullptr;
         impl_->out_ptrs[0] = nullptr;
@@ -139,6 +169,8 @@ double NamSlot::expected_sample_rate() const { return impl_->sample_rate; }
 bool NamSlot::slimmable() const { return impl_->slimmable; }
 bool NamSlot::loaded() const { return impl_->dsp != nullptr; }
 
+const std::string& NamSlot::gear_type() const { return impl_->gear_type; }
+
 }  // namespace namzero
 
 #else  // !NAMZERO_HAVE_NAM
@@ -163,6 +195,10 @@ double NamSlot::model_gain() const { return 1.0; }
 double NamSlot::expected_sample_rate() const { return 0.0; }
 bool NamSlot::slimmable() const { return false; }
 bool NamSlot::loaded() const { return false; }
+const std::string& NamSlot::gear_type() const {
+    static const std::string empty;
+    return empty;
+}
 
 }  // namespace namzero
 
