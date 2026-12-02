@@ -20,9 +20,14 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 #meter { display:flex; align-items:center; gap:8px; min-width:0; flex:0 0 auto; }
 #meter-bar { position:relative; width:120px; height:10px; border-radius:5px;
   background:#12151b; border:1px solid var(--line); overflow:hidden; }
+/* Il colore e' un allarme, non decorazione: la barra resta neutra (ciano) e
+   diventa gialla vicino al fondo scala, rossa solo negli ultimi 3 dB. Prima era
+   un gradiente sempre visibile, con la punta rossa anche a -50 dBFS: il colore
+   non voleva dire niente. */
 #meter-fill { position:absolute; inset:0 auto 0 0; width:0%;
-  background:linear-gradient(90deg,#4fd1c5 0%,#8fd14f 60%,#f6c453 85%,#e05252 100%);
-  transition:width 60ms linear; }
+  background:#4fd1c5; transition:width 60ms linear, background-color 120ms linear; }
+#meter-fill.warn { background:#f6c453; }
+#meter-fill.clip { background:#e05252; }
 #meter-peak { position:absolute; top:0; bottom:0; width:2px; left:0;
   background:#fff; opacity:.9; transition:left 120ms linear; }
 #meter-db { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums;
@@ -256,7 +261,7 @@ select { -webkit-appearance: none; appearance: none;
        parita' di pennata, non a orecchio. In dBFS, -60..0. -->
   <div id="meter" title="livello di uscita: barra = adesso, tacca = picco recente">
     <div id="meter-bar"><div id="meter-fill"></div><div id="meter-peak"></div></div>
-    <span id="meter-db">−∞</span>
+    <span id="meter-db" title="picco degli ultimi secondi">−∞</span>
   </div>
   <div id="right">
     <button class="act" id="menu" type="button" aria-label="menu" aria-expanded="false" aria-controls="actions">☰</button>
@@ -681,15 +686,26 @@ function render(st, fromPoll = false) {
   const meter = st.meter;
   if (meter) {
     const FLOOR = -60;
+    const WARN = -9;    // da qui in su il segnale e' "caldo": giallo
+    const CLIP = -3;    // ultimi 3 dB dal fondo scala: rosso
     const pct = v => Math.max(0, Math.min(100, (v - FLOOR) / (0 - FLOOR) * 100));
     const lvl = Number(meter.level_db);
     const pk = Number(meter.peak_db);
     const fill = document.getElementById("meter-fill");
     const peakEl = document.getElementById("meter-peak");
     const dbEl = document.getElementById("meter-db");
-    if (fill) fill.style.width = pct(lvl) + "%";
+    if (fill) {
+      fill.style.width = pct(lvl) + "%";
+      // Il colore lo decide il PICCO, non il livello istantaneo: e' il picco
+      // che dice se un preset e' troppo caldo, e resta acceso abbastanza da
+      // essere letto. Il livello cambierebbe colore a ogni pennata.
+      fill.classList.toggle("clip", pk >= CLIP);
+      fill.classList.toggle("warn", pk >= WARN && pk < CLIP);
+    }
     if (peakEl) peakEl.style.left = "calc(" + pct(pk) + "% - 1px)";
-    if (dbEl) dbEl.textContent = lvl <= FLOOR ? "−∞" : (lvl > 0 ? "+" : "") + lvl.toFixed(0) + " dB";
+    // Il numero e' il picco: il livello istantaneo oscilla troppo per essere
+    // un riferimento, e il suo valore in cifre non serve a uniformare i preset.
+    if (dbEl) dbEl.textContent = pk <= FLOOR ? "−∞" : (pk > 0 ? "+" : "") + pk.toFixed(1) + " dB";
   }
 
   // Nota sulla cassa inclusa nel modello ampli.

@@ -154,7 +154,18 @@ resta quello originale, senza numero inventato.
 Nell'header della pedaliera c'è un meter in dBFS (-60..0):
 
 - la **barra** è l'RMS dell'ultimo blocco: quanto sta uscendo adesso;
-- la **tacca bianca** è il picco recente, con decadimento di ~20 dB/s.
+- la **tacca bianca** è il picco recente, con decadimento di **7 dB/s**: da
+  fondo scala a fondo del meter servono ~8 s, quindi un picco resta leggibile
+  almeno 3 s anche se partiva da un livello basso;
+- il **numero** è il picco, non il livello: quello istantaneo oscilla troppo per
+  essere un riferimento.
+
+Il colore è un allarme, non decorazione: la barra resta ciano fino a −9 dBFS
+(il segnale è sano), diventa **gialla** tra −9 e −3, **rossa** solo negli ultimi
+3 dB dal fondo scala. Prima era un gradiente sempre visibile con la punta rossa
+anche a −50 dBFS, e il colore non significava nulla. Il colore lo decide il
+**picco**, non il livello: è il picco che dice se un preset è troppo caldo, e
+resta acceso abbastanza da essere letto.
 
 Serve a uniformare i livelli fra i preset: si guarda la tacca a parità di
 pennata, non l'udito. Il peak decade invece di restare appiccicato al massimo

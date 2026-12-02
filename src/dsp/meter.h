@@ -22,9 +22,11 @@ namespace namzero {
 // con un numero che con un caso speciale.
 struct Meter {
     static constexpr float kFloor = -60.0f;
-    // 20 dB/s: un transient resta visibile un paio di secondi senza restare
-    // appiccicato per sempre.
-    static constexpr float kDecayDbPerSecond = 20.0f;
+    // 7 dB/s: da 0 dBFS a fondo scala servono ~8 s, quindi un picco resta
+    // leggibile almeno 3 s anche se era gia' basso. Prima erano 20 dB/s (~3 s
+    // da fondo scala, ma solo ~1,5 s da -30): troppo veloce per uniformare i
+    // preset, dove si guarda la tacca dopo aver smesso di suonare.
+    static constexpr float kDecayDbPerSecond = 7.0f;
 
     float level_db = kFloor;
     float peak_db = kFloor;

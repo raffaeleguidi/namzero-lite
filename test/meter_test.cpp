@@ -102,8 +102,10 @@ int main() {
         check(m.peak_db > 0.0f - 1.0f, "peak resta vicino a 0 dopo un blocco");
     }
 
-    // 5. Decadimento ~20 dB/s: dopo 1 s di silenzio il picco e' calato di
-    //    circa 20 dB, non di piu'.
+    // 5. Decadimento ~7 dB/s: dopo 1 s il picco e' calato di ~7 dB, e dopo
+    //    almeno 3 s da un picco pieno scala e' ancora ben sopra il fondo scala.
+    //    La tenuta di 3 s e' il requisito pratico: si smette di suonare, si
+    //    guarda la tacca e deve esserci ancora.
     {
         m.reset();
         std::vector<float> loud = sine(128, 1.0f);
@@ -111,7 +113,29 @@ int main() {
         std::vector<float> quiet(128 * 2, 0.0f);
         const std::size_t n = kRate / 128;  // ~1 secondo
         for (std::size_t i = 0; i < n; ++i) m.process(quiet.data(), 128, kRate);
-        check(near(m.peak_db, -20.0f, 3.0f), "dopo 1 s il picco e' calato di ~20 dB");
+        check(near(m.peak_db, -7.0f, 2.0f), "dopo 1 s il picco e' calato di ~7 dB");
+    }
+    {
+        m.reset();
+        std::vector<float> loud = sine(128, 1.0f);
+        m.process(loud.data(), 128, kRate);
+        std::vector<float> quiet(128 * 2, 0.0f);
+        const std::size_t n = (kRate * 3) / 128;  // ~3 secondi
+        for (std::size_t i = 0; i < n; ++i) m.process(quiet.data(), 128, kRate);
+        check(m.peak_db > -25.0f, "dopo 3 s da un picco pieno la tacca e' ancora alta");
+    }
+    // 5b. Un picco gia' basso resta visibile: -30 dBFS non deve sparire
+    //     in meno di 3 s (era il difetto del decadimento a 20 dB/s).
+    {
+        m.reset();
+        std::vector<float> mid = sine(128, 0.03f);  // circa -30 dBFS di picco
+        m.process(mid.data(), 128, kRate);
+        const float at_peak = m.peak_db;
+        std::vector<float> quiet(128 * 2, 0.0f);
+        const std::size_t n = (kRate * 3) / 128;
+        for (std::size_t i = 0; i < n; ++i) m.process(quiet.data(), 128, kRate);
+        check(at_peak > -35.0f && m.peak_db > -55.0f,
+              "un picco a -30 dBFS e' ancora visibile dopo 3 s");
     }
 
     // 6. Fondo scala rispettato: un segnale molto debole non produce -inf.
@@ -124,7 +148,7 @@ int main() {
     }
 
     if (failures == 0) {
-        std::printf("meter: %d controlli ok\n", 7);
+        std::printf("meter: %d controlli ok\n", 9);
     } else {
         std::printf("meter: %d controlli falliti\n", failures);
     }
