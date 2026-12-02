@@ -14,6 +14,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <array>
@@ -2435,6 +2436,29 @@ int main(int argc, char** argv) {
         return s.dump();
     };
 
+    // Un parametro o un comando che il motore non conosce veniva ignorato in
+    // silenzio: la UI cambiava una manopola e non succedeva niente, senza un
+    // indizio. Ora si scrive sul log. Con deduplica: la UI puo' mandare lo
+    // stesso parametro molte volte (trascinamento della manopola), e senza
+    // filtro si riempirebbe il journal di righe identiche.
+    // Ogni messaggio distinto si stampa una volta sola: la UI puo' ripetere lo
+    // stesso parametro molte volte (trascinamento della manopola) e senza
+    // filtro il journal si riempirebbe. Non un solo "ultimo messaggio": con
+    // due errori alternati si stamperebbe a ogni alternanza.
+    std::mutex unknown_mtx;
+    std::set<std::string> seen_unknown;
+
+    auto log_unknown = [&](const std::string& msg) {
+        std::lock_guard<std::mutex> lk(unknown_mtx);
+        if (!seen_unknown.insert(msg).second) return;
+        std::fprintf(stderr, "%s\n", msg.c_str());
+        std::fflush(stderr);
+    };
+    auto unknown_param = [&](const std::string& slot, const std::string& key) {
+        log_unknown("param sconosciuto: slot=\"" + slot + "\" key=\"" + key +
+                    "\"");
+    };
+
     auto handle_ctl = [&](const std::string& line) {
         nlohmann::json j;
         try {
@@ -2970,6 +2994,8 @@ int main(int argc, char** argv) {
                 } else if (key == "input_db") {
                     cfg.amp_input_db = v;
                     if (amp_ptr != nullptr) amp_ptr->set_input_db(v);
+                } else {
+                    unknown_param(slot, key);
                 }
             } else if (slot == "ir") {
                 // Il volume della IR non e' nel preset di default: si applica
@@ -2977,6 +3003,8 @@ int main(int argc, char** argv) {
                 if (key == "output_db") {
                     cfg.ir_output_db = v;
                     if (ir_ptr != nullptr) ir_ptr->set_output_db(v);
+                } else {
+                    unknown_param(slot, key);
                 }
             } else if (slot == "delay") {
                 if (key == "time") { cfg.delay_time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
@@ -2987,7 +3015,16 @@ int main(int argc, char** argv) {
                 if (key == "mix") { cfg.reverb_mix = v; reverb_ptr->set_wet(static_cast<float>(v)); }
                 else if (key == "size") { cfg.reverb_size = v; reverb_ptr->set_room_size(static_cast<float>(v)); }
                 else if (key == "damp") { cfg.reverb_damp = v; reverb_ptr->set_damp(static_cast<float>(v)); }
+                else unknown_param(slot, key);
+            } else {
+                unknown_param(slot, key);
             }
+        } else {
+            // Comando che il motore non conosce: prima veniva ignorato in
+            // silenzio, e un refuso della UI sembrava un comando che non aveva
+            // effetto. Con la deduplica sul messaggio (sotto) non si riempie il
+            // journal se la UI lo ripete.
+            log_unknown("comando sconosciuto: \"" + cmd + "\"");
         }
     };
     // Il filter non ha un tasto on/off: lo comanda solo l'auto-engage
