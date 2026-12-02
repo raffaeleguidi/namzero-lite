@@ -111,6 +111,13 @@ add_executable(looper_slot_test test/looper_slot_test.cpp)
 target_include_directories(looper_slot_test PRIVATE src)
 add_test(NAME looper_slot COMMAND looper_slot_test)
 
+# Il convolutore promette "nessuna latenza aggiuntiva": se non fosse vero, il
+# ritardo dichiarato dalla catena sarebbe sbagliato di un blocco intero.
+add_executable(convolver_latency_test test/convolver_latency_test.cpp
+  src/dsp/partitioned_convolver.cpp)
+target_include_directories(convolver_latency_test PRIVATE src)
+add_test(NAME convolver_latency COMMAND convolver_latency_test)
+
 # Meter: scala in dBFS, decadimento del picco, fondo scala.
 add_executable(meter_test test/meter_test.cpp)
 target_include_directories(meter_test PRIVATE src)

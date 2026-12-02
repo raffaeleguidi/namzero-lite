@@ -2043,9 +2043,20 @@ int main(int argc, char** argv) {
     if (!mod_pre_amp) chain_desc += " -> mod";
     chain_desc += " -> delay -> reverb -> looper -> eq";
     std::printf("catena: %s\n", chain_desc.c_str());
+    // "Latenza catena" = solo il ritardo introdotto dall'elaborazione (0 con
+    // il convolutore overlap-save). Il ritardo che l'utente percepisce e'
+    // un'altra cosa: e' il buffer ALSA, che dipende da quanti frame si
+    // accumulano prima di poter suonare. Stamparli insieme evita che uno "0"
+    // venga letto come "nessun ritardo".
     const std::size_t latency = chain.latency_frames();
-    std::printf("latenza catena: %zu campioni (%.2f ms)\n", latency,
-                static_cast<double>(latency) * 1000.0 / 48000.0);
+    const double latency_ms = static_cast<double>(latency) * 1000.0 / 48000.0;
+    const double buf_ms = static_cast<double>(io.buffer_frames()) * 1000.0 / 48000.0;
+    std::printf("latenza elaborazione: %zu campioni (%.2f ms) — nessun ritardo "
+                "aggiunto dalla catena\n", latency, latency_ms);
+    if (io.online()) {
+        std::printf("latenza totale: %.2f ms (buffer ALSA %u frame, %.2f ms, + %.2f ms di catena)\n",
+                    buf_ms + latency_ms, io.buffer_frames(), buf_ms, latency_ms);
+    }
     std::printf("tasti: g gate | c comp | o overdrive | k modello drive | p modo delay | + - volume amp\n"
                 "        m mod | w tipo mod | , . filter\n"
                 "        d delay | t tap tempo | i ir | r reverb | s salva | q o Ctrl+C esci\n");

@@ -190,6 +190,27 @@ campione, non per blocco. Misurato: 64 frame 89,7%, 128 frame 86,1%,
 256 frame 82,0%. Il buffer serve contro il jitter di scheduling, non contro una
 CPU satura.
 
+### Cosa vuol dire "latenza"
+
+All'avvio il motore stampa due righe, che misurano cose diverse:
+
+```
+latenza elaborazione: 0 campioni (0.00 ms) — nessun ritardo aggiunto dalla catena
+latenza totale: 4.00 ms (buffer ALSA 192 frame, 4.00 ms, + 0.00 ms di catena)
+```
+
+La **catena** non aggiunge ritardo: il convolutore per le IR è overlap-save e
+riempie il primo blocco senza spostare il segnale (`test/convolver_latency_test.cpp`
+lo verifica a 64, 128 e 512 campioni). Gli slot che ritardano — delay, looper —
+non contano come latenza, perché sono l'effetto voluto.
+
+Il **ritardo percepito** è il buffer ALSA: è il tempo che passa tra quando il
+campione entra e quando esce. A 48 kHz vale `buffer × periodi / 48000`; con
+128×3 sono 8 ms, con 64×3 sono 4 ms.
+
+Quindi uno "0" sulla catena non significa "nessun ritardo": guarda la seconda
+riga.
+
 ### Tabella dei sintomi
 
 | Sintomo | Prima cosa da controllare |
