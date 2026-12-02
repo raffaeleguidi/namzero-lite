@@ -1,5 +1,7 @@
 #include "dsp/ir_slot.h"
 
+#include <cmath>
+
 #include "dsp/wav.h"
 
 namespace namzero {
@@ -61,9 +63,10 @@ void IrSlot::process(float* interleaved, std::size_t frames) {
     left_.process(in_l_.data(), out_l_.data(), frames);
     right_.process(in_r_.data(), out_r_.data(), frames);
 
+    const float g = static_cast<float>(std::pow(10.0, output_db_ / 20.0));
     for (std::size_t i = 0; i < frames; ++i) {
-        interleaved[i * 2 + 0] = out_l_[i];
-        interleaved[i * 2 + 1] = out_r_[i];
+        interleaved[i * 2 + 0] = out_l_[i] * g;
+        interleaved[i * 2 + 1] = out_r_[i] * g;
     }
 }
 

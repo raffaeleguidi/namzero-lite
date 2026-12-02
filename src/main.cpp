@@ -37,6 +37,7 @@
 #include "dsp/delay_slot.h"
 #include "dsp/eq_slot.h"
 #include "dsp/looper_slot.h"
+#include "dsp/meter.h"
 #include "dsp/reverb_slot.h"
 #include "dsp/tuner.h"
 #include "control/midi.h"
@@ -127,11 +128,13 @@ struct Config {
     bool amp_on = false;
     std::string amp_file;
     double amp_slim = 0.49;
-    double amp_trim_db = 0.0;
+    double amp_trim_db = 0.0;    // livello di uscita dell'amp (nome storico)
+    double amp_input_db = 0.0;   // gain in ingresso al modello (spinge il gain)
 
     bool ir_on = false;
     std::string ir_file;
     unsigned ir_taps = 2048;
+    double ir_output_db = 0.0;   // volume di uscita della IR
 
     bool delay_on = false;
     double delay_time_ms = 350.0;
@@ -541,6 +544,7 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
         if (get_str(amp, "file", cfg.amp_file)) cfg.amp_on = true;
         cfg.amp_slim = get_num(amp, "slim", cfg.amp_slim);
         cfg.amp_trim_db = get_num(amp, "trim_db", cfg.amp_trim_db);
+        cfg.amp_input_db = get_num(amp, "input_db", cfg.amp_input_db);
     }
 
     auto ir = slot_or_empty(j, "ir");
@@ -555,6 +559,7 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
         if (ir.contains("taps") && ir["taps"].is_number_integer()) {
             cfg.ir_taps = ir["taps"].get<unsigned>();
         }
+        cfg.ir_output_db = get_num(ir, "output_db", cfg.ir_output_db);
     }
 
     auto dl = slot_or_empty(j, "delay");
@@ -666,8 +671,10 @@ bool save_preset(const std::string& path, const Config& cfg, std::string& err,
     }
     slots["amp"]["slim"] = cfg.amp_slim;
     slots["amp"]["trim_db"] = cfg.amp_trim_db;
+    slots["amp"]["input_db"] = cfg.amp_input_db;
     slots["ir"]["on"] = cfg.ir_on;
     slots["ir"]["file"] = cfg.ir_file;
+    slots["ir"]["output_db"] = cfg.ir_output_db;
     slots["delay"]["on"] = cfg.delay_on;
     slots["delay"]["time_ms"] = cfg.delay_time_ms;
     slots["delay"]["feedback"] = cfg.delay_feedback;
@@ -1607,7 +1614,8 @@ int main(int argc, char** argv) {
         } else {
             amp_ptr = amp.get();
             amp_gear = &amp->gear_type();
-            amp->set_trim_db(cfg.amp_trim_db);
+            amp->set_output_db(cfg.amp_trim_db);
+            amp->set_input_db(cfg.amp_input_db);
             if (!amp->gear_type().empty()) {
                 std::printf("amp: gear_type=%s\n", amp->gear_type().c_str());
             }
@@ -1637,8 +1645,11 @@ int main(int argc, char** argv) {
                          err.c_str());
             i_ir = kNoSlot;
         } else {
-            std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz)\n", cfg.ir_file.c_str(),
-                        ir->taps(), static_cast<double>(ir->taps()) * 1000.0 / 48000.0);
+            ir->set_output_db(cfg.ir_output_db);
+            std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz) | out %+.1f dB\n",
+                        cfg.ir_file.c_str(), ir->taps(),
+                        static_cast<double>(ir->taps()) * 1000.0 / 48000.0,
+                        cfg.ir_output_db);
             chain.add(std::move(ir));
         }
     }
@@ -1769,6 +1780,8 @@ int main(int argc, char** argv) {
         std::printf("cfg.amp.file=%s\n", cfg.amp_file.c_str());
         std::printf("cfg.amp.slim=%.4f\n", cfg.amp_slim);
         std::printf("cfg.amp.trim_db=%.4f\n", cfg.amp_trim_db);
+        std::printf("cfg.amp.input_db=%.4f\n", cfg.amp_input_db);
+        std::printf("cfg.ir.output_db=%.4f\n", cfg.ir_output_db);
 
         std::printf("cfg.ir.file=%s\n", cfg.ir_file.c_str());
         std::printf("cfg.ir.taps=%zu\n", ir_ptr != nullptr ? ir_ptr->taps() : 0u);
@@ -2105,6 +2118,15 @@ int main(int argc, char** argv) {
     Stats stats;
     std::atomic<bool> stats_stop{false};
 
+    // Misuratore di uscita: tiene livello RMS e picco con decadimento.
+    // Scritto dal thread audio, letto da build_state (thread di controllo):
+    // le due float sono pubblicate con un mutex leggero solo quando lo stato
+    // viene costruito, cioe' al massimo 20 volte al secondo.
+    namzero::Meter meter;
+    std::mutex meter_mtx;
+    float meter_level_db = namzero::Meter::kFloor;
+    float meter_peak_db = namzero::Meter::kFloor;
+
     // In modalita' normale il thread tace: parla solo se qualcosa non va.
     const double period_us =
         static_cast<double>(io.period_frames()) * 1e6 / static_cast<double>(io.rate());
@@ -2271,6 +2293,16 @@ int main(int argc, char** argv) {
         // risultante (base * volume * boost): serve ai test e alla diagnostica.
         s["eq"]["volume"] = volume_db.load(std::memory_order_relaxed);
         s["master_gain"] = master_gain.load(std::memory_order_relaxed);
+        // Misuratore di uscita, in dBFS. "level" e' l'RMS dell'ultimo blocco,
+        // "peak" il massimo recente con decadimento lento: uniformare i preset
+        // significa guardare il peak a parita' di pennata.
+        {
+            std::lock_guard<std::mutex> lk(meter_mtx);
+            s["meter"] = {
+                {"level_db", meter_level_db},
+                {"peak_db", meter_peak_db},
+            };
+        }
         // Interfaccia audio: configurata vs realmente aperta. "fallback" e'
         // vero quando il device configurato non si e' aperto e si sta usando
         // "default"/"hw:XTONE"; "open" falso = motore in modalita' offline.
@@ -2342,6 +2374,7 @@ int main(int argc, char** argv) {
         sl["amp"]["on"] = cfg.amp_on;
         sl["amp"]["file"] = cfg.amp_file;
         sl["amp"]["trim"] = cfg.amp_trim_db;
+        sl["amp"]["input_db"] = cfg.amp_input_db;
         // Informazione dal file .nam, non dedotta dal nome: con un "amp_cab"
         // la cassa e' gia' nel modello, quindi accendere anche un'IR la
         // applicherebbe due volte. La UI lo mostra e puo' avvisare.
@@ -2354,6 +2387,7 @@ int main(int argc, char** argv) {
         }
         sl["ir"]["on"] = cfg.ir_on;
         sl["ir"]["file"] = cfg.ir_file;
+        sl["ir"]["output_db"] = cfg.ir_output_db;
         sl["delay"]["on"] = cfg.delay_on;
         sl["delay"]["mode"] = cfg.delay_mode;
         sl["delay"]["time"] = cfg.delay_time_ms;
@@ -2660,10 +2694,16 @@ int main(int argc, char** argv) {
             } else if (slot == "amp") {
                 cfg.amp_on = d.amp_on;
                 cfg.amp_trim_db = d.amp_trim_db;
-                if (amp_ptr != nullptr) amp_ptr->set_trim_db(cfg.amp_trim_db);
+                cfg.amp_input_db = d.amp_input_db;
+                if (amp_ptr != nullptr) {
+                    amp_ptr->set_output_db(cfg.amp_trim_db);
+                    amp_ptr->set_input_db(cfg.amp_input_db);
+                }
                 if (i_amp != kNoSlot) chain.set_enabled(i_amp, cfg.amp_on);
             } else if (slot == "ir") {
                 cfg.ir_on = d.ir_on;
+                cfg.ir_output_db = d.ir_output_db;
+                if (ir_ptr != nullptr) ir_ptr->set_output_db(cfg.ir_output_db);
                 if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
             } else if (slot == "delay") {
                 cfg.delay_on = d.delay_on;
@@ -2922,11 +2962,21 @@ int main(int argc, char** argv) {
                 else if (key == "position") { cfg.filter_position = v; filter_ptr->set_position(static_cast<float>(v)); }
             } else if (slot == "amp") {
                 // amp_ptr e' null quando il modello non si e' caricato (slot in
-                // bypass): il trim va comunque salvato nella config, ma non c'e'
-                // uno slot a cui applicarlo.
-                if (key == "trim") {
+                // bypass): i valori vanno comunque salvati nella config, ma non
+                // c'e' uno slot a cui applicarli.
+                if (key == "trim" || key == "output_db") {
                     cfg.amp_trim_db = v;
-                    if (amp_ptr != nullptr) amp_ptr->set_trim_db(v);
+                    if (amp_ptr != nullptr) amp_ptr->set_output_db(v);
+                } else if (key == "input_db") {
+                    cfg.amp_input_db = v;
+                    if (amp_ptr != nullptr) amp_ptr->set_input_db(v);
+                }
+            } else if (slot == "ir") {
+                // Il volume della IR non e' nel preset di default: si applica
+                // solo se lo slot esiste, e il valore vive in cfg.
+                if (key == "output_db") {
+                    cfg.ir_output_db = v;
+                    if (ir_ptr != nullptr) ir_ptr->set_output_db(v);
                 }
             } else if (slot == "delay") {
                 if (key == "time") { cfg.delay_time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
@@ -3784,6 +3834,17 @@ int main(int argc, char** argv) {
         }
         clock_gettime(CLOCK_MONOTONIC, &t1);
         store_max(stats.max_us, elapsed_us(t0, t1));
+
+        // Meter: ~2 operazioni per campione, nessuna allocazione, quindi puo'
+        // stare nel thread audio. Si pubblica al dB per non far partire un
+        // broadcast a ogni blocco (lo snapshot viene confrontato col
+        // precedente per decidere se trasmettere).
+        {
+            meter.process(buf.data(), frames, io.rate());
+            std::lock_guard<std::mutex> lk(meter_mtx);
+            meter_level_db = std::round(meter.level_db);
+            meter_peak_db = std::round(meter.peak_db);
+        }
 
         // Uscita: con output 0 la catena resta stereo L/R; con output 1/2 il
         // mix mono (L+R)/2 va sul canale scelto e l'altro canale va a zero.

@@ -25,7 +25,8 @@ struct NamSlot::Impl {
     bool slimmable = false;
     double model_gain = 1.0;   // gain dichiarato dal .nam
     std::string gear_type;     // "amp" / "amp_cab" / ... dal file
-    double trim_db = 0.0;      // trim utente
+    double output_db = 0.0;    // livello di uscita (era "trim")
+    double input_db = 0.0;     // gain in ingresso al modello
 };
 
 NamSlot::NamSlot() : impl_(std::make_unique<Impl>()) {}
@@ -147,15 +148,20 @@ void NamSlot::process(float* interleaved, std::size_t frames) {
     if (!impl_->dsp || frames > impl_->in_buf.size()) return;
 
     // Il modello e' mono: somma dei due canali in ingresso.
+    // Il gain d'ingresso si applica QUI, prima del modello: e' quello che
+    // decide quanto lo stadio catturato viene spinto, quindi cambia il timbro
+    // e non solo il volume. Applicarlo dopo sarebbe un secondo volume.
+    const float in_gain =
+        static_cast<float>(std::pow(10.0, impl_->input_db / 20.0));
     for (std::size_t i = 0; i < frames; ++i) {
         impl_->in_buf[i] = static_cast<NAM_SAMPLE>(
-            0.5f * (interleaved[i * 2 + 0] + interleaved[i * 2 + 1]));
+            in_gain * 0.5f * (interleaved[i * 2 + 0] + interleaved[i * 2 + 1]));
     }
 
     impl_->dsp->process(impl_->in_ptrs, impl_->out_ptrs, static_cast<int>(frames));
 
     const float gain = static_cast<float>(
-        impl_->model_gain * std::pow(10.0, impl_->trim_db / 20.0));
+        impl_->model_gain * std::pow(10.0, impl_->output_db / 20.0));
     for (std::size_t i = 0; i < frames; ++i) {
         const float v = static_cast<float>(impl_->out_buf[i]) * gain;
         interleaved[i * 2 + 0] = v;
@@ -163,7 +169,8 @@ void NamSlot::process(float* interleaved, std::size_t frames) {
     }
 }
 
-void NamSlot::set_trim_db(double db) { impl_->trim_db = db; }
+void NamSlot::set_output_db(double db) { impl_->output_db = db; }
+void NamSlot::set_input_db(double db) { impl_->input_db = db; }
 double NamSlot::model_gain() const { return impl_->model_gain; }
 double NamSlot::expected_sample_rate() const { return impl_->sample_rate; }
 bool NamSlot::slimmable() const { return impl_->slimmable; }
@@ -190,7 +197,8 @@ bool NamSlot::load(const std::string&, double, std::string& err) {
 void NamSlot::prepare(double, std::size_t) {}
 void NamSlot::process(float*, std::size_t) {}
 void NamSlot::reset() {}
-void NamSlot::set_trim_db(double) {}
+void NamSlot::set_output_db(double) {}
+void NamSlot::set_input_db(double) {}
 double NamSlot::model_gain() const { return 1.0; }
 double NamSlot::expected_sample_rate() const { return 0.0; }
 bool NamSlot::slimmable() const { return false; }

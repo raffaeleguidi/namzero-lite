@@ -139,6 +139,24 @@ può aprire un pannello direttamente dal link: `#tab=models`, `#tab=audio`,
 `tabpanel`) e si cambiano anche con le frecce sinistra/destra quando hanno il
 focus.
 
+## Misuratore di uscita
+
+Nell'header della pedaliera c'è un meter in dBFS (-60..0):
+
+- la **barra** è l'RMS dell'ultimo blocco: quanto sta uscendo adesso;
+- la **tacca bianca** è il picco recente, con decadimento di ~20 dB/s.
+
+Serve a uniformare i livelli fra i preset: si guarda la tacca a parità di
+pennata, non l'udito. Il peak decade invece di restare appiccicato al massimo
+storico, così riflette la pennata appena data e non quella di dieci minuti fa.
+
+I valori arrivano in `/api/state` come `meter.level_db` e `meter.peak_db`, nello
+stesso snapshot SSE degli altri parametri. Sono arrotondati al dB: senza
+arrotondamento lo snapshot cambierebbe a ogni blocco e il broadcast partirebbe
+20 volte al secondo con tutto lo stato dentro.
+
+Implementazione in `src/dsp/meter.h` (header-only, testato da `test/meter_test.cpp`).
+
 ## Accordatore
 
 La voce **Accordatore** sta nel rack "Opzioni generali" (accanto a **Salva

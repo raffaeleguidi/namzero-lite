@@ -111,6 +111,11 @@ add_executable(looper_slot_test test/looper_slot_test.cpp)
 target_include_directories(looper_slot_test PRIVATE src)
 add_test(NAME looper_slot COMMAND looper_slot_test)
 
+# Meter: scala in dBFS, decadimento del picco, fondo scala.
+add_executable(meter_test test/meter_test.cpp)
+target_include_directories(meter_test PRIVATE src)
+add_test(NAME meter COMMAND meter_test)
+
 add_executable(tuner_test test/tuner_test.cpp)
 target_include_directories(tuner_test PRIVATE src)
 add_test(NAME tuner COMMAND tuner_test)

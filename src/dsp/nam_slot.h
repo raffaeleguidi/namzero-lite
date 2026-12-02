@@ -31,8 +31,16 @@ public:
     void process(float* interleaved, std::size_t frames) override;
     void reset() override;
 
-    // Trim utente in dB, applicato sopra al gain dichiarato dal modello.
-    void set_trim_db(double db);
+    // Livello di uscita in dB, applicato sopra al gain dichiarato dal modello.
+    // Separato dal gain d'ingresso perche' i due cambiano cose diverse.
+    void set_output_db(double db);
+    // Gain in ingresso al modello, in dB. Non e' solo volume: sui modelli NAM
+    // il livello d'ingresso decide quanto satura il finale catturato, quindi
+    // alzarlo cambia il timbro (piu' compressione e armoniche), non solo il
+    // volume. E' il comando che serve per "spingere" un ampli pulito.
+    void set_input_db(double db);
+    // Compatibilita': il vecchio trim era il livello di uscita.
+    void set_trim_db(double db) { set_output_db(db); }
     const char* name() const override { return "amp"; }
 
     double expected_sample_rate() const;

@@ -31,8 +31,8 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
     "mod":    { "on": true,  "type": "tremolo", "rate_hz": 4.5, "depth": 0.5,
                 "fx_mix": 0.5, "feedback": 0.35, "position": "pre_amp" },
     "amp":    { "on": true,  "file": "models/vox_ac30_a2.nam",
-                "slim": 0.49, "trim_db": -6 },
-    "ir":     { "on": false, "file": "", "taps": 2048 },
+                "slim": 0.49, "trim_db": -6, "input_db": 3.0 },
+    "ir":     { "on": false, "file": "", "taps": 2048, "output_db": -2.0 },
     "delay":  { "on": true,  "time_ms": 380, "feedback": 0.32, "mix": 0.22,
                 "tone": 0.45, "mode": "stereo" },
     "reverb": { "on": true,  "mix": 0.2, "size": 0.5, "damp": 0.45 }
@@ -40,6 +40,24 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
   "stats": false
 }
 ```
+
+### Livelli: input vs output
+
+`amp` ha due guadagni separati, perché agiscono su cose diverse:
+
+| Campo | Cosa fa |
+|---|---|
+| `input_db` | gain **prima** del modello. Non è solo volume: il livello d'ingresso decide quanto satura lo stadio catturato, quindi alzarlo cambia il timbro (più compressione e armoniche). È il comando per "spingere" un ampli pulito. |
+| `trim_db` | livello **dopo** il modello. Volume, e basta. |
+
+`ir` ha `output_db`, il livello di uscita della cassa. Serve perché le catture
+sono normalizzate in modo disomogeneo: due casse diverse possono uscire a
+livelli molto diversi, e senza un livello qui si finisce per compensare col
+volume dell'amplificatore, che ne cambia il carattere.
+
+Tutti e tre sono in dB, `-24..+24` dalla UI. `trim_db` è il nome storico: il
+vecchio "trim" era già il livello di uscita, quindi i preset esistenti
+continuano a suonare uguali.
 
 ### audio (compatibilita' nel singolo preset)
 
