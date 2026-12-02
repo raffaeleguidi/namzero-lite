@@ -313,7 +313,8 @@ const SLOTS = [
  {id:"drive", name:"Drive", color:"#e8b39b", types:["fuzz","klon","tubescreamer"], knobs:[["amount","Amount",0,1,0.01,""],["tone","Tone",0,1,0.01,""],["blend","Blend",0,1,0.01,""],["level","Level",-24,24,0.5,"dB"],["mid","Mid",-12,12,0.5,"dB"],["low","Low",-12,12,0.5,"dB"]]},
  {id:"mod", name:"Mod", color:"#c5b3e6", types:["tremolo","univibe","flanger","phaser"], modPosition:true, knobs:[["rate","Rate",0.05,10,0.05,"Hz"],["depth","Depth",0,1,0.01,""],["feedback","Fdbk",0,0.95,0.01,""],["fx_mix","FX mix",0,1,0.01,""]]},
  {id:"amp", name:"Amp", color:"#f2d5a8", knobs:[["input_db","In",-24,24,0.5,"dB"],["trim","Out",-24,24,0.5,"dB"]]},
- {id:"ir", name:"IR", color:"#b8d8d0", knobs:[["output_db","Out",-24,24,0.5,"dB"]]},
+ {id:"ir", name:"IR", color:"#b8d8d0",
+  knobs:[["output_db","Out",-24,24,0.5,"dB"],["taps","Tap",64,8192,64,"",true]]},
  {id:"delay", name:"Delay", color:"#a9c7e8", modes:["stereo","ping_pong","ping_pong_stereo"], knobs:[["time","Time",20,1200,5,"ms"],["feedback","Fdbk",0,0.9,0.01,""],["mix","Mix",0,1,0.01,""],["tone","Tone",0,1,0.01,""]]},
  {id:"reverb", name:"Reverb", color:"#d8b8d8", knobs:[["mix","Mix",0,1,0.01,""],["size","Size",0,1,0.01,""],["damp","Damp",0,1,0.01,""]]},
 ];
@@ -358,14 +359,24 @@ SLOTS.forEach(s => {
     position.onchange = () => send({cmd:"set", slot:s.id, position:position.value});
     card.append(position);
   }
-  s.knobs.forEach(([key,label,min,max,step,unit]) => {
+  s.knobs.forEach(([key,label,min,max,step,unit,onlyRelease]) => {
     const wrap = el("div", {className:"knob"});
     const lab = el("span", {textContent:label});
     const out = el("output");
     const inp = el("input", {type:"range", min, max, step});
-    let t = null;
-    inp.oninput = () => { out.textContent = (+inp.value).toFixed(step < 0.1 ? 2 : 1) + unit;
-      clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:s.id, key, value:+inp.value}), 60); };
+    const fmt = v => (+v).toFixed(step < 0.1 ? 2 : 1) + unit;
+    if (onlyRelease) {
+      // Parametri che ricostruiscono uno slot (i tap della IR): il motore
+      // salva e si ri-esegue, ~300 ms. Mandarli durante il trascinamento
+      // sarebbe un re-exec ogni 60 ms, quindi si invia solo al rilascio.
+      // Il numero si aggiorna comunque subito, cosi' il controllo resta vivo.
+      inp.oninput = () => { out.textContent = fmt(inp.value); };
+      inp.onchange = () => send({cmd:"param", slot:s.id, key, value:+inp.value});
+    } else {
+      let t = null;
+      inp.oninput = () => { out.textContent = fmt(inp.value);
+        clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:s.id, key, value:+inp.value}), 60); };
+    }
     wrap.append(lab, out, inp); card.append(wrap);
     (card._knobs || (card._knobs = [])).push(wrap);
     knobs.push({slot:s.id, key, inp, out, step, unit});

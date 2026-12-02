@@ -50,7 +50,12 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
 | `input_db` | gain **prima** del modello. Non è solo volume: il livello d'ingresso decide quanto satura lo stadio catturato, quindi alzarlo cambia il timbro (più compressione e armoniche). È il comando per "spingere" un ampli pulito. |
 | `trim_db` | livello **dopo** il modello. Volume, e basta. |
 
-`ir` ha `output_db`, il livello di uscita della cassa. Serve perché le catture
+`ir` ha `output_db`, il livello di uscita della cassa, e `taps`, quanti campioni
+della IR vengono usati (default 2048, cioe' 42,7 ms). I tap si cambiano dal
+file o dalla manopola **Tap** nella pedaliera; il costo della convoluzione li
+segue (vedi [rt-setup](rt-setup.md)). Cambiare i tap ricostruisce il
+convolutore, quindi il motore salva e si ri-esegue: la manopola manda il valore
+solo al rilascio, non durante il trascinamento. Serve perché le catture
 sono normalizzate in modo disomogeneo: due casse diverse possono uscire a
 livelli molto diversi, e senza un livello qui si finisce per compensare col
 volume dell'amplificatore, che ne cambia il carattere.

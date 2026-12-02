@@ -676,6 +676,10 @@ bool save_preset(const std::string& path, const Config& cfg, std::string& err,
     slots["ir"]["on"] = cfg.ir_on;
     slots["ir"]["file"] = cfg.ir_file;
     slots["ir"]["output_db"] = cfg.ir_output_db;
+    // I tap vanno salvati: senza, un cambio dalla manopola si applicava al
+    // processo in memoria ma il file restava al valore vecchio, e la modifica
+    // spariva al riavvio successivo.
+    slots["ir"]["taps"] = cfg.ir_taps;
     slots["delay"]["on"] = cfg.delay_on;
     slots["delay"]["time_ms"] = cfg.delay_time_ms;
     slots["delay"]["feedback"] = cfg.delay_feedback;
@@ -1509,6 +1513,10 @@ int main(int argc, char** argv) {
     // Slot richiesto da tasto o Program Change: il loop audio esce e main
     // ri-esegue il processo con il nuovo preset (buco ~300 ms).
     std::atomic<int> switch_slot{-1};
+    // Chiede, fuori dal lock di controllo, di salvare il preset e ricaricarlo.
+    // Serve ai parametri che richiedono di ricostruire uno slot (i tap della
+    // IR): il lavoro va fatto quando ctrl_mtx e' gia' rilasciato.
+    std::atomic<bool> pending_reload_after_save{false};
 
     // Ordine della catena: gate -> comp -> drive -> amp -> ir -> reverb.
     // Gli indici si memorizzano man mano: gli slot opzionali sposterebbero gli altri.
@@ -2400,6 +2408,10 @@ int main(int argc, char** argv) {
         sl["ir"]["on"] = cfg.ir_on;
         sl["ir"]["file"] = cfg.ir_file;
         sl["ir"]["output_db"] = cfg.ir_output_db;
+        // I tap effettivi (dopo il troncamento al file), non quelli richiesti:
+        // una IR piu' corta di 8192 tap non ne ha cosi' tanti, e la manopola
+        // deve mostrare quello che il motore sta usando davvero.
+        sl["ir"]["taps"] = ir_ptr != nullptr ? ir_ptr->taps() : cfg.ir_taps;
         sl["delay"]["on"] = cfg.delay_on;
         sl["delay"]["mode"] = cfg.delay_mode;
         sl["delay"]["time"] = cfg.delay_time_ms;
@@ -3009,11 +3021,27 @@ int main(int argc, char** argv) {
                     unknown_param(slot, key);
                 }
             } else if (slot == "ir") {
-                // Il volume della IR non e' nel preset di default: si applica
-                // solo se lo slot esiste, e il valore vive in cfg.
                 if (key == "output_db") {
                     cfg.ir_output_db = v;
                     if (ir_ptr != nullptr) ir_ptr->set_output_db(v);
+                } else if (key == "taps") {
+                    // I tap cambiano la lunghezza del convolutore, quindi il
+                    // filtro va ricostruito: non e' un parametro applicabile
+                    // a caldo come il volume. Ricostruirlo mentre il thread
+                    // audio processa sarebbe una corsa, e il costo (FFT e
+                    // allocazioni) non puo' stare nel loop.
+                    //
+                    // Si salva e si ri-esegue, come per il cambio di file IR:
+                    // il processo nuovo carica la IR con la nuova lunghezza.
+                    // La UI manda questo valore solo al rilascio della
+                    // manopola, non durante il trascinamento, altrimenti
+                    // sarebbe un re-exec ogni 60 ms.
+                    const unsigned taps = static_cast<unsigned>(
+                        std::clamp(v, 64.0, 8192.0));
+                    cfg.ir_taps = taps;
+                    // Fuori dal lock: save_preset e il re-exec non vanno fatti
+                    // mentre si tiene ctrl_mtx (il processo nuovo lo ricrea).
+                    pending_reload_after_save.store(true);
                 } else {
                     unknown_param(slot, key);
                 }
@@ -3036,6 +3064,18 @@ int main(int argc, char** argv) {
             // effetto. Con la deduplica sul messaggio (sotto) non si riempie il
             // journal se la UI lo ripete.
             log_unknown("comando sconosciuto: \"" + cmd + "\"");
+        }
+        // Dopo il rilascio di ctrl_mtx (il lock del ramo param e' locale): i
+        // parametri che richiedono di ricostruire uno slot si applicano qui.
+        if (pending_reload_after_save.exchange(false)) {
+            std::string e;
+            {
+                // Il lock e' per save_preset (legge cfg e amp_gear), non per il
+                // re-exec: switch_slot lo legge il thread principale.
+                std::lock_guard<std::mutex> lk(ctrl_mtx);
+                save_preset(preset_path, cfg, e, amp_gear);
+            }
+            switch_slot.store(current_slot.load());
         }
     };
     // Il filter non ha un tasto on/off: lo comanda solo l'auto-engage
