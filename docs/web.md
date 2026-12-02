@@ -139,6 +139,16 @@ può aprire un pannello direttamente dal link: `#tab=models`, `#tab=audio`,
 `tabpanel`) e si cambiano anche con le frecce sinistra/destra quando hanno il
 focus.
 
+## Versione nel titolo della pagina
+
+Il titolo di ogni pagina riporta la versione (`namzero-lite v0.1.26`,
+`namzero-lite · impostazioni v0.1.26`), presa da `/api/ping` da `web/ui.js`.
+
+Stessa logica del titolo della finestra: il numero è quello della build che sta
+rispondendo, non uno scritto nell'HTML, così una copia di sviluppo e quella
+installata si distinguono a colpo d'occhio. Se il ping non risponde il titolo
+resta quello originale, senza numero inventato.
+
 ## Misuratore di uscita
 
 Nell'header della pedaliera c'è un meter in dBFS (-60..0):

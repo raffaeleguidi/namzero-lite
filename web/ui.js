@@ -21,3 +21,23 @@
     }
   });
 })();
+
+// Versione nel titolo della pagina.
+//
+// Presa da /api/ping e non scritta nell'HTML: cosi' il numero e' quello della
+// build che sta rispondendo. Serve a distinguere a colpo d'occhio una copia di
+// sviluppo da quella installata, che per il resto sono identiche - lo stesso
+// motivo per cui il launcher la mette nel titolo della finestra.
+//
+// Il titolo originale viene conservato e la versione aggiunta in coda: se il
+// ping non risponde (server vecchio senza il campo) il titolo resta quello di
+// prima invece di mostrare un numero inventato.
+(function () {
+  var base = document.title;
+  fetch("/api/ping", {cache: "no-store"})
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (j && j.version) document.title = base + " v" + j.version;
+    })
+    .catch(function () {});
+})();
