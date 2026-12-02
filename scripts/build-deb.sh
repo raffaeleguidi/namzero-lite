@@ -200,7 +200,7 @@ rsync -a --exclude '.DS_Store' --exclude '__pycache__' \
 # Script runtime (quelli di build/deploy restano nel repo, non sul dispositivo).
 mkdir -p "$STAGE/opt/$PKG/scripts"
 for f in namzero-ctl wifi-connect.sh wifi_manager.py verify_presets.py \
-         gboard_led_test.py notify.sh; do
+         gboard_led_test.py notify.sh audio-tune.sh; do
   install -m 0755 "scripts/$f" "$STAGE/opt/$PKG/scripts/$f"
 done
 install -m 0755 scripts/namzero-ctl "$STAGE/usr/local/sbin/namzero-ctl"

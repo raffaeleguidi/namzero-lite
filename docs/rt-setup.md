@@ -125,6 +125,41 @@ config vanno tenuti su una partizione separata o sincronizzati a mano.
 
 ## 7. Diagnostica rapida
 
+Invece di controllare i sintomi uno per uno, `scripts/audio-tune.sh` legge
+insieme le cose che contano e le interpreta:
+
+```bash
+./scripts/audio-tune.sh           # solo diagnosi, non tocca nulla
+```
+
+Il referto copre:
+
+- **alimentazione**: i bit di `vcgencmd get_throttled` decodificati, distinguendo
+  le condizioni *attive adesso* da quelle *avvenute in passato*. Un
+  under-voltage attivo abbassa la frequenza e rallenta tutto: ingrandire il
+  buffer non compensa, perché non è un problema di tempo per blocco ma di clock;
+- **motore**: device, buffer in uso, latenza del buffer in ms, priorità e
+  memoria bloccata del thread audio;
+- **xrun e picchi**: somma degli xrun e distribuzione dei "max blocco";
+- **bridge BLE**: quante discovery sono fallite. Su Pi 3 WiFi e Bluetooth
+  condividono il chip: una scansione continua mentre l'audio arriva via WiFi
+  crea picchi reali;
+- **timer di manutenzione** (`apt-daily`, `logrotate`, `rpi-zram-writeback`,
+  `man-db`) che fanno I/O mentre suoni.
+
+La riduzione delle interferenze software è a parte, perché cambia lo stato del
+sistema:
+
+```bash
+./scripts/audio-tune.sh apply     # disattiva i timer (e opzionalmente il BLE)
+./scripts/audio-tune.sh revert    # annulla
+```
+
+`apply` chiede conferma prima di ogni modifica e non tocca l'alimentazione, che
+è hardware: se `get_throttled` non è `0x0` nessuno script può risolverlo.
+
+### Tabella dei sintomi
+
 | Sintomo | Prima cosa da controllare |
 |---|---|
 | xrun sporadici | `vcgencmd get_throttled`, alimentazione, hub USB |
