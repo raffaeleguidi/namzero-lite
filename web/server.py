@@ -377,6 +377,33 @@ def presets_list():
     return out
 
 
+def _backup_file(path):
+    """Copia path in path.bak, senza mai far fallire il chiamante.
+
+    Tre trappole viste sul campo:
+      - shutil.copy2 applica anche i metadati (chmod/chown): su un .bak
+        rimasto di root, chmod fallisce con EPERM e il salvataggio intero
+        andava perso per un backup che e' solo una comodita';
+      - un .bak esistente di un altro utente non si sovrascrive;
+      - su un filesystem pieno la copia fallisce.
+    Il backup serve a poter tornare indietro, non a garantire l'operazione:
+    se non riesce si prosegue e lo si dice nel log.
+    """
+    bak = path + ".bak"
+    try:
+        # Rimuovere prima evita di dover modificare un file altrui.
+        if os.path.exists(bak):
+            try:
+                os.unlink(bak)
+            except OSError:
+                pass
+        shutil.copyfile(path, bak)          # solo contenuto, niente metadati
+        return True
+    except OSError as exc:
+        print("backup non riuscito per %s: %s" % (path, exc))
+        return False
+
+
 def _read_slots():
     """Lista grezza degli slot (stringhe, anche vuote) da presets.json."""
     raw = _read_presets()
@@ -400,7 +427,7 @@ def _write_slots(slots, start_slot=None):
     tmp = PRESETS_CFG + ".tmp"
     try:
         if os.path.exists(PRESETS_CFG):
-            shutil.copy2(PRESETS_CFG, PRESETS_CFG + ".bak")
+            _backup_file(PRESETS_CFG)
             mode = os.stat(PRESETS_CFG).st_mode & 0o777
         else:
             mode = 0o644
@@ -622,7 +649,7 @@ def _write_audio(cfg):
         if parent:
             os.makedirs(parent, exist_ok=True)
         if os.path.exists(PRESETS_CFG):
-            shutil.copy2(PRESETS_CFG, PRESETS_CFG + ".bak")
+            _backup_file(PRESETS_CFG)
             mode = os.stat(PRESETS_CFG).st_mode & 0o777
         else:
             mode = 0o644
@@ -1538,10 +1565,7 @@ a{color:#4fd1c5}
                 # preset, non quello del file scelto), quindi si deve poter
                 # tornare indietro senza git.
                 if existed:
-                    try:
-                        shutil.copy2(dest, dest + ".bak")
-                    except OSError:
-                        pass
+                    _backup_file(dest)
                 tmp = "%s.%s.tmp" % (dest, secrets.token_hex(4))
                 try:
                     with open(tmp, "w") as f:

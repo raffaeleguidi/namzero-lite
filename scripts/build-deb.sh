@@ -125,10 +125,29 @@ cross_build_arm64() {
   install -m 0755 "$bdir/namzero-lite" "$BIN"
 }
 
-if [ "${SKIP_BUILD:-0}" = "1" ] && [ -x "$BIN" ]; then
+# Un binario esistente NON basta: se e' piu' vecchio dei sorgenti il pacchetto
+# conterrebbe il motore di ieri con la UI di oggi. E' successo davvero (UI con
+# meter, binario senza i campi che il meter legge), e il sintomo era "le nuove
+# funzioni non hanno effetto" invece di un errore. Qui si confronta la data del
+# binario con il sorgente piu' recente.
+newest_src() {
+  find src CMakeLists.txt -type f \( -name '*.cpp' -o -name '*.h' -o -name 'CMakeLists.txt' \) \
+    -newer "$1" -print -quit 2>/dev/null
+}
+stale() {
+  [ -x "$1" ] || return 1              # non esiste: non e' "vecchio", e' assente
+  [ -n "$(newest_src "$1")" ]          # c'e' un sorgente piu' recente
+}
+if stale "$BIN"; then
+  echo "== ATTENZIONE: $BIN e' piu' vecchio dei sorgenti: ricompilo"
+  echo "   (sorgente piu' recente: $(newest_src "$BIN"))"
+  FORCE_BUILD=1
+fi
+
+if [ "${SKIP_BUILD:-0}" = "1" ] && [ -x "$BIN" ] && [ "${FORCE_BUILD:-0}" != "1" ]; then
   echo "== SKIP_BUILD=1: uso $BIN"
 elif [ -x "$BIN" ] && [ "${FORCE_BUILD:-0}" != "1" ]; then
-  echo "== $BIN gia' presente (FORCE_BUILD=1 per ricompilare)"
+  echo "== $BIN gia' presente e aggiornato (FORCE_BUILD=1 per forzare)"
 elif [ "$ARCH" = "arm64" ] && [ "${EMULATED:-0}" != "1" ]; then
   echo "== cross-compilo arm64 (container x86_64 con g++-aarch64)"
   cross_build_arm64 || { echo "errore: cross build fallita" >&2; exit 1; }
