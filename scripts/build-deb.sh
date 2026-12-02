@@ -14,11 +14,12 @@
 #   DEBIAN/templates+config debconf: modalita' desktop o service
 #
 # Uso:
-#   ./scripts/build-deb.sh                       # arch dell'host (amd64 sul laptop)
+#   ./scripts/build-deb.sh                       # arm64 (default, si lavora sul Pi)
+#   ARCH=amd64 ./scripts/build-deb.sh            # .deb per il laptop
+#   TARGETS=both ./scripts/build-deb.sh          # entrambe, per la release
 #   ./scripts/build-deb.sh 0.2.0                 # versione esplicita
-#   ARCH=arm64 ./scripts/build-deb.sh            # .deb per il Pi
 #   ARCH=arm64 EMULATED=1 ./scripts/build-deb.sh # arm64 con ctest (lento)
-#   ARCH=arm64 NAM_DIR=~/nam ./scripts/build-deb.sh
+#   NAM_DIR=~/nam ./scripts/build-deb.sh
 #
 # Il binario viene compilato in un container, senza dipendenze sull'host:
 #   amd64  -> ubuntu:24.04 nativo (veloce)
@@ -36,8 +37,28 @@ REPO="$PWD"
 # workspace come fa scripts/cross-build.sh.
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$REPO/.docker}"
 
+# TARGETS=both: questo processo non impacchetta, rilancia lo script per
+# ciascuna architettura. La variabile NAMZERO_TARGET_CHILD evita il rilancio
+# infinito: il figlio la vede impostata e prosegue normalmente.
+if [ "${TARGETS:-}" = "both" ] && [ "${NAMZERO_TARGET_CHILD:-0}" != "1" ]; then
+  rc=0
+  for a in amd64 arm64; do
+    echo "== target $a"
+    NAMZERO_TARGET_CHILD=1 ARCH="$a" "$0" "$@" || rc=$?
+  done
+  exit "$rc"
+fi
+
 PKG=namzero-lite
-ARCH="${ARCH:-amd64}"
+# Default: arm64 mentre si sviluppa sulla Raspberry Pi. Il pacchetto amd64 si
+# fa con ARCH=amd64 esplicito (o con TARGETS=both, che li costruisce entrambi
+# in un colpo). Il motivo e' pratico: durante il lavoro su un solo dispositivo
+# compilare anche l'altra architettura raddoppia il tempo senza che nessuno la
+# usi; alla release si allineano tutte.
+ARCH="${ARCH:-arm64}"
+# TARGETS=both costruisce amd64 e arm64 in sequenza (per la release), invece
+# di richiedere due invocazioni e ricordarsi la seconda.
+TARGETS="${TARGETS:-}"
 STAGE="$REPO/build-deb/root"
 OUTDIR="$REPO/dist"
 

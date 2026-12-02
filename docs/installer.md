@@ -210,14 +210,25 @@ equivalente a quello emulato. Il percorso emulato resta disponibile per
 quando servono i test in aarch64.
 
 ```bash
-./scripts/build-deb.sh                    # amd64 (default, host x86_64)
-ARCH=arm64 ./scripts/build-deb.sh         # arm64 cross, ~2 min
-ARCH=arm64 EMULATED=1 ./scripts/build-deb.sh   # arm64 con ctest, ~40 min
+./scripts/build-deb.sh                    # arm64 (default: si lavora sul Pi)
+ARCH=amd64 ./scripts/build-deb.sh         # .deb per il laptop
+TARGETS=both ./scripts/build-deb.sh       # entrambe, in sequenza (release)
 ./scripts/build-deb.sh 0.2.0              # versione esplicita
 FORCE_BUILD=1 ./scripts/build-deb.sh      # ricompila anche se il binario c'e'
 SKIP_BUILD=1 ./scripts/build-deb.sh       # ripacchetta senza ricompilare
 NAM_DIR=~/nam ./scripts/build-deb.sh      # abilita lo slot amp (core NAM)
 ```
+
+Il default è **arm64** perché lo sviluppo avviene sulla Raspberry Pi: compilare
+anche l'altra architettura a ogni giro raddoppia il tempo senza che nessuno la
+usi. Alla release si lancia `TARGETS=both`, che costruisce amd64 e arm64 in
+sequenza con lo stesso codice.
+
+Il binario viene ricompilato anche se esiste già ma è **più vecchio dei
+sorgenti**: senza quel controllo un pacchetto può contenere il motore di ieri
+con la UI di oggi, e le funzioni nuove sembrano non avere effetto senza dare
+nessun errore (è successo: vedi `_backup_file` e `input_db` nei commit di
+dicembre).
 
 Nota su qemu: `docker run --platform linux/arm64` su un host x86_64 non è
 errore, ma il container viene eseguito in emulazione, non nativamente. È il
