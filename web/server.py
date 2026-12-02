@@ -1097,7 +1097,13 @@ a{color:#4fd1c5}
             return
         if path == "/api/presets/download":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            name = _preset_filename(q.get("name", [""])[0])
+            # L'estensione e' facoltativa: la pedaliera manda il nome del preset
+            # come appare in combo ("vox_clean"), senza ".json". Pretenderla
+            # rendeva Esporta una funzione che rispondeva sempre 400.
+            raw_name = (q.get("name", [""])[0] or "").strip()
+            if raw_name and not raw_name.lower().endswith(".json"):
+                raw_name += ".json"
+            name = _preset_filename(raw_name)
             if not name:
                 self._json({"error": "nome preset non valido"}, 400)
                 return

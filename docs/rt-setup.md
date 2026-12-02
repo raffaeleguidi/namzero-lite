@@ -158,6 +158,38 @@ sistema:
 `apply` chiede conferma prima di ogni modifica e non tocca l'alimentazione, che
 è hardware: se `get_throttled` non è `0x0` nessuno script può risolverlo.
 
+### Quanto costa la IR (misurato su Pi 3 B)
+
+Su Pi 3 B con XTONE a 128 frame, il costo della catena si ripartisce così
+(percentuale di un core A53 a 1.2 GHz, misurata con `/proc/<pid>/stat`):
+
+| Configurazione | CPU |
+|---|---|
+| catena completa (`toneking_big`, IR 2048 tap) | 85,8% |
+| solo IR spenta | 44,6% |
+| solo amp (NAM) spento | 54,9% |
+| solo reverb spento | 78,2% |
+| solo drive spento | 84,3% |
+
+Quindi: **IR ≈ 41%**, amp ≈ 31%, reverb ≈ 7%, drive ≈ 1,4%. La IR è la voce
+più cara, e i suoi `taps` sono un parametro del preset:
+
+| `ir.taps` | durata coda | CPU |
+|---|---|---|
+| 2048 | 42,7 ms | 85,8% |
+| 1024 | 21,3 ms | 70,8% |
+| 512 | 10,7 ms | 61,8% |
+
+Con 512 tap il carico scende sotto il 65% e su quella macchina gli xrun sono
+passati a **zero** in tre minuti di prova. Per una cassa 512 tap (10,7 ms)
+bastano: la coda oltre i ~10 ms è ambiente, non cono. Scendere è una scelta di
+qualità, non un obbligo.
+
+Nota: ingrandire il buffer **non** riduce questo costo — il lavoro è per
+campione, non per blocco. Misurato: 64 frame 89,7%, 128 frame 86,1%,
+256 frame 82,0%. Il buffer serve contro il jitter di scheduling, non contro una
+CPU satura.
+
 ### Tabella dei sintomi
 
 | Sintomo | Prima cosa da controllare |
