@@ -53,6 +53,41 @@ cartelle.
    La firma vera richiede un account sviluppatore a pagamento e la
    notarizzazione: è un passo separato, non ancora fatto.
 
+## MIDI: far vedere la G-Board
+
+Su macOS **non serve nessun bridge**: CoreMIDI vede i device MIDI USB e BLE in
+modo nativo, quindi la G-Board compare come sorgente esattamente come l'XTONE.
+Se la pedaliera è collegata, macOS la vede già: non c'è niente da installare né
+da accoppiare a mano.
+
+Il punto che conta è **il nome**. Su Linux i device MIDI si chiamano
+`hw:XTONE`, `hw:V106`; su macOS hanno il nome del prodotto, per esempio
+`iCON G_Boar V1.03`. `midi.json` va quindi configurato con il nome reale:
+
+```json
+{
+  "devices": ["iCON G_Boar"],
+  "gboard": { "device": "iCON G_Boar" }
+}
+```
+
+La corrispondenza è per sottostringa e senza distinzione di maiuscole, quindi
+`"iCON G_Boar"` trova `"iCON G_Boar V1.03"` e non serve copiare la versione del
+firmware. Il file da modificare è `~/.config/namzero/midi.json`.
+
+I nomi esatti compaiono nel log del launcher quando un device configurato non
+corrisponde (`disponibili: "SE49 MIDI1", "iCON G_Boar V1.03"`), oppure in
+Configurazione MIDI audio → Finestra → Mostra MIDI Studio.
+
+**Perché non c'è più un fallback automatico**: prima un nome che non
+corrispondeva veniva interpretato come "prendi la prima sorgente disponibile".
+Serviva a far funzionare una config nata sul Pi, ma su un Mac con più di un
+device significa collegarsi a quello sbagliato — con la G-Board capitava
+proprio questo: `hw:XTONE` e `hw:V106` finivano entrambi su una tastiera. Ora
+un nome che non corrisponde dà un errore che elenca i nomi veri, e
+l'automatismo resta solo quando il sistema espone **un solo** endpoint (lì non
+c'è ambiguità).
+
 ## Perché il codice è cambiato poco
 
 Il motore aveva già il seam giusto: `main.cpp` parla con una sola classe di

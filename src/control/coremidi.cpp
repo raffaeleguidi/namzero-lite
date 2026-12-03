@@ -31,18 +31,22 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Prima sorgente/destinazione che corrisponde. "default"/vuoto prende la
-// prima disponibile: su macOS la scelta di quale device usare la fa gia' il
-// sistema, e pretending di indovinare meglio sarebbe solo fragile.
+// Nome che corrisponde a un endpoint reale, oppure 0.
+//
+// Regola deliberata: un nome che non corrisponde NON viene interpretato come
+// "prendi il primo disponibile". Faceva comodo per una config nata su Linux
+// (dove i device si chiamano hw:XTONE), ma su un Mac con piu' di un device
+// significa collegarsi a quello sbagliato: e' esattamente quello che capitava
+// con la G-Board, dove hw:XTONE e hw:V106 finivano entrambi sulla prima
+// sorgente, cioe' una tastiera. Meglio un errore che elenca i nomi veri.
+//
+// Unica eccezione: se il sistema espone UN SOLO endpoint non c'e' ambiguita',
+// quindi si usa quello e la configurazione eredita dal Pi funziona lo stesso.
 MIDIEndpointRef find_endpoint(bool sources, const std::string& want, std::string& available) {
     const ItemCount n = sources ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
-    // I nomi in stile ALSA ("hw:XTONE", "plughw:...") qui non esistono, ma sono
-    // quelli scritti in un presets.json o in un midi.json arrivato da Linux:
-    // trattarli come "il primo disponibile" evita che una configurazione nata
-    // sul Pi resti senza MIDI sul Mac.
-    const bool alsa_style = want.rfind("hw:", 0) == 0 || want.rfind("plughw:", 0) == 0;
-    const bool any = want.empty() || want == "default" || alsa_style;
+    const bool any = want.empty() || want == "default";
     const std::string needle = lower(want);
+    MIDIEndpointRef first = 0;
     MIDIEndpointRef partial = 0;
     for (ItemCount i = 0; i < n; ++i) {
         MIDIEndpointRef ep = sources ? MIDIGetSource(i) : MIDIGetDestination(i);
@@ -51,11 +55,16 @@ MIDIEndpointRef find_endpoint(bool sources, const std::string& want, std::string
         if (name.empty()) continue;
         if (!available.empty()) available += ", ";
         available += "\"" + name + "\"";
-        if (any && partial == 0) partial = ep;          // prima disponibile
-        if (!any && name == want) return ep;            // esatta: vince
-        if (!any && partial == 0 && lower(name).find(needle) != std::string::npos) partial = ep;
+        if (first == 0) first = ep;
+        if (any) continue;
+        if (name == want) return ep;                    // esatta: vince subito
+        if (partial == 0 && lower(name).find(needle) != std::string::npos) partial = ep;
     }
-    return partial;
+    if (any) return first;
+    if (partial != 0) return partial;
+    // Nessuna corrispondenza: un solo endpoint = nessuna scelta da sbagliare.
+    if (n == 1 && first != 0) return first;
+    return 0;
 }
 
 }  // namespace
@@ -103,8 +112,11 @@ bool MidiInput::open(const std::string& device, std::string& err) {
     std::string available;
     source_ = find_endpoint(true, device, available);
     if (source_ == 0) {
-        err = "nessuna sorgente MIDI" +
-              (available.empty() ? std::string(" disponibile") : " (disponibili: " + available + ")");
+        const bool alsa_style = device.rfind("hw:", 0) == 0 || device.rfind("plughw:", 0) == 0;
+        err = "nessuna sorgente MIDI che corrisponda a \"" + device + "\"" +
+              (alsa_style ? " (nome in stile ALSA: su macOS va scritto il nome del device)" : "") +
+              (available.empty() ? std::string(", nessuna disponibile")
+                                 : ", disponibili: " + available);
         close();
         return false;
     }
@@ -173,8 +185,9 @@ bool MidiOutput::open(const std::string& device, std::string& err) {
     std::string available;
     dest_ = find_endpoint(false, device, available);
     if (dest_ == 0) {
-        err = "nessuna destinazione MIDI" +
-              (available.empty() ? std::string(" disponibile") : " (disponibili: " + available + ")");
+        err = "nessuna destinazione MIDI che corrisponda a \"" + device + "\"" +
+              (available.empty() ? std::string(", nessuna disponibile")
+                                 : ", disponibili: " + available);
         close();
         return false;
     }
