@@ -127,6 +127,7 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
    testo lungo ("Drive · Tube Screamer") e prima veniva schiacciata a 46 px. */
 .midi-map th:first-child, .midi-map td:first-child { width:auto; white-space:nowrap; }
 .midi-map .midi-col-num { width:78px; }
+.midi-map .midi-col-led { width:64px; }
 .midi-map .midi-col-kind { width:74px; }
 .midi-map .midi-col-ch { width:72px; }
 .midi-map .midi-col-btn { width:76px; }
@@ -329,7 +330,9 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 <section class="midi-map-card">
   <h2>Mappatura</h2>
   <p class="hint">Un comando per riga: <strong>canale</strong> MIDI (1…16),
-  <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>. Tutti e
+  <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>, più
+  la <strong>nota del LED</strong> da accendere (0…7; la pedaliera ha 8 LED e i
+  tasti mod/drive/boost li hanno già, quindi serve solo per le altre azioni). Tutti e
   tre insieme: lo stesso numero su un altro canale non conta, e un PC non è un
   CC. «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e
   compila i tre campi. Numero vuoto = non mappato.</p>
@@ -1283,7 +1286,8 @@ function midiBuildMap() {
   const thead = document.createElement("thead");
   const hrow = document.createElement("tr");
   [["", ""], ["Canale", "midi-col-ch"], ["Tipo", "midi-col-kind"],
-   ["Numero", "midi-col-num"], ["", "midi-col-btn"], ["", "midi-col-st"]]
+   ["Numero", "midi-col-num"], ["LED", "midi-col-led"], ["", "midi-col-btn"],
+   ["", "midi-col-st"]]
     .forEach(([testo, cls]) => {
       const th = document.createElement("th");
       th.textContent = testo;
@@ -1299,7 +1303,7 @@ function midiBuildMap() {
     const g = document.createElement("tr");
     g.className = "midi-group";
     const gth = document.createElement("th");
-    gth.colSpan = 6;
+    gth.colSpan = 7;
     gth.textContent = title;
     g.append(gth);
     tbody.append(g);
@@ -1342,6 +1346,14 @@ function midiBuildMap() {
       num.title = "Numero del CC o del Program Change di " + label;
       tdNum.append(num);
 
+      const tdLed = document.createElement("td");
+      tdLed.className = "midi-col-led";
+      const led = document.createElement("input");
+      led.type = "number"; led.min = "-1"; led.max = "7"; led.step = "1";
+      led.id = "midi-led-" + id;
+      led.title = "Nota del LED da accendere con questo comando (0…7, vuoto = nessuno)";
+      tdLed.append(led);
+
       const tdBtn = document.createElement("td");
       tdBtn.className = "midi-col-btn";
       const btn = document.createElement("button");
@@ -1357,7 +1369,7 @@ function midiBuildMap() {
       st.id = "midi-learn-" + id + "-st";
       tdSt.append(st);
 
-      tr.append(tdLab, tdCh, tdKind, tdNum, tdBtn, tdSt);
+      tr.append(tdLab, tdCh, tdKind, tdNum, tdLed, tdBtn, tdSt);
       tbody.append(tr);
     });
   };
@@ -1414,6 +1426,10 @@ function fillMidiForm(cfg) {
     midiSetValue("midi-ch-" + midiId(key), (d && d.channel) ? d.channel : 1);
     // un numero negativo (legacy -1) equivale a "non mappato"
     midiSetValue("midi-num-" + midiId(key), num >= 0 ? num : "");
+    // Il LED non si eredita dalla vecchia config (li' non c'era): vuoto =
+    // nessun LED, che e' il default sicuro.
+    midiSetValue("midi-led-" + midiId(key),
+                 (t && Number.isInteger(t.led) && t.led >= 0) ? t.led : "");
   });
 
   // Espressione, auto-engage, looper, BLE.
@@ -1478,7 +1494,10 @@ function readMidiForm() {
     const num = midiReadInt("midi-num-" + id, 0, 127, label + " · numero");
     const ch = midiReadInt("midi-ch-" + id, 1, 16, label + " · canale");
     const kind = ($("midi-kind-" + id) || {}).value === "pc" ? "pc" : "cc";
-    triggers[key] = { kind: kind, num: num, channel: ch };
+    const regola = { kind: kind, num: num, channel: ch };
+    const ledRaw = (($("midi-led-" + id) || {}).value || "").trim();
+    if (ledRaw !== "") regola.led = midiReadInt("midi-led-" + id, 0, 7, label + " · LED");
+    triggers[key] = regola;
   });
 
   // I CC storici si azzerano: da qui in poi la sola verita' e' "triggers".

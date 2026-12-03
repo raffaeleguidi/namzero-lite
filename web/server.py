@@ -973,7 +973,14 @@ def _validate_midi(data):
             ch = regola.get("channel")
             if not _channel_ok(ch):
                 _midi_error("triggers.%s.channel deve essere fra 1 e 16" % azione)
-            trg[azione] = {"kind": kind, "num": num, "channel": ch}
+            regola_out = {"kind": kind, "num": num, "channel": ch}
+            if "led" in regola:
+                led = regola["led"]
+                if not isinstance(led, int) or isinstance(led, bool) or not 0 <= led <= 7:
+                    _midi_error("triggers.%s.led deve stare fra 0 e 7 "
+                                "(la G-Board ha 8 LED)" % azione)
+                regola_out["led"] = led
+            trg[azione] = regola_out
         out["triggers"] = trg
 
     if "gboard" in data:

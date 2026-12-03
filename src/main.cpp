@@ -2368,57 +2368,68 @@ int main(int argc, char** argv) {
     bool led_primed = false;
     auto apply_leds = [&]() {
         std::lock_guard<std::mutex> lk(led_mtx);
-        // Un LED per slot della catena, e la nota e' il numero del tasto che lo
-        // comanda (CC o PC): sulla G-Board il LED sta sotto il tasto, quindi la
-        // nota non e' un dato da configurare a parte. Prima erano due verita'
-        // da tenere allineate a mano (gboard.mod_led / drive_led / boost_led) e
-        // bastava cambiare un CC perche' il LED indicasse il tasto sbagliato.
+        // La G-Board ha 8 tasti e 8 LED (note 0..7, 0-based): il LED di un
+        // tasto e' quello del *tipo* attivo, non dello slot intero. Con 4 tasti
+        // mod si accende quello del tremolo o dell'univibe o..., e cosi' per i
+        // 3 drive; il boost ha il suo. E' il comportamento descritto in
+        // docs/g-board.md e quello che la pedaliera si aspetta.
         //
-        // Lo stato e' quello dello slot: si legge dal flag, quindi vale
-        // qualunque strada lo abbia cambiato - MIDI, UI o caricamento preset.
-        // Chi cambia uno slot chiama apply_leds() e il LED non resta indietro.
+        // In piu': un'azione comandata da un trigger con una nota LED (o da un
+        // PC dentro 0..7) puo' accendere il LED del suo tasto. Serve per slot
+        // che la pedaliera non prevede, come il delay sul PC 11: li' la nota va
+        // scritta a mano, perche' 11 non e' un LED.
         //
-        // Prudente: si manda un Note On/Off SOLO quando lo stato di quel LED
-        // cambia davvero. Il G-Board (firmware 1.06) andava in tilt con la
-        // raffica di tutte le note a ogni cambio.
+        // Le note fuori da 0..7 non si mandano: la pedaliera non ha quel LED e
+        // il messaggio non accende niente (era il difetto: si spediva 20, 10,
+        // 23 e restava tutto buio).
         std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
         auto note_on = [&](std::size_t idx, int note, bool on) {
+            if (note < 0 || note > namzero::kGboardLedMax) return;
             GboardLed& st = gboard_led_state[idx];
             if (!led_primed) {
-                // Primo giro: lo stato del processo precedente non lo
-                // conosciamo, quindi si manda lo stato voluto senza dedurre.
                 st.note = note;
                 st.on = on;
-                if (note >= 0 && note <= 127) {
-                    pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
-                }
+                pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
                 return;
             }
             if (note != st.note) {
-                // nota cambiata a runtime: spegni la precedente se era accesa
-                if (st.on && st.note >= 0 && st.note <= 127) {
-                    pending.emplace_back(static_cast<uint8_t>(st.note), 0);
-                }
+                if (st.on) pending.emplace_back(static_cast<uint8_t>(st.note), 0);
                 st.note = note;
             }
             if (on != st.on) {
                 st.on = on;
-                if (note >= 0 && note <= 127) {
-                    pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
-                }
+                pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
             }
         };
+
+        static const int mod_led_type[4] = {0, 1, 2, 3};  // tremolo/univibe/flanger/phaser
+        const int mt = namzero::mod_type_index(cfg.mod_type);
+        for (int i = 0; i < 4; ++i) {
+            note_on(static_cast<std::size_t>(i),
+                    midi_cfg.gboard_mod_led[static_cast<std::size_t>(i)],
+                    cfg.mod_on && mt == mod_led_type[i]);
+        }
+        const int dt = namzero::drive_type_index(cfg.drive_type);
+        for (int i = 0; i < 3; ++i) {
+            note_on(static_cast<std::size_t>(4 + i),
+                    midi_cfg.gboard_drive_led[static_cast<std::size_t>(i)],
+                    cfg.drive_on && dt == i);
+        }
+        note_on(7, midi_cfg.gboard_boost_led, g_boost_on);
+
+        // LED extra: uno per le azioni che ne hanno uno assegnato e che non
+        // sono gia' coperte dai tasti mod/drive/boost qui sopra.
         for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
-            const int note = namzero::led_note_for(
-                midi_cfg, static_cast<namzero::MidiAction>(i));
+            const auto act = static_cast<namzero::MidiAction>(i);
+            if (act == namzero::MidiAction::kMod || act == namzero::MidiAction::kDrive) continue;
+            const int note = namzero::led_note_for(midi_cfg, act);
+            if (note < 0) continue;
             note_on(i, note, *slot_flag[i]);
         }
+
         led_primed = true;
         if (led_out.is_open()) {
             for (const auto& p : pending) {
-                // Log solo sui cambi (pending e' gia' deduplicato): serve a
-                // capire perche' un LED non si accende - nota giusta? uscita
-                // aperta? - senza dover mettere un analizzatore MIDI.
                 std::printf("  led: nota %u %s\n", static_cast<unsigned>(p.first),
                             p.second ? "on" : "off");
                 std::fflush(stdout);

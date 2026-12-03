@@ -112,6 +112,10 @@ def main():
              "trigger azione sconosciuta"),
             ({"triggers": {"reverb": {"kind": "pc", "num": 0, "channel": 16}}}, True,
              "trigger ai limiti"),
+            ({"triggers": {"delay": {"kind": "pc", "num": 11, "channel": 9, "led": 3}}},
+             True, "trigger con LED"),
+            ({"triggers": {"delay": {"kind": "pc", "num": 11, "channel": 9, "led": 9}}},
+             False, "LED fuori range (0-7)"),
         ]
         for dati, deve_passare, etichetta in casi:
             try:

@@ -167,12 +167,15 @@ int led_note_for(const MidiConfig& cfg, MidiAction action) {
     if (idx >= cfg.triggers.size()) return -1;
     const MidiTrigger& t = cfg.triggers[idx];
     if (t.led != -2) return t.led;        // scritto a mano: vince
-    // La pedaliera ha un LED per tasto e la nota del LED coincide con il
-    // Program Change di quel tasto. Per un trigger PC la nota si ricava, quindi
-    // non va configurata. Per un CC non c'e' nessun PC da cui derivarla: meglio
-    // nessun LED che uno sbagliato (prima si mandava il numero del CC, es. 20,
-    // e la pedaliera accendeva un tasto qualunque).
-    return t.set && t.is_pc ? t.num : -1;
+    // Nessuna derivazione automatica. Il numero del comando NON e' la nota del
+    // LED: la pedaliera ha 8 LED (note 0-7) e i tasti mod/drive/boost sono gia'
+    // coperti dalla tabella gboard.*_led. Derivarlo qui produceva due danni:
+    // note fuori intervallo che non accendono niente (20, 10, 23) e collisioni
+    // silenziose (un delay sul PC 3 prendeva il LED del phaser).
+    // Per dare un LED a un'altra azione va scritto: "triggers": {"delay":
+    // {..., "led": 3}}. Con 8 LED e piu' di 8 funzioni, condividerne uno e' una
+    // scelta dell'utente, non qualcosa da indovinare.
+    return -1;
 }
 
 bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& err) {

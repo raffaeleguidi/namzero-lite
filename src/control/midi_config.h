@@ -53,10 +53,11 @@ struct MidiTrigger {
     bool is_pc = false;
     int num = -1;
     int channel = 0;
-    // Nota del LED della G-Board per questo comando. La pedaliera accende il
-    // LED del tasto che ha mandato il messaggio, e quel tasto ha una nota che
-    // coincide con il suo Program Change: quindi per un trigger PC si deriva da
-    // num, senza doverla scrivere. -2 = non specificata, -1 = nessun LED.
+    // Nota del LED della G-Board da accendere con questo comando (0..7).
+    // -2 = non specificato, -1 = nessun LED. Non si deriva dal numero: il
+    // Program Change di un tasto e la nota del suo LED coincidono solo per gli
+    // 8 tasti della pedaliera, gia' coperti da gboard.mod_led/drive_led/
+    // boost_led. Per gli altri (es. il delay su PC 11) va scelta a mano.
     int led = -2;
 };
 
@@ -213,6 +214,11 @@ int match_select_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel
 // li' la nota del LED e' il numero del tasto, quindi derivarla dalla mappatura
 // evita di doverla configurare a parte (e di tenerla allineata a mano).
 int effective_trigger_num(const MidiConfig& cfg, MidiAction action);
+
+// La G-Board ha 8 tasti e 8 LED: le note valide sono 0..7 (pulsante 1 =
+// nota 0, pulsante 8 = nota 7). Una nota fuori da questo intervallo non
+// accende niente.
+constexpr int kGboardLedMax = 7;
 
 // Nota del LED della G-Board per un'azione-slot: quella scritta a mano se
 // c'e', altrimenti derivata dal Program Change, altrimenti -1 (nessun LED).

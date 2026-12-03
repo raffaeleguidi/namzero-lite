@@ -102,8 +102,16 @@ via PC `preset_pc: false` e `pc_effects: true`.
   - a ogni cambio di mod/drive/boost (CC o PC del G-Board, tastiera);
   - al cambio preset: prima manda `90 <slot> 7F` per `flash_ms` (150 ms), poi
     il nuovo processo aggiorna tutti i LED allo stato del preset.
-- Solo gli slot 0-7 hanno un LED; il gate, il comp, il delay e il riverbero non
-  hanno LED.
+- I tasti mod/drive/boost usano `gboard.mod_led` / `drive_led` / `boost_led`
+  (i LED dei tasti fisici). Per dare un LED a un'altra azione — il delay, per
+  esempio — si scrive la nota nel suo trigger: `"delay": {"kind": "pc", "num":
+  3, "channel": 9, "led": 3}`. Con 8 LED e più di 8 funzioni, condividere un LED
+  è una scelta: il motore non la indovina, perché derivare la nota dal numero
+  del comando produceva note fuori intervallo (20, 10, 23: buio) e collisioni
+  silenziose (un delay sul PC 3 prendeva il LED del phaser).
+- Le note fuori da 0..7 non vengono inviate: la pedaliera non ha quel LED e il
+  messaggio non accende niente. Per scoprire quale nota corrisponde a quale
+  tasto: `./scripts/led-sweep`.
 - In `/api/state`, il blocco `gboard` riporta la mappa configurata, i flag
   `preset_pc`/`pc_effects` e l'ultimo stato mandato ai LED (`gboard.leds`:
   `[{note, on}, ...]`), utile per la diagnostica e per i test anche senza
