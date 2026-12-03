@@ -623,7 +623,14 @@ def _validate_audio(data, current):
             raise ValueError("device non puo' essere vuoto (es. hw:XTONE)")
         if len(device) > 128:
             raise ValueError("device troppo lungo (max 128 caratteri)")
-        if any(ch.isspace() or ord(ch) < 32 for ch in device):
+        # Su Linux il device e' un PCM ALSA (hw:XTONE, plughw:CARD,DEV): lo
+        # spazio non ha senso e va fermato subito, con un messaggio chiaro.
+        # Su macOS il device e' il nome del dispositivo ("Scarlett Solo USB"),
+        # dove lo spazio e' la norma: qui la regola non si applica.
+        bad = any(ord(ch) < 32 for ch in device)
+        if not bad and sys.platform != "darwin" and any(ch.isspace() for ch in device):
+            bad = True
+        if bad:
             raise ValueError("device non puo' contenere spazi o caratteri di controllo")
         out["device"] = device
 

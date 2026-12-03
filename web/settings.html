@@ -456,11 +456,22 @@ function audioNumber(id, min, max, label) {
   }
   return n;
 }
+// Su macOS i device hanno nomi parlanti ("Scarlett Solo USB") e lo spazio fa
+// parte dell'identificativo: il motore accetta anche un nome parziale, quindi
+// non basta confrontare la stringa con quelle elencate. Il segnale giusto e'
+// la piattaforma: se l'elenco contiene device "native", il backend enumera
+// nomi veri e lo spazio e' legittimo. Su Linux restano i PCM ALSA, dove uno
+// spazio e' un errore di battitura da fermare subito.
+function nativeNamesAllowed() {
+  return (Array.isArray(audioDevices) ? audioDevices : []).some(d => d && d.native);
+}
 function readAudioForm() {
   const custom = $("audio-custom").value.trim();
   const device = custom || $("audio-device").value;
-  if (!device) throw new Error("scegli un device o scrivi un PCM ALSA");
-  if (/\s/.test(device)) throw new Error("il device non puo' contenere spazi");
+  if (!device) throw new Error("scegli un device o scrivilo nel campo manuale");
+  if (/\s/.test(device) && !nativeNamesAllowed()) {
+    throw new Error("il device non puo' contenere spazi");
+  }
   return {
     device: device,
     buffer: audioNumber("audio-buffer", AUDIO_BUFFER_MIN, AUDIO_BUFFER_MAX, "buffer"),

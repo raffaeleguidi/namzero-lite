@@ -364,7 +364,8 @@ Se `aplay` manca o fallisce si restituisce comunque `default` e il campo
 `POST /api/audio` accetta `{"device": "...", "buffer": 64, "periods": 3,
 "input": 0, "output": 0}`:
 
-1. valida (device non vuoto, senza spazi/controlli, max 128 caratteri; buffer
+1. valida (device non vuoto, senza spazi/controlli su Linux e senza controlli
+   su macOS, dove i nomi dei device hanno spazi; max 128 caratteri; buffer
    16..2048; periods 2..8; input 0..1; output 0..2) e risponde **400** con
    `{"error": "..."}` se qualcosa non va;
 2. salva **solo** il blocco `audio` in `config/presets.json`, in modo atomico
