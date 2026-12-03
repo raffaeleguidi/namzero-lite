@@ -216,6 +216,9 @@ if [ ! -x "$BIN" ]; then
 fi
 
 # ── staging ────────────────────────────────────────────────────────────────
+echo "== controllo sintattico del JS delle pagine"
+./scripts/check-web-js.sh
+
 echo "== staging $PKG $VERSION ($ARCH)"
 rm -rf "$REPO/build-deb"
 mkdir -p \

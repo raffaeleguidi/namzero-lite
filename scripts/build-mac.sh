@@ -58,6 +58,9 @@ if [ "$RUN_TESTS" = 1 ]; then
 fi
 
 # ── bundle ────────────────────────────────────────────────────────────────
+echo "== controllo sintattico del JS delle pagine"
+./scripts/check-web-js.sh
+
 echo "== assemblo il bundle"
 rm -rf "$APP"
 mkdir -p "$APPDIR" "$CONTENTS/MacOS" "$RES"

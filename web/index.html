@@ -329,6 +329,54 @@ const SLOTS = [
 const el = (t, a={}, ...c) => { const n = document.createElement(t); Object.assign(n, a); c.forEach(x => n.append(x)); return n; };
 const board = document.getElementById("board");
 const knobs = [];
+
+// ── "il controllo e' in mano all'utente" ────────────────────────────────────
+// Serve a non sovrascrivere un cursore mentre lo si sta muovendo: il motore
+// rimanda lo stato 10-20 volte al secondo e ogni eco riscrive i valori.
+//
+// Non si usa document.activeElement: su macOS cliccare uno slider NON gli da'
+// il fuoco (l'elemento attivo resta BODY), quindi la guardia basata sul fuoco
+// non scattava mai e il cursore tornava indietro a meta' trascinamento. Qui lo
+// stato e' esplicito: "preso" dal pointerdown (o dal tasto), "lasciato" al
+// rilascio, con una breve attesa dopo perche' l'eco dell'ultimo comando deve
+// poter arrivare senza riportare il cursore al valore precedente.
+const HELD_GRACE_MS = 600;
+const heldInputs = new WeakMap();
+
+function markHeld(inp) {
+  if (!inp || heldInputs.has(inp)) return inp;
+  heldInputs.set(inp, 0);          // 0 = non in mano
+  const grab = () => heldInputs.set(inp, Infinity);
+  const release = () => heldInputs.set(inp, performance.now() + HELD_GRACE_MS);
+  inp.addEventListener("pointerdown", grab);
+  inp.addEventListener("touchstart", grab, {passive: true});
+  inp.addEventListener("keydown", grab);
+  ["pointerup", "pointercancel", "touchend", "touchcancel", "keyup", "blur", "change"]
+    .forEach(ev => inp.addEventListener(ev, release));
+  // Rete di sicurezza: se il rilascio avviene fuori dalla finestra (o il
+  // browser non lo recapita all'elemento) il cursore resterebbe "in mano" per
+  // sempre e smetterebbe di aggiornarsi dallo stato del motore.
+  if (!window.__releasedHooked) {
+    window.__releasedHooked = true;
+    ["pointerup", "pointercancel", "touchend", "touchcancel", "mouseup"].forEach(ev =>
+      window.addEventListener(ev, () => {
+        document.querySelectorAll("input[type=range]").forEach(el2 => {
+          if (heldInputs.get(el2) === Infinity) heldInputs.set(el2, performance.now() + HELD_GRACE_MS);
+        });
+      }, true));
+  }
+  return inp;
+}
+
+function isHeld(inp) {
+  const until = heldInputs.get(inp);
+  if (until && (until === Infinity || performance.now() < until)) return true;
+  // I campi numerici, a differenza degli slider, il fuoco lo ricevono davvero
+  // al click: se sono attivi l'utente ci sta scrivendo, e l'eco non deve
+  // sovrascrivere il valore a meta' digitazione.
+  return inp.type !== "range" && document.activeElement === inp;
+}
+
 SLOTS.forEach(s => {
   const card = el("div", {className:"pedal"});
   card.style.background = s.color;
@@ -371,7 +419,7 @@ SLOTS.forEach(s => {
     const wrap = el("div", {className:"knob"});
     const lab = el("span", {textContent:label});
     const out = el("output");
-    const inp = el("input", {type:"range", min, max, step});
+    const inp = markHeld(el("input", {type:"range", min, max, step}));
     const fmt = v => (+v).toFixed(step < 0.1 ? 2 : 1) + unit;
     if (onlyRelease) {
       // Parametri che ricostruiscono uno slot (i tap della IR): il motore
@@ -416,7 +464,7 @@ breset.onclick = () => send({cmd:"defaults", slot:"boost"});
 bh.append(bpower);
 boostCard.append(bh);
 const bw = el("div", {className:"knob"}); bw.append(el("span", {textContent:"Boost"}));
-const bout = el("output"), binp = el("input", {type:"range", min:0, max:24, step:0.5});
+const bout = el("output"), binp = markHeld(el("input", {type:"range", min:0, max:24, step:0.5}));
 let bt = null; binp.oninput = () => { bout.textContent = (+binp.value).toFixed(1) + "dB"; clearTimeout(bt); bt = setTimeout(() => send({cmd:"param", slot:"boost", key:"db", value:+binp.value}), 60); };
 bw.append(bout, binp); boostCard.append(bw);
 const bfoot = el("div", {className:"foot"}); bfoot.append(breset); boostCard.append(bfoot);
@@ -432,7 +480,7 @@ greset.onclick = () => send({cmd:"defaults", slot:"gate"});
 gh.append(gpower, greset); gateUnit.append(gh);
 [["threshold","Threshold",-90,0,1,"dB"],["attack","Attack",0,50,1,"ms"],["release","Release",20,2000,10,"ms"]].forEach(([key,label,min,max,step,unit]) => {
   const wrap = el("div", {className:"knob"});
-  const out = el("output"); const inp = el("input", {type:"range", min, max, step});
+  const out = el("output"); const inp = markHeld(el("input", {type:"range", min, max, step}));
   let t = null;
   inp.oninput = () => { out.textContent = (+inp.value).toFixed(step < 0.1 ? 2 : 1) + unit; clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:"gate", key, value:+inp.value}), 60); };
   wrap.append(el("span", {textContent:label}), out, inp); gateUnit.append(wrap);
@@ -457,7 +505,7 @@ const eqSliders = [];
   const band = el("div", {className:"eq-band"});
   const out = el("output", {textContent:"0.0"});
   const slider = el("div", {className:"eq-slider"});
-  const inp = el("input", {type:"range", min:-12, max:12, step:0.5});
+  const inp = markHeld(el("input", {type:"range", min:-12, max:12, step:0.5}));
   inp.value = "0";
   let t = null;
   inp.oninput = () => {
@@ -475,7 +523,7 @@ eqUnit.append(eqBands);
 // anche a EQ spento. Stesso debounce delle altre manopole.
 const eqVolWrap = el("div", {className:"knob"});
 const eqVolOut = el("output", {textContent:"6.0 dB"});
-const eqVolInp = el("input", {type:"range", min:-24, max:24, step:0.5, title:"volume globale (dB)"});
+const eqVolInp = markHeld(el("input", {type:"range", min:-24, max:24, step:0.5, title:"volume globale (dB)"}));
 eqVolInp.value = "6";
 let eqVolTimer = null;
 eqVolInp.oninput = () => {
@@ -496,7 +544,7 @@ const aeFields = [];
 [["engage_ms","Engage ms",0,3000,10,1],["release_ms","Release ms",0,5000,10,1],
  ["threshold","Soglia on %",0,100,1,100],["release_threshold","Soglia off %",0,100,1,100]].forEach(([key,label,min,max,step,scale]) => {
   const row = el("div", {className:"ae-row"});
-  const inp = el("input", {type:"number", min, max, step});
+  const inp = markHeld(el("input", {type:"number", min, max, step}));
   inp.onchange = () => send({cmd:"autoengage", key, value:+inp.value / scale});
   row.append(el("span", {textContent:label}), inp); aeUnit.append(row);
   aeFields.push({key, inp, scale});
@@ -533,8 +581,8 @@ const loopAutostartBtn = el("button", {className:"toggle-btn", type:"button",
   title:"se ON, ● da fermo resta in attesa e registra alla prima nota"});
 loopAutostartBtn.setAttribute("aria-pressed", "false");
 const loopThrWrap = el("label", {className:"loop-thr"});
-const loopThrInp = el("input", {type:"number", min:-90, max:0, step:1,
-  id:"loop-threshold", title:"soglia d'ingresso per l'autostart (dBFS)"});
+const loopThrInp = markHeld(el("input", {type:"number", min:-90, max:0, step:1,
+  id:"loop-threshold", title:"soglia d'ingresso per l'autostart (dBFS)"}));
 loopThrWrap.append(el("span", {textContent:"Soglia"}), loopThrInp,
                    el("span", {textContent:"dBFS"}));
 loopOpts.append(loopAutostartBtn, loopThrWrap);
@@ -776,7 +824,7 @@ function render(st, fromPoll = false) {
   if (boostCard) {
     boostCard._power.classList.toggle("on", !!st.boost);
     if (boostCard._knob && st.boost_db !== undefined) {
-      if (document.activeElement !== boostCard._knob) boostCard._knob.value = st.boost_db;
+      if (!isHeld(boostCard._knob)) boostCard._knob.value = st.boost_db;
       boostCard._out.textContent = (+st.boost_db).toFixed(1) + "dB";
     }
   }
@@ -786,13 +834,16 @@ function render(st, fromPoll = false) {
       st.eq.gains.forEach((v, i) => {
         const k = eqSliders[i];
         if (!k) return;
-        // Come gli altri knob: mentre si trascina non si sovrascrive il valore.
-        if (document.activeElement !== k.inp) k.inp.value = v;
-        k.out.textContent = (+v).toFixed(1);
+        // Come gli altri knob: mentre si trascina non si sovrascrive il
+        // valore, ne' il numero che gli sta accanto.
+        if (!isHeld(k.inp)) {
+          k.inp.value = v;
+          k.out.textContent = (+v).toFixed(1);
+        }
       });
     }
     if (typeof st.eq?.volume === "number") {
-      if (document.activeElement !== eqUnit._volume) eqUnit._volume.value = st.eq.volume;
+      if (!isHeld(eqUnit._volume)) eqUnit._volume.value = st.eq.volume;
       eqUnit._volumeOut.textContent = (+st.eq.volume).toFixed(1) + " dB";
     }
   }
@@ -807,7 +858,7 @@ function render(st, fromPoll = false) {
   if (st.autoengage) {
     aeFields.forEach(f => {
       const v = st.autoengage[f.key];
-      if (v !== undefined && document.activeElement !== f.inp) f.inp.value = (+v * (f.scale || 1)).toFixed(0);
+      if (v !== undefined && !isHeld(f.inp)) f.inp.value = (+v * (f.scale || 1)).toFixed(0);
     });
   }
   if (st.looper) {
@@ -833,14 +884,17 @@ function render(st, fromPoll = false) {
     loopAutostartBtn.classList.toggle("on", on);
     loopAutostartBtn.setAttribute("aria-pressed", on ? "true" : "false");
     const thr = L.threshold_db;
-    if (thr !== undefined && document.activeElement !== loopThrInp) {
+    if (thr !== undefined && !isHeld(loopThrInp)) {
       loopThrInp.value = (+thr).toFixed(0);
     }
   }
   knobs.forEach(k => {
     const v = st.slots[k.slot] ? st.slots[k.slot][k.key] : undefined;
     if (v === undefined) return;
-    if (document.activeElement !== k.inp) k.inp.value = v;
+    // Stessa regola degli altri cursori: finche' e' in mano all'utente non si
+    // tocca, ne' il cursore ne' il numero.
+    if (isHeld(k.inp)) return;
+    k.inp.value = v;
     k.out.textContent = (+v).toFixed(k.step < 0.1 ? 2 : 1) + k.unit;
   });
   renderTuner(st.tuner);
