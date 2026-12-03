@@ -152,8 +152,10 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
     <input id="audio-periods" type="number" min="2" max="8" step="1" value="3"></div>
   <div class="field"><label>Frequenza</label>
     <span class="hint">48000 Hz (fissa)</span></div>
-  <div class="field"><label for="audio-input">Ingresso</label>
-    <select id="audio-input"></select></div>
+  <div class="field"><label for="audio-input">Ingresso (canale di cattura)</label>
+    <select id="audio-input"></select>
+    <span class="hint">Il canale su cui e' collegata la chitarra: 1 = L, 2 = R.
+      Lo stato qui sopra mostra quale ingresso sta usando il motore.</span></div>
   <div class="field"><label for="audio-output">Canale di uscita</label>
     <select id="audio-output"></select></div>
   <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
@@ -360,12 +362,21 @@ function audioMsg(text, isError) {
   el.textContent = text || "";
   el.className = "hint" + (isError ? " err" : "");
 }
+// Numero fisico del canale piu' il lato, come sull'etichetta del selettore:
+// "2 (R)" si legge meglio di "ingresso 2" quando il dubbio e' proprio quale
+// dei due ingressi si sta usando.
+function audioInputLabel(index) {
+  const n = Number(index);
+  if (n === 0) return "1 (L)";
+  if (n === 1) return "2 (R)";
+  return String(n + 1);
+}
 function audioStatusText(a) {
   if (!a) return {text: "Stato: non disponibile", err: true};
   if (a.open) {
     let text = "In uso: " + (a.device || a.config_device) +
       " · " + (a.rate || 48000) + " Hz · buffer " + a.buffer + " × " + a.periods;
-    if (a.input !== undefined) text += " · ingresso " + (Number(a.input) + 1);
+    if (a.input !== undefined) text += " · ingresso " + audioInputLabel(a.input);
     if (a.output !== undefined) text += " · uscita " + audioOutputLabel(a.output);
     if (a.fallback) text += " · FALLBACK (configurato: " + a.config_device + ")";
     return {text: "Stato: " + text, err: false};
@@ -383,7 +394,8 @@ function fillAudioInputs(inputs, current) {
   const sel = $("audio-input");
   sel.innerHTML = "";
   const list = (inputs && inputs.length) ? inputs :
-    [{index: 0, label: "Canale 1 (L)"}, {index: 1, label: "Canale 2 (R)"}];
+    [{index: 0, label: "Ingresso 1 (L) — canale 0"},
+     {index: 1, label: "Ingresso 2 (R) — canale 1"}];
   list.forEach(i => {
     const o = document.createElement("option");
     o.value = String(i.index);

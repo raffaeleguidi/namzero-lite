@@ -561,9 +561,14 @@ AUDIO_DEFAULTS = {"device": "hw:XTONE", "buffer": 64, "periods": 3, "input": 0,
 AUDIO_RATE = 48000  # fisso: NAM/IR/accordatore assumono 48 kHz
 AUDIO_LIMITS = {"buffer": (16, 2048), "periods": (2, 8), "input": (0, 1),
                 "output": (0, 2)}
+# Etichette dei canali di cattura. Il numero fisico (1, 2) e' quello serigrafato
+# sull'interfaccia, il lato (L, R) e' quello del flusso stereo, l'indice e' il
+# valore salvato in presets.json: con tutte e tre le informazioni si sceglie
+# senza doverle dedurre. Su una Scarlett la chitarra sta di solito sull'ingresso
+# 2, e prima l'etichetta "Canale 1 (L)" non lo rendeva evidente.
 AUDIO_INPUTS = [
-    {"index": 0, "label": "Canale 1 (L)"},
-    {"index": 1, "label": "Canale 2 (R)"},
+    {"index": 0, "label": "Ingresso 1 (L) — canale 0"},
+    {"index": 1, "label": "Ingresso 2 (R) — canale 1"},
 ]
 AUDIO_OUTPUTS = [
     {"index": 0, "label": "Stereo L/R"},
