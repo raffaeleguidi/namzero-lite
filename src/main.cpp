@@ -2079,13 +2079,29 @@ int main(int argc, char** argv) {
     // LED del G-Board: Note On ch1, una nota per LED (1-based: nota N = LED N),
     // 127 acceso. Si manda solo al cambio di stato (vedi apply_leds).
     namzero::MidiOutput led_out;
-    if (!midi_cfg.gboard_device.empty()) {
+    {
+        // Il device della G-Board non e' un dato da configurare: si usa il nome
+        // scritto in midi.json se c'e', altrimenti si cerca. Sono i nomi con cui
+        // le tre piattaforme la espongono (ALSA "hw:V106", CoreMIDI
+        // "iCON G_Boar V1.03"). La corrispondenza e' per sottostringa, quindi
+        // "G_Boar" basta e non serve la versione del firmware.
+        std::vector<std::string> candidati;
+        if (!midi_cfg.gboard_device.empty()) candidati.push_back(midi_cfg.gboard_device);
+        for (const char* c : {"G_Boar", "gboard", "iCON", "V106"}) candidati.emplace_back(c);
         std::string lerr;
-        if (led_out.open(midi_cfg.gboard_device, lerr)) {
-            std::printf("led: %s (Note On ch1, note 1-based da midi.json)\n",
-                        midi_cfg.gboard_device.c_str());
-        } else {
-            std::fprintf(stderr, "led: %s (si prosegue senza)\n", lerr.c_str());
+        for (const auto& cand : candidati) {
+            if (led_out.open(cand, lerr)) {
+                std::printf("led: %s (un LED per slot, nota = numero del tasto)\n",
+                            cand.c_str());
+                break;
+            }
+        }
+        if (!led_out.is_open()) {
+            // Non e' un errore: senza pedaliera collegata il motore suona lo
+            // stesso. Il messaggio resta perche' aiuta a capire "perche' i LED
+            // non si accendono".
+            std::fprintf(stderr, "led: nessuna G-Board fra le uscite MIDI (%s)\n",
+                         lerr.c_str());
         }
     }
 
@@ -2233,6 +2249,7 @@ int main(int argc, char** argv) {
         if (cc >= 0) cc_mod_select[static_cast<std::size_t>(cc)] = static_cast<int8_t>(i);
     }
 
+
     const std::array<std::size_t, namzero::kMidiActionCount> slot_index = {
         i_gate, i_comp, i_drive, i_mod, i_amp, i_ir, i_delay, i_reverb};
     std::array<bool*, namzero::kMidiActionCount> slot_flag = {
@@ -2351,17 +2368,20 @@ int main(int argc, char** argv) {
     bool led_primed = false;
     auto apply_leds = [&]() {
         std::lock_guard<std::mutex> lk(led_mtx);
-        static const int mod_led_type[4] = {0, 1, 2, 3};  // tremolo/univibe/flanger/phaser
-        const int mt = namzero::mod_type_index(cfg.mod_type);
+        // Un LED per slot della catena, e la nota e' il numero del tasto che lo
+        // comanda (CC o PC): sulla G-Board il LED sta sotto il tasto, quindi la
+        // nota non e' un dato da configurare a parte. Prima erano due verita'
+        // da tenere allineate a mano (gboard.mod_led / drive_led / boost_led) e
+        // bastava cambiare un CC perche' il LED indicasse il tasto sbagliato.
+        //
+        // Lo stato e' quello dello slot: si legge dal flag, quindi vale
+        // qualunque strada lo abbia cambiato - MIDI, UI o caricamento preset.
+        // Chi cambia uno slot chiama apply_leds() e il LED non resta indietro.
+        //
         // Prudente: si manda un Note On/Off SOLO quando lo stato di quel LED
-        // cambia davvero. Prima si rimandavano tutte le 8 note a ogni cambio
-        // di stato, e il G-Board (firmware 1.06) andava in tilt con la raffica.
+        // cambia davvero. Il G-Board (firmware 1.06) andava in tilt con la
+        // raffica di tutte le note a ogni cambio.
         std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
-        if (!led_primed) {
-            for (int n = 0; n < 8; ++n) {
-                pending.emplace_back(static_cast<uint8_t>(n), 0);
-            }
-        }
         auto note_on = [&](std::size_t idx, int note, bool on) {
             GboardLed& st = gboard_led_state[idx];
             if (!led_primed) {
@@ -2369,40 +2389,39 @@ int main(int argc, char** argv) {
                 // conosciamo, quindi si manda lo stato voluto senza dedurre.
                 st.note = note;
                 st.on = on;
-                if (note >= 0 && note <= 7) {
+                if (note >= 0 && note <= 127) {
                     pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
                 }
                 return;
             }
             if (note != st.note) {
                 // nota cambiata a runtime: spegni la precedente se era accesa
-                if (st.on && st.note >= 0 && st.note <= 7) {
+                if (st.on && st.note >= 0 && st.note <= 127) {
                     pending.emplace_back(static_cast<uint8_t>(st.note), 0);
                 }
                 st.note = note;
             }
             if (on != st.on) {
                 st.on = on;
-                if (note >= 0 && note <= 7) {
+                if (note >= 0 && note <= 127) {
                     pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
                 }
             }
         };
-        for (int i = 0; i < 4; ++i) {
-            note_on(static_cast<std::size_t>(i),
-                    midi_cfg.gboard_mod_led[static_cast<std::size_t>(i)],
-                    cfg.mod_on && mt == mod_led_type[i]);
+        for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
+            const int note = namzero::effective_trigger_num(
+                midi_cfg, static_cast<namzero::MidiAction>(i));
+            note_on(i, note, *slot_flag[i]);
         }
-        const int dt = namzero::drive_type_index(cfg.drive_type);
-        for (int i = 0; i < 3; ++i) {
-            note_on(static_cast<std::size_t>(4 + i),
-                    midi_cfg.gboard_drive_led[static_cast<std::size_t>(i)],
-                    cfg.drive_on && dt == i);
-        }
-        note_on(7, midi_cfg.gboard_boost_led, g_boost_on);
         led_primed = true;
         if (led_out.is_open()) {
             for (const auto& p : pending) {
+                // Log solo sui cambi (pending e' gia' deduplicato): serve a
+                // capire perche' un LED non si accende - nota giusta? uscita
+                // aperta? - senza dover mettere un analizzatore MIDI.
+                std::printf("  led: nota %u %s\n", static_cast<unsigned>(p.first),
+                            p.second ? "on" : "off");
+                std::fflush(stdout);
                 led_out.send_note(0, p.first, p.second);
                 // Piccolo spazio tra un messaggio e l'altro: mai raffiche.
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -2410,6 +2429,81 @@ int main(int argc, char** argv) {
         }
     };
     apply_leds();
+
+    // Le selezioni di tipo e il boost si comandano da un CC (mappa storica) o
+    // da un trigger esplicito, che puo' essere anche un Program Change. Sono
+    // azioni diverse dagli slot: scelgono *quale* variante usare, e ripremere
+    // lo stesso tasto la spegne. Il codice sta qui in un posto solo perche' le
+    // due strade (CC e trigger) facciano esattamente la stessa cosa.
+    auto do_mod_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
+        cfg.mod_type = namzero::kModTypeNames[idx];
+        cfg.mod_rate_hz = kModDefaultRate[idx];
+        cfg.mod_feedback = kModDefaultFeedback[idx];
+        mod_ptr->set_type(mod_type_enum(idx));
+        mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
+        mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
+        cfg.mod_on = !same;
+        if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
+        apply_leds();
+        std::printf("  mod: %s %s (%s)\n", cfg.mod_type.c_str(),
+                    cfg.mod_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    auto do_drive_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const bool same = (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
+        cfg.drive_type = namzero::kDriveTypeNames[idx];
+        drive_ptr->set_type(drive_type_enum(idx));
+        cfg.drive_on = !same;
+        if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
+        apply_leds();
+        std::printf("  drive: %s %s (%s)\n", cfg.drive_type.c_str(),
+                    cfg.drive_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    auto do_delay_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const char* mode = namzero::kDelayModeNames[idx];
+        const bool same = (cfg.delay_mode == mode && cfg.delay_on);
+        cfg.delay_mode = mode;
+        if (delay_slot != nullptr) delay_slot->set_mode(delay_mode_enum(idx));
+        cfg.delay_on = !same;
+        if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
+        // Anche qui: il LED segue lo slot, e prima questa strada non lo toccava.
+        apply_leds();
+        std::printf("  delay: %s %s (%s)\n", mode,
+                    cfg.delay_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    auto do_boost = [&](const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        g_boost_on = !g_boost_on;
+        update_master();
+        apply_leds();
+        std::printf("  boost: %s (%s)\n", g_boost_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    // Un solo ingresso per "un messaggio ha scelto questa variante", usato sia
+    // dal percorso CC sia dai trigger.
+    auto do_select = [&](int ssel, const std::string& src) {
+        if (ssel < 0) return false;
+        if (static_cast<std::size_t>(ssel) < namzero::kModTypeCount) {
+            do_mod_select(ssel, src);
+        } else if (static_cast<std::size_t>(ssel) <
+                   namzero::kModTypeCount + namzero::kDriveTypeCount) {
+            do_drive_select(ssel - static_cast<int>(namzero::kModTypeCount), src);
+        } else if (static_cast<std::size_t>(ssel) <
+                   namzero::kModTypeCount + namzero::kDriveTypeCount +
+                       namzero::kDelayModeCount) {
+            do_delay_select(ssel - static_cast<int>(namzero::kModTypeCount +
+                                                    namzero::kDriveTypeCount), src);
+        } else {
+            do_boost(src);
+        }
+        return true;
+    };
 
     // Snapshot dello stato live per la UI: si manda intero a ogni cambiamento.
     auto build_state = [&]() {
@@ -3116,6 +3210,11 @@ int main(int argc, char** argv) {
                 cfg.delay_on = j.value("on", cfg.delay_on);
                 if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
             }
+            // Un solo punto, fuori dai singoli casi: prima solo mod e drive
+            // aggiornavano i LED, quindi accendendo il delay dalla UI il LED
+            // restava spento. I LED riflettono lo stato degli slot, e questo
+            // comando e' l'unica strada con cui la UI li cambia.
+            apply_leds();
         } else if (cmd == "param") {
             const std::string slot = j.value("slot", "");
             const std::string key = j.value("key", "");
@@ -3878,6 +3977,18 @@ int main(int argc, char** argv) {
                     // allo stato di partenza (on+off). midi_last e' gia' stato
                     // aggiornato qui sopra, quindi il learn vede comunque
                     // entrambe le copie e i PC non mappati.
+                    // Un PC puo' selezionare una variante (mod/drive/delay) o
+                    // il boost, esattamente come un CC: e' la stessa necessita'
+                    // della pedaliera, che manda solo Program Change.
+                    {
+                        const int ssel = namzero::match_select_trigger(
+                            midi_cfg, true, e.cc, ch);
+                        if (ssel >= 0) {
+                            do_select(ssel, "PC" + std::to_string(e.cc) + " ch" +
+                                                std::to_string(ch));
+                            continue;
+                        }
+                    }
                     const int trig_action =
                         namzero::match_trigger(midi_cfg, true, e.cc, ch);
                     if (trig_action >= 0) {
@@ -3964,70 +4075,38 @@ int main(int argc, char** argv) {
                 // deve contare, altrimenti tenere premuto spegne subito il blocco.
                 if (!switches.pressed(e.cc, e.value, now_ms)) continue;
 
-                if (midi_cfg.boost_cc >= 0 && e.cc == midi_cfg.boost_cc) {
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    g_boost_on = !g_boost_on;
-                    update_master();
-                    apply_leds();
-                    if (g_boost_on) {
-                        std::printf("  boost: on (+%.1f dB)\n", midi_cfg.boost_db);
-                    } else {
-                        std::printf("  boost: off\n");
+                // Trigger esplicito per una selezione di tipo o il boost: puo'
+                // essere un CC o un PC. Si guarda prima delle mappe storiche,
+                // cosi' chi scrive "triggers" sa quale messaggio comanda cosa.
+                {
+                    const int ssel = namzero::match_select_trigger(
+                        midi_cfg, false, e.cc, ev_channel);
+                    if (ssel >= 0) {
+                        do_select(ssel, "CC" + std::to_string(e.cc) + " ch" +
+                                            std::to_string(ev_channel));
+                        continue;
                     }
-                    std::fflush(stdout);
+                }
+                if (midi_cfg.boost_cc >= 0 && e.cc == midi_cfg.boost_cc) {
+                    do_boost("CC" + std::to_string(e.cc));
                     continue;
                 }
 
                 const int dsel = cc_drive_select[e.cc];
                 if (dsel >= 0) {
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    const bool same =
-                        (cfg.drive_type == namzero::kDriveTypeNames[dsel] && cfg.drive_on);
-                    cfg.drive_type = namzero::kDriveTypeNames[dsel];
-                    drive_ptr->set_type(drive_type_enum(dsel));
-                    cfg.drive_on = !same;
-                    if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
-                    apply_leds();
-                    std::printf("  drive: %s %s (CC%d)\n", cfg.drive_type.c_str(),
-                                cfg.drive_on ? "on" : "off", e.cc);
-                    std::fflush(stdout);
+                    do_drive_select(dsel, "CC" + std::to_string(e.cc));
                     continue;
                 }
 
                 const int lsel = cc_delay_select[e.cc];
                 if (lsel >= 0) {
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    const char* mode = namzero::kDelayModeNames[lsel];
-                    const bool same = (cfg.delay_mode == mode && cfg.delay_on);
-                    cfg.delay_mode = mode;
-                    if (delay_slot != nullptr) delay_slot->set_mode(delay_mode_enum(lsel));
-                    cfg.delay_on = !same;
-                    if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
-                    std::printf("  delay: %s %s (CC%d)\n", mode,
-                                cfg.delay_on ? "on" : "off", e.cc);
-                    std::fflush(stdout);
+                    do_delay_select(lsel, "CC" + std::to_string(e.cc));
                     continue;
                 }
 
                 const int sel = cc_mod_select[e.cc];
                 if (sel >= 0) {
-                    // Un tasto = un effetto: seleziona il tipo e accende lo slot;
-                    // ripremere lo stesso tasto lo spegne. Il filter non c'entra:
-                    // vive in un altro slot e lo comanda solo l'espressione.
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    const bool same = (cfg.mod_type == namzero::kModTypeNames[sel] && cfg.mod_on);
-                    cfg.mod_type = namzero::kModTypeNames[sel];
-                    cfg.mod_rate_hz = kModDefaultRate[sel];
-                    cfg.mod_feedback = kModDefaultFeedback[sel];
-                    mod_ptr->set_type(mod_type_enum(sel));
-                    mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-                    mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
-                    cfg.mod_on = !same;
-                    if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
-                    apply_leds();
-                    std::printf("  mod: %s %s (CC%d)\n", cfg.mod_type.c_str(),
-                                cfg.mod_on ? "on" : "off", e.cc);
-                    std::fflush(stdout);
+                    do_mod_select(sel, "CC" + std::to_string(e.cc));
                     continue;
                 }
 

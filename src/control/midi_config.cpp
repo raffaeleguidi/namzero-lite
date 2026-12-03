@@ -59,6 +59,25 @@ int action_index(const std::string& name) {
     return -1;
 }
 
+// Chiavi delle selezioni di tipo e del boost: "mod.tremolo", "drive.klon",
+// "delay.ping_pong", "boost". Il punto separa il blocco dal valore, cosi' nel
+// file resta leggibile quale insieme si sta mappando.
+std::string select_key(std::size_t idx) {
+    if (idx < kModTypeCount) return std::string("mod.") + kModTypeNames[idx];
+    idx -= kModTypeCount;
+    if (idx < kDriveTypeCount) return std::string("drive.") + kDriveTypeNames[idx];
+    idx -= kDriveTypeCount;
+    if (idx < kDelayModeCount) return std::string("delay.") + kDelayModeNames[idx];
+    return "boost";
+}
+
+int select_index(const std::string& name) {
+    for (std::size_t i = 0; i < kSelectTriggerCount; ++i) {
+        if (name == select_key(i)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 }  // namespace
 
 GboardPcRoute route_gboard_pc_effects(const MidiConfig& cfg, int pc) {
@@ -121,6 +140,27 @@ int match_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel) {
         return static_cast<int>(i);
     }
     return -1;
+}
+
+int match_select_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel) {
+    if (!in_cc_range(num)) return -1;
+    for (std::size_t i = 0; i < kSelectTriggerCount; ++i) {
+        const MidiTrigger& t = cfg.select_triggers[i];
+        if (!t.set || t.is_pc != is_pc || t.num != num) continue;
+        if (t.channel != 0 && t.channel != channel) continue;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+int effective_trigger_num(const MidiConfig& cfg, MidiAction action) {
+    const std::size_t idx = static_cast<std::size_t>(action);
+    if (idx >= cfg.triggers.size()) return -1;
+    const MidiTrigger& t = cfg.triggers[idx];
+    if (t.set) return t.num;
+    // Nessun trigger esplicito: vale il CC storico, se c'e'. Serve ai LED, che
+    // devono riflettere lo stato dello slot comunque sia comandato.
+    return cfg.slot_cc[idx];
 }
 
 bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& err) {
@@ -540,10 +580,16 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (auto it = tr.begin(); it != tr.end(); ++it) {
+            // Due insiemi nella stessa mappa: le azioni-slot (gate, delay, ...)
+            // e le selezioni di tipo (mod.tremolo, drive.klon, delay.stereo,
+            // boost). Sono cose diverse - una accende uno slot, l'altra sceglie
+            // quale variante usare - ma si mappano allo stesso modo.
             const int idx = action_index(it.key());
-            if (idx < 0) {
-                err = "midi.json: triggers: azione sconosciuta \"" + it.key() +
-                      "\" (attese: gate, comp, drive, mod, amp, ir, delay, reverb)";
+            const int sidx = (idx < 0) ? select_index(it.key()) : -1;
+            if (idx < 0 && sidx < 0) {
+                err = "midi.json: triggers: chiave sconosciuta \"" + it.key() +
+                      "\" (attese: gate, comp, drive, mod, amp, ir, delay, reverb, "
+                      "mod.<tipo>, drive.<tipo>, delay.<modo>, boost)";
                 return false;
             }
             const auto& t = it.value();
@@ -591,7 +637,8 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                     return false;
                 }
             }
-            cfg.triggers[static_cast<std::size_t>(idx)] = trig;
+            if (idx >= 0) cfg.triggers[static_cast<std::size_t>(idx)] = trig;
+            else cfg.select_triggers[static_cast<std::size_t>(sidx)] = trig;
         }
     }
 

@@ -140,11 +140,14 @@ Tre sezioni, più il salvataggio:
   `iCON G_Boar V1.03`. La casella si segna anche quando il nome configurato è
   solo un prefisso di quello elencato (`"iCON G_Boar"` → `"iCON G_Boar V1.03"`),
   che è la stessa regola con cui il motore risolve il nome.
-- **Mappatura CC**: una riga per ogni azione (gate, comp, drive, mod, amp, ir,
-  delay, reverb) con il CC, −1 = disattivato; le selezioni di tipo per mod,
-  drive e delay; boost (CC e dB). Ogni CC ha un pulsante **Learn**.
-- **Pedaliera (G-Board)**: device, modo Program Change (preset/effetti), canali,
-  CC e note LED dei tasti.
+- **Mappatura**: due blocchi, «Slot e blocchi» (gate, comp, drive, mod, amp, ir,
+  delay, reverb) ed «Effetti singoli» (i tipi di mod, drive, delay e il boost).
+  Ogni riga è una sola cosa: **canale**, **tipo** (CC o PC) e **numero**, in
+  colonne allineate. Numero vuoto = non mappato. Un pulsante **Learn** per riga.
+  Non c'è una sezione per la pedaliera: i LED e i preset via Program Change sono
+  assunzioni del motore (vedi [docs/midi.md](midi.md)).
+- **Espressione e parametri avanzati**: `expression`, `wah_autoengage`, `looper`,
+  `ble`, guadagno del boost.
 
 **MIDI learn** non è un'API a parte: quando si preme Learn la pagina ricorda il
 valore corrente di `midi_last.seq` da `GET /api/state` e interroga ogni 150 ms

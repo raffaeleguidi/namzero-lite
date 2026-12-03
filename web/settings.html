@@ -110,6 +110,33 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   .field { flex-wrap:wrap; }
   .field input, .field input.wide, .field select { width:100%; max-width:100%; box-sizing:border-box; }
 }
+/* Mappatura: una riga per comando, in colonne allineate. Il grid e' quello
+   che rende leggibili insieme canale, tipo e numero: prima erano quattro campi
+   in fila senza intestazione e non si capiva quale fosse quale. */
+.midi-map { display:flex; flex-direction:column; gap:2px; margin-top:6px; }
+.midi-map h3 { font-size:11px; text-transform:uppercase; letter-spacing:1px;
+  color:#8b93a7; margin:12px 0 4px; font-weight:600; }
+.midi-map h3:first-child { margin-top:0; }
+.midi-map-head, .midi-row { display:grid; align-items:center; gap:6px;
+  grid-template-columns: minmax(0,1fr) 62px 66px 62px auto 78px; }
+.midi-map-head { color:#8b93a7; font-size:11px; padding-bottom:2px; }
+.midi-map-head span:nth-child(2), .midi-map-head span:nth-child(3),
+.midi-map-head span:nth-child(4) { text-align:right; }
+.midi-row { padding:2px 0; }
+.midi-row label { min-width:0; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; font-size:13px; }
+.midi-row input, .midi-row select { width:100%; padding:3px 4px; background:#12151b;
+  color:#e6e9ef; border:1px solid #2c3240; border-radius:5px; font-size:13px;
+  font-family:inherit; }
+.midi-row .btn { padding:3px 8px; font-size:12px; white-space:nowrap; }
+.midi-row .hint { margin:0; font-size:11px; white-space:nowrap; overflow:hidden;
+  text-overflow:ellipsis; }
+@media (max-width: 560px) {
+  /* Su schermo stretto la colonna del nome sparisce sotto: le tre colonne
+     restano allineate e leggibili, che e' il punto. */
+  .midi-map-head, .midi-row { grid-template-columns: minmax(0,1fr) 56px 60px 56px auto; }
+  .midi-map-head span:last-child, .midi-row .hint { display:none; }
+}
 /* ── Tab MIDI ───────────────────────────────────────────────────────────────
    Riga CC: campo numerico, pulsante Learn e stato del learn sulla stessa riga.
    I quattro/tre valori dei tasti stanno in fila con input stretti, altrimenti
@@ -293,167 +320,13 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   </div>
 </section>
 <section>
-  <h2>Mappatura CC</h2>
-  <p class="hint">−1 = azione non mappata, altrimenti 0…127. Ogni azione può
-  essere comandata da un CC <em>oppure</em> da un Program Change (PC), su un
-  canale 1…16. Nella riga: <strong>CC</strong>, <strong>tipo</strong>,
-  <strong>numero</strong>, <strong>canale</strong>. Quando il tipo è CC il
-  numero segue il campo CC; con PC il campo CC resta a −1 e vale il PC.
-  «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e scrive
-  tipo, numero e canale. Il canale vale anche per i CC: se la pedaliera
-  trasmette su un altro canale il tasto non arriva, quindi conviene usare
-  Learn invece di indovinare il numero.</p>
-  <div class="field"><label for="midi-cc-gate">Gate</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-gate" type="number" min="-1" max="127" step="1"
-             title="CC Gate">
-      <select id="midi-kind-gate" title="Tipo di messaggio Gate">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-gate" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Gate">
-      <input id="midi-ch-gate" type="number" min="1" max="16" step="1"
-             title="Canale Gate">
-      <button class="btn" id="midi-learn-gate" type="button">Learn</button>
-      <span class="hint" id="midi-learn-gate-st"></span>
-      <span class="midi-note" id="midi-trig-gate"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-comp">Compressore</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-comp" type="number" min="-1" max="127" step="1"
-             title="CC Compressore">
-      <select id="midi-kind-comp" title="Tipo di messaggio Compressore">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-comp" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Compressore">
-      <input id="midi-ch-comp" type="number" min="1" max="16" step="1"
-             title="Canale Compressore">
-      <button class="btn" id="midi-learn-comp" type="button">Learn</button>
-      <span class="hint" id="midi-learn-comp-st"></span>
-      <span class="midi-note" id="midi-trig-comp"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-drive">Drive</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-drive" type="number" min="-1" max="127" step="1"
-             title="CC Drive">
-      <select id="midi-kind-drive" title="Tipo di messaggio Drive">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-drive" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Drive">
-      <input id="midi-ch-drive" type="number" min="1" max="16" step="1"
-             title="Canale Drive">
-      <button class="btn" id="midi-learn-drive" type="button">Learn</button>
-      <span class="hint" id="midi-learn-drive-st"></span>
-      <span class="midi-note" id="midi-trig-drive"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-mod">Mod</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-mod" type="number" min="-1" max="127" step="1"
-             title="CC Mod">
-      <select id="midi-kind-mod" title="Tipo di messaggio Mod">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-mod" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Mod">
-      <input id="midi-ch-mod" type="number" min="1" max="16" step="1"
-             title="Canale Mod">
-      <button class="btn" id="midi-learn-mod" type="button">Learn</button>
-      <span class="hint" id="midi-learn-mod-st"></span>
-      <span class="midi-note" id="midi-trig-mod"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-amp">Amp</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-amp" type="number" min="-1" max="127" step="1"
-             title="CC Amp">
-      <select id="midi-kind-amp" title="Tipo di messaggio Amp">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-amp" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Amp">
-      <input id="midi-ch-amp" type="number" min="1" max="16" step="1"
-             title="Canale Amp">
-      <button class="btn" id="midi-learn-amp" type="button">Learn</button>
-      <span class="hint" id="midi-learn-amp-st"></span>
-      <span class="midi-note" id="midi-trig-amp"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-ir">IR</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-ir" type="number" min="-1" max="127" step="1"
-             title="CC IR">
-      <select id="midi-kind-ir" title="Tipo di messaggio IR">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-ir" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC IR">
-      <input id="midi-ch-ir" type="number" min="1" max="16" step="1"
-             title="Canale IR">
-      <button class="btn" id="midi-learn-ir" type="button">Learn</button>
-      <span class="hint" id="midi-learn-ir-st"></span>
-      <span class="midi-note" id="midi-trig-ir"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-delay">Delay</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-delay" type="number" min="-1" max="127" step="1"
-             title="CC Delay">
-      <select id="midi-kind-delay" title="Tipo di messaggio Delay">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-delay" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Delay">
-      <input id="midi-ch-delay" type="number" min="1" max="16" step="1"
-             title="Canale Delay">
-      <button class="btn" id="midi-learn-delay" type="button">Learn</button>
-      <span class="hint" id="midi-learn-delay-st"></span>
-      <span class="midi-note" id="midi-trig-delay"></span>
-    </span></div>
-  <div class="field"><label for="midi-cc-reverb">Riverbero</label>
-    <span class="midi-ctl">
-      <input id="midi-cc-reverb" type="number" min="-1" max="127" step="1"
-             title="CC Riverbero">
-      <select id="midi-kind-reverb" title="Tipo di messaggio Riverbero">
-        <option value="cc">CC</option><option value="pc">PC</option>
-      </select>
-      <input id="midi-num-reverb" type="number" min="0" max="127" step="1"
-             title="Numero CC/PC Riverbero">
-      <input id="midi-ch-reverb" type="number" min="1" max="16" step="1"
-             title="Canale Riverbero">
-      <button class="btn" id="midi-learn-reverb" type="button">Learn</button>
-      <span class="hint" id="midi-learn-reverb-st"></span>
-      <span class="midi-note" id="midi-trig-reverb"></span>
-    </span></div>
-  <div class="midi-sub">
-    <h2>Selezioni di tipo</h2>
-    <p class="hint">CC che scelgono la variante; −1 = non mappato.</p>
-    <div class="field"><label for="midi-sel-mod-tremolo">Mod · Tremolo</label>
-      <input id="midi-sel-mod-tremolo" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-mod-univibe">Mod · Univibe</label>
-      <input id="midi-sel-mod-univibe" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-mod-flanger">Mod · Flanger</label>
-      <input id="midi-sel-mod-flanger" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-mod-phaser">Mod · Phaser</label>
-      <input id="midi-sel-mod-phaser" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-drive-fuzz">Drive · Fuzz</label>
-      <input id="midi-sel-drive-fuzz" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-drive-klon">Drive · Klon</label>
-      <input id="midi-sel-drive-klon" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-drive-tubescreamer">Drive · Tube Screamer</label>
-      <input id="midi-sel-drive-tubescreamer" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-delay-stereo">Delay · Stereo</label>
-      <input id="midi-sel-delay-stereo" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-delay-ping_pong">Delay · Ping-pong</label>
-      <input id="midi-sel-delay-ping_pong" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-sel-delay-ping_pong_stereo">Delay · Ping-pong stereo</label>
-      <input id="midi-sel-delay-ping_pong_stereo" type="number" min="-1" max="127" step="1"></div>
-  </div>
-  <div class="midi-sub">
-    <h2>Boost</h2>
-    <div class="field"><label for="midi-boost-cc">CC boost</label>
-      <input id="midi-boost-cc" type="number" min="-1" max="127" step="1"></div>
-    <div class="field"><label for="midi-boost-db">Guadagno (dB)</label>
-      <input id="midi-boost-db" type="number" min="-24" max="24" step="0.5"></div>
-  </div>
+  <h2>Mappatura</h2>
+  <p class="hint">Un comando per riga: <strong>canale</strong> MIDI (1…16),
+  <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>. Tutti e
+  tre insieme: lo stesso numero su un altro canale non conta, e un PC non è un
+  CC. «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e
+  compila i tre campi. Numero vuoto = non mappato.</p>
+  <div id="midi-map"></div>
 </section>
 <section>
   <h2>Espressione e parametri avanzati</h2>
@@ -490,6 +363,13 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
     <p class="hint">Soglie fra 0 e 1; i tempi in millisecondi (0…5000).</p>
   </div>
   <div class="midi-sub">
+    <h2>Boost</h2>
+    <div class="field"><label for="midi-boost-db">Guadagno (dB)</label>
+      <input id="midi-boost-db" type="number" min="-24" max="24" step="0.5"></div>
+    <p class="hint">Quanto alza il volume il tasto Boost quando è acceso.
+    Il tasto si mappa nella riga «Boost di volume».</p>
+  </div>
+  <div class="midi-sub">
     <h2>Looper</h2>
     <div class="field"><label for="midi-looper-toggle">Toggle</label>
       <input id="midi-looper-toggle" type="number" min="-1" max="127" step="1"></div>
@@ -507,68 +387,6 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
     <p class="hint">Percorso della presa su cui il bridge BLE parla col motore
     (max 128 caratteri).</p>
   </div>
-</section>
-<section>
-  <h2>Pedaliera (G-Board)</h2>
-  <div class="field"><label for="midi-gb-device">Device</label>
-    <input id="midi-gb-device" class="wide" autocomplete="off"
-           placeholder="es. iCON G_Boar"></div>
-  <div class="field"><label for="midi-gb-preset-pc">Preset via Program Change</label>
-    <input id="midi-gb-preset-pc" type="checkbox"></div>
-  <div class="field"><label for="midi-gb-pc-effects">Effetti via Program Change</label>
-    <input id="midi-gb-pc-effects" type="checkbox"></div>
-  <div class="field"><label for="midi-gb-pc-effects-ch">Canale PC effetti</label>
-    <input id="midi-gb-pc-effects-ch" type="number" min="1" max="16" step="1"></div>
-  <div class="field"><label for="midi-gb-pc-preset-ch">Canale PC preset</label>
-    <input id="midi-gb-pc-preset-ch" type="number" min="1" max="16" step="1"></div>
-  <div class="field"><label for="midi-gb-boost-cc">CC boost</label>
-    <input id="midi-gb-boost-cc" type="number" min="-1" max="127" step="1"></div>
-  <div class="field"><label for="midi-gb-boost-led">Nota LED boost</label>
-    <input id="midi-gb-boost-led" type="number" min="-1" max="127" step="1"></div>
-  <div class="midi-sub">
-    <div class="field"><span>CC tasti MOD</span>
-      <span class="midi-keys">
-        <input id="midi-gb-mod-cc-0" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto MOD 1" title="Tasto 1">
-        <input id="midi-gb-mod-cc-1" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto MOD 2" title="Tasto 2">
-        <input id="midi-gb-mod-cc-2" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto MOD 3" title="Tasto 3">
-        <input id="midi-gb-mod-cc-3" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto MOD 4" title="Tasto 4">
-      </span></div>
-    <div class="field"><span>CC tasti DRIVE</span>
-      <span class="midi-keys">
-        <input id="midi-gb-drive-cc-0" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto DRIVE 1" title="Tasto 1">
-        <input id="midi-gb-drive-cc-1" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto DRIVE 2" title="Tasto 2">
-        <input id="midi-gb-drive-cc-2" type="number" min="-1" max="127" step="1"
-               aria-label="CC tasto DRIVE 3" title="Tasto 3">
-      </span></div>
-    <div class="field"><span>Note LED MOD</span>
-      <span class="midi-keys">
-        <input id="midi-gb-mod-led-0" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED MOD 1" title="Tasto 1">
-        <input id="midi-gb-mod-led-1" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED MOD 2" title="Tasto 2">
-        <input id="midi-gb-mod-led-2" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED MOD 3" title="Tasto 3">
-        <input id="midi-gb-mod-led-3" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED MOD 4" title="Tasto 4">
-      </span></div>
-    <div class="field"><span>Note LED DRIVE</span>
-      <span class="midi-keys">
-        <input id="midi-gb-drive-led-0" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED DRIVE 1" title="Tasto 1">
-        <input id="midi-gb-drive-led-1" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED DRIVE 2" title="Tasto 2">
-        <input id="midi-gb-drive-led-2" type="number" min="-1" max="127" step="1"
-               aria-label="Nota LED DRIVE 3" title="Tasto 3">
-      </span></div>
-  </div>
-  <p class="hint">I tasti della pedaliera mandano i CC indicati; le note LED
-  accendono il tasto. I canali sono 1…16.</p>
 </section>
 <section>
   <h2>Salvataggio</h2>
@@ -1336,80 +1154,37 @@ $("preset-new").onclick = presetNew;
 // non viene ridisegnato da aggiornamenti periodici, quindi nessun polling
 // riscrive i campi mentre li si modifica (l'unica scrittura automatica è il
 // valore catturato da «Learn», che è proprio quello che si sta aspettando).
-const MIDI_CC_ACTIONS = [
+//
+// Ogni comando è descritto da tre cose inseparabili: canale, tipo (CC o PC) e
+// numero. Sono quelle che il motore confronta con l'evento ricevuto, e
+// mostrarle in colonne è l'unico modo per non doverle indovinare.
+const MIDI_SLOT_ROWS = [
   ["gate", "Gate"], ["comp", "Compressore"], ["drive", "Drive"], ["mod", "Mod"],
   ["amp", "Amp"], ["ir", "IR"], ["delay", "Delay"], ["reverb", "Riverbero"],
 ];
-const MIDI_SELECTS = [
-  ["mod_select", "Mod", [
-    ["tremolo", "Tremolo"], ["univibe", "Univibe"],
-    ["flanger", "Flanger"], ["phaser", "Phaser"]]],
-  ["drive_select", "Drive", [
-    ["fuzz", "Fuzz"], ["klon", "Klon"], ["tubescreamer", "Tube Screamer"]]],
-  ["delay_select", "Delay", [
-    ["stereo", "Stereo"], ["ping_pong", "Ping-pong"],
-    ["ping_pong_stereo", "Ping-pong stereo"]]],
+const MIDI_SELECT_ROWS = [
+  ["mod.tremolo", "Mod · Tremolo"], ["mod.univibe", "Mod · Univibe"],
+  ["mod.flanger", "Mod · Flanger"], ["mod.phaser", "Mod · Phaser"],
+  ["drive.fuzz", "Drive · Fuzz"], ["drive.klon", "Drive · Klon"],
+  ["drive.tubescreamer", "Drive · Tube Screamer"],
+  ["delay.stereo", "Delay · Stereo"], ["delay.ping_pong", "Delay · Ping-pong"],
+  ["delay.ping_pong_stereo", "Delay · Ping-pong stereo"],
+  ["boost", "Boost di volume"],
 ];
-const MIDI_GB_ARRAYS = [
-  ["mod_cc", "CC tasti MOD", 4],
-  ["drive_cc", "CC tasti DRIVE", 3],
-  ["mod_led", "Note LED MOD", 4],
-  ["drive_led", "Note LED DRIVE", 3],
-];
+// Le chiavi contengono un punto ("mod.tremolo"): negli id diventa un trattino,
+// perché il punto in un selettore significherebbe "classe".
+function midiId(key) { return key.replace(/\./g, "-"); }
+function midiFieldEl(prefix, key) { return $(prefix + midiId(key)); }
+
 const MIDI_LEARN_POLL_MS = 150;
 const MIDI_LEARN_TIMEOUT_MS = 10000;
-let midiConfig = null;
-let midiDevices = {sources: [], destinations: [], error: ""};
-let midiLearn = null;
 
-function midiMsg(text, kind) {
-  const el = $("midi-msg");
-  if (!el) return;
-  el.textContent = text || "";
-  el.className = "hint" + (kind ? " " + kind : "");
-}
-function midiSelId(key, name) { return "midi-sel-" + key.split("_")[0] + "-" + name; }
-function midiGbId(key, i) { return "midi-gb-" + key.replace(/_/g, "-") + "-" + i; }
+let midiDevices = { sources: [], destinations: [], error: "" };
 
-function midiSetValue(id, value) {
-  const el = $(id);
-  if (!el) return;
-  if (el.type === "checkbox") el.checked = !!value;
-  else el.value = (value === undefined || value === null) ? "" : String(value);
-}
-function midiFillList(id, items, empty) {
-  const ul = $(id);
-  if (!ul) return;
-  ul.innerHTML = "";
-  const list = Array.isArray(items) ? items : [];
-  if (!list.length) {
-    const li = document.createElement("li");
-    li.className = "hint";
-    li.textContent = empty;
-    ul.append(li);
-    return;
-  }
-  list.forEach(name => {
-    const li = document.createElement("li");
-    li.textContent = typeof name === "string" ? name : String(name);
-    ul.append(li);
-  });
-}
-function renderMidiDevices() {
-  midiFillList("midi-sources", midiDevices.sources, "Nessun ingresso rilevato");
-  midiFillList("midi-destinations", midiDevices.destinations, "Nessuna uscita rilevata");
-  const el = $("midi-dev-error");
-  if (el) {
-    el.textContent = midiDevices.error ? "Avviso MIDI: " + midiDevices.error : "";
-    el.className = "hint warn" + (midiDevices.error ? "" : " hidden");
-  }
-}
-// L'elenco del sistema riporta il nome completo del prodotto ("iCON G_Boar
-// V1.03") mentre in midi.json si scrive spesso solo la parte che basta a
-// riconoscerlo ("iCON G_Boar"): il motore accetta il nome come prefisso, quindi
-// la casella va segnata anche in quel caso. Confrontare per uguaglianza
-// lascerebbe tutto deselezionato pur avendo la pedaliera collegata e
-// configurata, che sembra un guasto.
+// Un nome configurato e' spesso un prefisso di quello che espone il sistema
+// ("iCON G_Boar" contro "iCON G_Boar V1.03"): il motore accetta il prefisso,
+// quindi la casella va segnata anche in quel caso. Confrontare per uguaglianza
+// lascerebbe tutto deselezionato pur avendo la pedaliera configurata.
 function midiSourceMatches(configured, listed) {
   if (typeof configured !== "string" || typeof listed !== "string") return false;
   const a = configured.trim().toLowerCase();
@@ -1418,7 +1193,6 @@ function midiSourceMatches(configured, listed) {
   return b === a || b.indexOf(a) >= 0;
 }
 
-// Checkbox costruite dai device elencati dal sistema.
 function midiFillSources(sources, chosen) {
   const box = $("midi-src-list");
   if (!box) return;
@@ -1444,12 +1218,13 @@ function midiFillSources(sources, chosen) {
     box.append(p);
   }
 }
+
 function readMidiDevices() {
   const out = [];
   document.querySelectorAll("#midi-src-list input[type=checkbox]").forEach(cb => {
     if (cb.checked && out.indexOf(cb.value) < 0) out.push(cb.value);
   });
-  $("midi-manual").value.split(",").forEach(part => {
+  ($("midi-manual").value || "").split(",").forEach(part => {
     const name = part.trim();
     // Se corrisponde a una casella gia' segnata e' lo stesso ingresso scritto
     // in due modi: si tiene la forma lunga dell'elenco, che e' quella certa.
@@ -1459,532 +1234,400 @@ function readMidiDevices() {
   });
   return out;
 }
+
+function midiRenderDevices() {
+  const src = $("midi-sources");
+  const dst = $("midi-destinations");
+  const err = $("midi-dev-error");
+  const lista = (el, nomi) => {
+    if (!el) return;
+    el.innerHTML = "";
+    (nomi || []).forEach(n => {
+      const li = document.createElement("li");
+      li.textContent = n;
+      el.append(li);
+    });
+    if (!(nomi || []).length) {
+      const li = document.createElement("li");
+      li.textContent = "nessuno";
+      el.append(li);
+    }
+  };
+  lista(src, midiDevices.sources);
+  lista(dst, midiDevices.destinations);
+  if (err) {
+    err.textContent = midiDevices.error ? "Avviso MIDI: " + midiDevices.error : "";
+    err.className = "hint warn" + (midiDevices.error ? "" : " hidden");
+  }
+}
+let midiConfig = {};
+let midiLearn = null;   // {key, base, timer, deadline, btn, st}
+
+// Le righe si costruiscono qui e non a mano nell'HTML: sono 19 e devono restare
+// allineate fra loro e con l'intestazione delle colonne.
+function midiBuildMap() {
+  const box = $("midi-map");
+  if (!box || box.childElementCount) return;
+  const head = document.createElement("div");
+  head.className = "midi-map-head";
+  ["", "Canale", "Tipo", "Numero", "", ""].forEach(t => {
+    const sp = document.createElement("span");
+    sp.textContent = t;
+    head.append(sp);
+  });
+
+  const build = (title, rows) => {
+    const h = document.createElement("h3");
+    h.textContent = title;
+    box.append(h, head.cloneNode(true));
+    rows.forEach(([key, label]) => {
+      const id = midiId(key);
+      const row = document.createElement("div");
+      row.className = "midi-row";
+
+      const lab = document.createElement("label");
+      lab.textContent = label;
+      lab.htmlFor = "midi-num-" + id;
+
+      const ch = document.createElement("input");
+      ch.type = "number"; ch.min = "1"; ch.max = "16"; ch.step = "1";
+      ch.id = "midi-ch-" + id;
+      ch.title = "Canale MIDI (1…16) di " + label;
+
+      const kind = document.createElement("select");
+      kind.id = "midi-kind-" + id;
+      kind.title = "Tipo di messaggio di " + label;
+      [["cc", "CC"], ["pc", "PC"]].forEach(([v, t]) => {
+        const o = document.createElement("option");
+        o.value = v; o.textContent = t;
+        kind.append(o);
+      });
+
+      const num = document.createElement("input");
+      num.type = "number"; num.min = "0"; num.max = "127"; num.step = "1";
+      num.id = "midi-num-" + id;
+      num.title = "Numero del CC o del Program Change di " + label;
+
+      const btn = document.createElement("button");
+      btn.className = "btn"; btn.type = "button";
+      btn.id = "midi-learn-" + id;
+      btn.textContent = "Learn";
+
+      const st = document.createElement("span");
+      st.className = "hint";
+      st.id = "midi-learn-" + id + "-st";
+
+      row.append(lab, ch, kind, num, btn, st);
+      box.append(row);
+    });
+  };
+  build("Slot e blocchi", MIDI_SLOT_ROWS);
+  build("Effetti singoli", MIDI_SELECT_ROWS);
+}
+
+function midiSetValue(id, value) {
+  const el = $(id);
+  if (!el) return;
+  if (el.type === "checkbox") el.checked = !!value;
+  else el.value = (value === undefined || value === null) ? "" : String(value);
+}
+
+// Vecchia mappa (midi.json con soli CC): serve solo a riempire i campi la prima
+// volta, così chi ha già una configurazione se la ritrova senza rifarla.
+function midiLegacyDefault(key) {
+  const cc = midiConfig.cc || {};
+  const boost = midiConfig.boost || {};
+  if (key === "boost") return { kind: "cc", num: boost.cc, channel: 1 };
+  if (MIDI_SLOT_ROWS.some(([k]) => k === key)) {
+    return { kind: "cc", num: cc[key], channel: 1 };
+  }
+  const [blocco, nome] = key.split(".");
+  const mappa = midiConfig[blocco + "_select"] || {};
+  return { kind: "cc", num: mappa[nome], channel: 1 };
+}
+
+// Il numero vuoto o negativo significa "non mappato": i campi restano vuoti e
+// al salvataggio la riga non compare in "triggers".
+function midiValidNum(n) {
+  return Number.isInteger(n) && n >= 0 && n <= 127;
+}
+
 function fillMidiForm(cfg) {
   cfg = cfg || {};
-  const cc = cfg.cc || {};
-  const boost = cfg.boost || {};
-  const gb = cfg.gboard || {};
+  midiConfig = cfg;
   midiSetValue("midi-enabled", cfg.enabled !== false);
   const chosen = Array.isArray(cfg.devices) ? cfg.devices.slice() : [];
   midiFillSources(midiDevices.sources, chosen);
-  // Nel campo a mano restano solo i nomi che NON corrispondono a un device
-  // elencato: altrimenti lo stesso ingresso comparirebbe due volte.
   midiSetValue("midi-manual",
                chosen.filter(n => !(midiDevices.sources || [])
                  .some(src => midiSourceMatches(n, src))).join(", "));
+
   const triggers = cfg.triggers || {};
-  MIDI_CC_ACTIONS.forEach(([key]) => {
-    const ccv = cc[key] === undefined ? -1 : cc[key];
-    midiSetValue("midi-cc-" + key, ccv);
-    // Senza trigger esplicito la riga parte da un punto sensato: il CC attuale,
-    // tipo CC, canale 1. Altrimenti resterebbero campi vuoti da indovinare.
+  [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key]) => {
     const t = triggers[key];
-    const kind = t && t.kind === "pc" ? "pc" : "cc";
-    const num = t && Number.isInteger(t.num) ? t.num : (ccv >= 0 ? ccv : 0);
-    const ch = t && Number.isInteger(t.channel) ? t.channel : 1;
-    midiSetValue("midi-kind-" + key, kind);
-    midiSetValue("midi-num-" + key, num);
-    midiSetValue("midi-ch-" + key, ch);
-    midiShowTriggerNote(key);
+    const d = t || midiLegacyDefault(key);
+    const num = (d && Number.isFinite(Number(d.num))) ? Number(d.num) : -1;
+    midiSetValue("midi-kind-" + midiId(key), (d && d.kind === "pc") ? "pc" : "cc");
+    midiSetValue("midi-ch-" + midiId(key), (d && d.channel) ? d.channel : 1);
+    // un numero negativo (legacy -1) equivale a "non mappato"
+    midiSetValue("midi-num-" + midiId(key), num >= 0 ? num : "");
   });
-  MIDI_SELECTS.forEach(([key, , variants]) => {
-    const block = cfg[key] || {};
-    variants.forEach(([name]) => {
-      midiSetValue(midiSelId(key, name),
-                   block[name] === undefined ? -1 : block[name]);
-    });
-  });
-  midiSetValue("midi-boost-cc", boost.cc === undefined ? -1 : boost.cc);
-  midiSetValue("midi-boost-db", boost.db === undefined ? 0 : boost.db);
-  midiSetValue("midi-gb-device", gb.device || "");
-  midiSetValue("midi-gb-preset-pc", !!gb.preset_pc);
-  midiSetValue("midi-gb-pc-effects", !!gb.pc_effects);
-  midiSetValue("midi-gb-pc-effects-ch",
-               gb.pc_effects_channel === undefined ? 1 : gb.pc_effects_channel);
-  midiSetValue("midi-gb-pc-preset-ch",
-               gb.pc_preset_channel === undefined ? 1 : gb.pc_preset_channel);
-  midiSetValue("midi-gb-boost-cc", gb.boost_cc === undefined ? -1 : gb.boost_cc);
-  midiSetValue("midi-gb-boost-led", gb.boost_led === undefined ? -1 : gb.boost_led);
-  MIDI_GB_ARRAYS.forEach(([key, , n]) => {
-    const arr = Array.isArray(gb[key]) ? gb[key] : [];
-    for (let i = 0; i < n; i++) {
-      midiSetValue(midiGbId(key, i), arr[i] === undefined ? -1 : arr[i]);
-    }
-  });
-  const expr = cfg.expression || {};
-  // "cc" e' la vecchia forma singola: se manca "ccs" si mostra quello, cosi'
-  // il campo non parte vuoto su un file vecchio.
-  const exprCcs = Array.isArray(expr.ccs) && expr.ccs.length ? expr.ccs
-    : (Number.isInteger(expr.cc) ? [expr.cc] : []);
-  midiSetValue("midi-expr-min", expr.min_raw === undefined ? 0 : expr.min_raw);
-  midiSetValue("midi-expr-max", expr.max_raw === undefined ? 127 : expr.max_raw);
-  midiSetValue("midi-expr-ccs", exprCcs.join(", "));
-  midiSetValue("midi-expr-invert", !!expr.invert);
-  const wah = cfg.wah_autoengage || {};
-  midiSetValue("midi-wah-threshold",
-               wah.threshold === undefined ? 0.1 : wah.threshold);
+
+  // Espressione, auto-engage, looper, BLE.
+  const ex = cfg.expression || {};
+  midiSetValue("midi-expr-min", ex.min_raw === undefined ? 0 : ex.min_raw);
+  midiSetValue("midi-expr-max", ex.max_raw === undefined ? 127 : ex.max_raw);
+  midiSetValue("midi-expr-ccs", Array.isArray(ex.ccs) ? ex.ccs.join(", ") : "");
+  midiSetValue("midi-expr-invert", !!ex.invert);
+
+  const wa = cfg.wah_autoengage || {};
+  midiSetValue("midi-wah-threshold", wa.threshold === undefined ? 0.1 : wa.threshold);
   midiSetValue("midi-wah-release-threshold",
-               wah.release_threshold === undefined ? 0.05 : wah.release_threshold);
-  midiSetValue("midi-wah-engage-ms",
-               wah.engage_ms === undefined ? 100 : wah.engage_ms);
-  midiSetValue("midi-wah-release-ms",
-               wah.release_ms === undefined ? 500 : wah.release_ms);
-  midiSetValue("midi-wah-invert", !!wah.invert);
-  const looper = cfg.looper || {};
-  midiSetValue("midi-looper-toggle",
-               looper.toggle === undefined ? -1 : looper.toggle);
-  midiSetValue("midi-looper-stop", looper.stop === undefined ? -1 : looper.stop);
-  midiSetValue("midi-looper-clear",
-               looper.clear === undefined ? -1 : looper.clear);
-  midiSetValue("midi-ble-socket", (cfg.ble && cfg.ble.socket) || "");
+               wa.release_threshold === undefined ? 0.05 : wa.release_threshold);
+  midiSetValue("midi-wah-engage-ms", wa.engage_ms === undefined ? 100 : wa.engage_ms);
+  midiSetValue("midi-wah-release-ms", wa.release_ms === undefined ? 500 : wa.release_ms);
+  midiSetValue("midi-wah-invert", !!wa.invert);
+
+  const lp = cfg.looper || {};
+  midiSetValue("midi-looper-toggle", lp.toggle === undefined ? -1 : lp.toggle);
+  midiSetValue("midi-looper-stop", lp.stop === undefined ? -1 : lp.stop);
+  midiSetValue("midi-looper-clear", lp.clear === undefined ? -1 : lp.clear);
+
+  midiSetValue("midi-boost-db", (cfg.boost && cfg.boost.db !== undefined) ? cfg.boost.db : 6);
+
+  const ble = cfg.ble || {};
+  midiSetValue("midi-ble-socket", ble.socket || "");
+
+  $("midi-save").disabled = false;
 }
 
-// Riepilogo leggibile del trigger di un'azione: "PC 11 · ch 9".
-function midiTriggerSummary(key) {
-  const kindEl = $("midi-kind-" + key);
-  const numEl = $("midi-num-" + key);
-  const chEl = $("midi-ch-" + key);
-  const kind = kindEl && kindEl.value === "pc" ? "PC" : "CC";
-  const num = numEl ? numEl.value.trim() : "";
-  const ch = chEl ? chEl.value.trim() : "";
-  return kind + " " + (num || "?") + " · ch " + (ch || "?");
-}
-
-// La nota accanto alla riga compare solo per i PC: con un trigger PC il campo
-// CC resta a -1, e senza nota l'azione sembrerebbe non mappata.
-function midiShowTriggerNote(key) {
-  const el = $("midi-trig-" + key);
-  if (!el) return;
-  const kindEl = $("midi-kind-" + key);
-  el.textContent = kindEl && kindEl.value === "pc" ? midiTriggerSummary(key) : "";
-}
-
-// Con tipo CC il campo «CC» e il numero sono lo stesso dato: si tengono
-// allineati mentre si scrive, cosi' il salvataggio non manda due valori
-// diversi per la stessa azione. Non e' un polling: reagisce solo all'input.
-function midiSyncTrigger(key, from) {
-  const kindEl = $("midi-kind-" + key);
-  if (!kindEl) return;
-  if (kindEl.value === "cc") {
-    const ccEl = $("midi-cc-" + key);
-    const numEl = $("midi-num-" + key);
-    if (ccEl && numEl) {
-      const src = from === "num" ? numEl : ccEl;
-      const dst = from === "num" ? ccEl : numEl;
-      const n = Number(src.value.trim());
-      if (src.value.trim() !== "" && Number.isInteger(n) && n >= 0) {
-        dst.value = String(n);
-      }
-    }
-  }
-  midiShowTriggerNote(key);
-}
-
-// Lettura convalidata: un campo vuoto o fuori intervallo ferma il salvataggio
-// con un messaggio che dice quale campo è sbagliato (err.el serve a portarci
-// il cursore).
-function midiReadInt(id, min, max, label) {
+function midiReadInt(id, lo, hi, etichetta) {
   const el = $(id);
   const raw = el ? el.value.trim() : "";
+  if (raw === "") return lo === 0 ? 0 : null;      // vuoto: gestito dal chiamante
   const n = Number(raw);
-  let err = null;
-  if (!raw) {
-    err = new Error(label + ": valore mancante");
-  } else if (!Number.isFinite(n) || !Number.isInteger(n)) {
-    err = new Error(label + ": serve un numero intero");
-  } else if (n < min || n > max) {
-    err = new Error(label + ": " + n + " fuori intervallo (" + min + "…" + max + ")");
+  if (!Number.isInteger(n) || n < lo || n > hi) {
+    throw new Error(etichetta + ": " + raw + " fuori intervallo (" + lo + "…" + hi + ")");
   }
-  if (err) { err.el = el; throw err; }
   return n;
 }
-function midiReadDb(id, min, max, label) {
+
+// Decimale che accetta anche la virgola: la tastiera italiana produce "0,1" e
+// rifiutarlo sarebbe solo un modo per far litigare l'utente con il campo.
+function midiReadDecimal(id, lo, hi, etichetta) {
   const el = $(id);
-  const raw = el ? el.value.trim() : "";
+  const raw = el ? el.value.trim().replace(",", ".") : "";
   const n = Number(raw);
-  let err = null;
-  if (!raw) err = new Error(label + ": valore mancante");
-  else if (!Number.isFinite(n)) err = new Error(label + ": serve un numero");
-  else if (n < min || n > max) {
-    err = new Error(label + ": " + n + " fuori intervallo (" + min + "…" + max + ")");
+  if (raw === "" || !Number.isFinite(n) || n < lo || n > hi) {
+    throw new Error(etichetta + ": " + (raw || "vuoto") +
+                    " fuori intervallo (" + lo + "…" + hi + ")");
   }
-  if (err) { err.el = el; throw err; }
   return n;
 }
-// Decimali con la virgola: la tastiera italiana scrive "0,1", quindi si
-// converte prima di convalidare. Il valore inviato è sempre un numero JSON.
-function midiReadFloat(id, min, max, label) {
-  const el = $(id);
-  const raw = el ? el.value.trim() : "";
-  const n = Number(raw.replace(",", "."));
-  let err = null;
-  if (!raw) err = new Error(label + ": valore mancante");
-  else if (!Number.isFinite(n)) err = new Error(label + ": serve un numero (es. 0,1)");
-  else if (n < min || n > max) {
-    err = new Error(label + ": " + n + " fuori intervallo (" + min + "…" + max + ")");
-  }
-  if (err) { err.el = el; throw err; }
-  return n;
-}
-// Elenco di CC separati da virgola: almeno uno, al più quattro (limite del
-// motore), tutti interi 0…127.
-function midiReadCcs(id, label) {
-  const el = $(id);
-  const raw = el ? el.value.trim() : "";
-  let err = null;
-  const out = [];
-  if (!raw) {
-    err = new Error(label + ": elenco vuoto (serve almeno un CC)");
-  } else {
-    const parts = raw.split(",");
-    if (parts.length > 4) {
-      err = new Error(label + ": massimo 4 CC");
-    } else {
-      for (const part of parts) {
-        const s = part.trim();
-        const n = Number(s);
-        if (!s) { err = new Error(label + ": voce vuota nell'elenco"); break; }
-        if (!Number.isFinite(n) || !Number.isInteger(n)) {
-          err = new Error(label + ": «" + s + "» non è un intero");
-          break;
-        }
-        if (n < 0 || n > 127) {
-          err = new Error(label + ": " + n + " fuori intervallo (0…127)");
-          break;
-        }
-        out.push(n);
-      }
-    }
-  }
-  if (err) { err.el = el; throw err; }
-  return out;
-}
-// Testo obbligatorio con lunghezza massima (il server rifiuta vuoto, >128 e
-// caratteri di controllo: meglio dirlo qui, senza una POST destinata a 400).
-function midiReadText(id, max, label) {
-  const el = $(id);
-  const v = el ? el.value.trim() : "";
-  let err = null;
-  if (!v) err = new Error(label + ": valore mancante");
-  else if (v.length > max) err = new Error(label + ": troppo lungo (max " + max + " caratteri)");
-  else if (/[\u0000-\u001f]/.test(v)) err = new Error(label + ": contiene caratteri di controllo");
-  if (err) { err.el = el; throw err; }
-  return v;
-}
+
 function readMidiForm() {
-  // La base è la config caricata: i blocchi non toccati dal form (switches,
-  // per esempio) restano com'erano invece di sparire.
-  const cfg = midiConfig ? JSON.parse(JSON.stringify(midiConfig)) : {};
-  cfg.enabled = $("midi-enabled").checked;
-  cfg.devices = readMidiDevices();
-  const cc = Object.assign({}, cfg.cc || {});
-  MIDI_CC_ACTIONS.forEach(([key, label]) => {
-    cc[key] = midiReadInt("midi-cc-" + key, -1, 127, "CC " + label);
+  const triggers = {};
+  [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key, label]) => {
+    const id = midiId(key);
+    const raw = ($("midi-num-" + id) || {}).value;
+    const rawStr = (raw === undefined || raw === null) ? "" : String(raw).trim();
+    if (rawStr === "") return;      // non mappato: la riga non entra in triggers
+    const num = midiReadInt("midi-num-" + id, 0, 127, label + " · numero");
+    const ch = midiReadInt("midi-ch-" + id, 1, 16, label + " · canale");
+    const kind = ($("midi-kind-" + id) || {}).value === "pc" ? "pc" : "cc";
+    triggers[key] = { kind: kind, num: num, channel: ch };
   });
-  cfg.cc = cc;
-  // Trigger espliciti: si mandano per le azioni mappate (PC sempre, CC solo se
-  // il CC non è -1). Il blocco viene fuso con quello caricato perché il server
-  // fonde a sua volta i trigger esistenti: togliere una chiave dal payload non
-  // la cancellerebbe da midi.json, e la UI direbbe il falso.
-  const oldTriggers = cfg.triggers || {};
-  const triggers = Object.assign({}, oldTriggers);
-  MIDI_CC_ACTIONS.forEach(([key, label]) => {
-    const kind = $("midi-kind-" + key).value === "pc" ? "pc" : "cc";
-    const num = midiReadInt("midi-num-" + key, 0, 127, "Trigger " + label + " · numero");
-    const ch = midiReadInt("midi-ch-" + key, 1, 16, "Trigger " + label + " · canale");
-    if (kind === "pc") {
-      triggers[key] = {kind: kind, num: num, channel: ch};
-      return;
-    }
-    if (cc[key] >= 0) {
-      triggers[key] = {kind: "cc", num: num, channel: ch};
-      return;
-    }
-    // Azione smarcata (CC -1). Se il file ha già un trigger per lei non lo si
-    // può togliere da qui: il server fonde i blocchi e non accetta una
-    // cancellazione. Dirlo invece di lasciare un binding attivo che la pagina
-    // mostra come disattivato.
-    if (oldTriggers[key]) {
-      const err = new Error("Trigger " + label +
-        ": l'azione ha un trigger salvato e il server non lo elimina dalla pagina. " +
-        "Scegli un CC 0…127, oppure togli \"triggers\"." + key + " da midi.json.");
-      err.el = $("midi-cc-" + key);
-      throw err;
-    }
-    delete triggers[key];
-  });
-  cfg.triggers = triggers;
-  const expr = Object.assign({}, cfg.expression || {});
-  expr.min_raw = midiReadInt("midi-expr-min", 0, 127, "Espressione · min_raw");
-  expr.max_raw = midiReadInt("midi-expr-max", 0, 127, "Espressione · max_raw");
-  expr.ccs = midiReadCcs("midi-expr-ccs", "Espressione · CC");
-  expr.invert = $("midi-expr-invert").checked;
-  cfg.expression = expr;
-  const wah = Object.assign({}, cfg.wah_autoengage || {});
-  wah.threshold = midiReadFloat("midi-wah-threshold", 0, 1, "Wah · soglia");
-  wah.release_threshold =
-    midiReadFloat("midi-wah-release-threshold", 0, 1, "Wah · soglia di rilascio");
-  wah.engage_ms = midiReadInt("midi-wah-engage-ms", 0, 5000, "Wah · engage_ms");
-  wah.release_ms = midiReadInt("midi-wah-release-ms", 0, 5000, "Wah · release_ms");
-  wah.invert = $("midi-wah-invert").checked;
-  cfg.wah_autoengage = wah;
-  const looper = Object.assign({}, cfg.looper || {});
-  looper.toggle = midiReadInt("midi-looper-toggle", -1, 127, "Looper · toggle");
-  looper.stop = midiReadInt("midi-looper-stop", -1, 127, "Looper · stop");
-  looper.clear = midiReadInt("midi-looper-clear", -1, 127, "Looper · clear");
-  cfg.looper = looper;
-  const ble = Object.assign({}, cfg.ble || {});
-  ble.socket = midiReadText("midi-ble-socket", 128, "BLE · socket");
-  cfg.ble = ble;
-  midiCheckConflicts(cfg);
-  MIDI_SELECTS.forEach(([key, label, variants]) => {
-    const block = Object.assign({}, cfg[key] || {});
-    variants.forEach(([name, variant]) => {
-      block[name] = midiReadInt(midiSelId(key, name), -1, 127,
-                                label + " · " + variant);
-    });
-    cfg[key] = block;
-  });
-  const boost = Object.assign({}, cfg.boost || {});
-  boost.cc = midiReadInt("midi-boost-cc", -1, 127, "Boost · CC");
-  boost.db = midiReadDb("midi-boost-db", -24, 24, "Boost · dB");
-  cfg.boost = boost;
-  const gb = Object.assign({}, cfg.gboard || {});
-  gb.device = $("midi-gb-device").value.trim();
-  gb.preset_pc = $("midi-gb-preset-pc").checked;
-  gb.pc_effects = $("midi-gb-pc-effects").checked;
-  gb.pc_effects_channel = midiReadInt("midi-gb-pc-effects-ch", 1, 16, "Canale PC effetti");
-  gb.pc_preset_channel = midiReadInt("midi-gb-pc-preset-ch", 1, 16, "Canale PC preset");
-  gb.boost_cc = midiReadInt("midi-gb-boost-cc", -1, 127, "Pedaliera · CC boost");
-  gb.boost_led = midiReadInt("midi-gb-boost-led", -1, 127, "Pedaliera · LED boost");
-  MIDI_GB_ARRAYS.forEach(([key, label, n]) => {
-    const arr = [];
-    for (let i = 0; i < n; i++) {
-      arr.push(midiReadInt(midiGbId(key, i), -1, 127, label + " · " + (i + 1)));
-    }
-    gb[key] = arr;
-  });
-  cfg.gboard = gb;
-  return cfg;
-}
 
-// Il motore rifiuta il file se due azioni hanno lo stesso trigger, o se il CC
-// di un'azione è quello dell'espressione. Senza questo controllo il salvataggio
-// direbbe «applicato» e il motore non ripartirebbe con il file nuovo.
-function midiCheckConflicts(cfg) {
-  const cc = cfg.cc || {};
-  const triggers = cfg.triggers || {};
-  const exprCcs = (cfg.expression && cfg.expression.ccs) || [];
-  const seenCc = new Map();
-  const seenPc = [];
-  MIDI_CC_ACTIONS.forEach(([key, label]) => {
-    const t = triggers[key];
-    const kind = t ? t.kind : "cc";
-    const num = t ? t.num : cc[key];
-    if (kind === "pc") {
-      const ch = t.channel;
-      const clash = seenPc.find(p => p.num === num && p.channel === ch);
-      if (clash) {
-        const err = new Error("Trigger " + label + " e " + clash.label +
-          ": hanno lo stesso Program Change " + num + " · ch " + ch);
-        err.el = $("midi-num-" + key);
-        throw err;
+  // I CC storici si azzerano: da qui in poi la sola verita' e' "triggers".
+  // Lasciarli attivi significherebbe due comandi per la stessa azione, che il
+  // motore rifiuta (ed era il modo in cui il file diventava incoerente).
+  const cc = {};
+  MIDI_SLOT_ROWS.forEach(([key]) => { cc[key] = -1; });
+  const nessuno = {};
+  MIDI_SELECT_ROWS.forEach(([key]) => {
+    if (key === "boost") return;
+    const [blocco, nome] = key.split(".");
+    (nessuno[blocco + "_select"] = nessuno[blocco + "_select"] || {})[nome] = -1;
+  });
+
+  const ccs = ($("midi-expr-ccs").value || "").split(",")
+    .map(x => x.trim()).filter(Boolean)
+    .map(x => {
+      const n = Number(x);
+      if (!Number.isInteger(n) || n < 0 || n > 127) {
+        throw new Error("Espressione · CC: " + x + " fuori intervallo (0…127)");
       }
-      seenPc.push({num, channel: ch, label});
-      return;
-    }
-    if (num < 0) return;
-    if (exprCcs.indexOf(num) >= 0) {
-      const err = new Error("Trigger " + label + ": il CC " + num +
-        " è già usato dal pedale di espressione");
-      err.el = $("midi-num-" + key);
-      throw err;
-    }
-    if (seenCc.has(num)) {
-      const err = new Error("Trigger " + label + " e " + seenCc.get(num) +
-        ": hanno lo stesso CC " + num);
-      err.el = $("midi-num-" + key);
-      throw err;
-    }
-    seenCc.set(num, label);
-  });
+      return n;
+    });
+  if (!ccs.length) throw new Error("Espressione · CC: serve almeno un CC");
+
+  const socket = ($("midi-ble-socket").value || "").trim();
+  if (!socket) throw new Error("BLE · socket: non può essere vuoto");
+  if (socket.length > 128) throw new Error("BLE · socket: massimo 128 caratteri");
+
+  return {
+    enabled: $("midi-enabled").checked,
+    devices: readMidiDevices(),
+    triggers: triggers,
+    cc: cc,
+    ...nessuno,
+    boost: { cc: -1, db: midiReadDecimal("midi-boost-db", -24, 24, "Boost · dB") },
+    expression: {
+      min_raw: midiReadInt("midi-expr-min", 0, 127, "Espressione · min_raw"),
+      max_raw: midiReadInt("midi-expr-max", 0, 127, "Espressione · max_raw"),
+      ccs: ccs,
+      invert: $("midi-expr-invert").checked,
+    },
+    wah_autoengage: {
+      threshold: midiReadDecimal("midi-wah-threshold", 0, 1, "Auto-engage · soglia on"),
+      release_threshold: midiReadDecimal("midi-wah-release-threshold", 0, 1,
+                                         "Auto-engage · soglia off"),
+      engage_ms: midiReadInt("midi-wah-engage-ms", 0, 5000, "Auto-engage · engage ms"),
+      release_ms: midiReadInt("midi-wah-release-ms", 0, 5000, "Auto-engage · release ms"),
+      invert: $("midi-wah-invert").checked,
+    },
+    looper: {
+      toggle: midiReadInt("midi-looper-toggle", -1, 127, "Looper · toggle"),
+      stop: midiReadInt("midi-looper-stop", -1, 127, "Looper · stop"),
+      clear: midiReadInt("midi-looper-clear", -1, 127, "Looper · clear"),
+    },
+    ble: { socket: socket },
+  };
 }
 
-function loadMidi() {
-  const btn = $("midi-save");
-  if (btn) btn.disabled = true;
-  midiMsg("Carico la configurazione MIDI…", "");
-  fetch("/api/midi")
-    .then(r => r.json().catch(() => ({})).then(j => ({ok: r.ok, status: r.status, j: j || {}})))
-    .then(({ok, status, j}) => {
-      if (!ok || j.error) throw new Error(j.error || ("HTTP " + status));
-      const dev = j.devices || {};
-      midiDevices = {
-        sources: Array.isArray(dev.sources) ? dev.sources : [],
-        destinations: Array.isArray(dev.destinations) ? dev.destinations : [],
-        error: dev.error || "",
-      };
-      midiConfig = j.config || {};
-      renderMidiDevices();
-      fillMidiForm(midiConfig);
-      if (btn) btn.disabled = false;
-      midiMsg("", "");
-    })
-    .catch(err => {
-      // Endpoint assente (server senza MIDI): il form resta vuoto e il Salva
-      // disabilitato, così non si invia una config inventata.
-      midiMsg("Errore: " + err.message +
-              " — /api/midi non disponibile: ricarica la pagina quando il motore lo espone",
-              "err");
-    });
+function midiMsg(text, kind) {
+  const el = $("midi-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "hint" + (kind ? " " + kind : "");
 }
 
 function saveMidi() {
-  let cfg;
+  midiMsg("", "");
+  let payload;
   try {
-    cfg = readMidiForm();
+    payload = readMidiForm();
   } catch (err) {
     midiMsg("Errore: " + err.message, "err");
-    if (err.el && err.el.focus) { try { err.el.focus(); } catch (e) {} }
     return;
   }
   const btn = $("midi-save");
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = "Salvo…";
-  midiMsg("Salvo…", "");
-  fetch("/api/midi", {method: "POST", headers: {"Content-Type": "application/json"},
-                      body: JSON.stringify({config: cfg})})
-    .then(r => r.json().catch(() => ({})).then(j => ({ok: r.ok, status: r.status, j: j || {}})))
-    .then(({ok, status, j}) => {
-      if (!ok || j.error) throw new Error(j.error || ("HTTP " + status));
-      // Base dei prossimi salvataggi: quello che il server ha appena accettato.
-      midiConfig = cfg;
-      if (j.reloaded === false) {
+  fetch("/api/midi", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ config: payload }),
+  })
+    .then(r => r.json())
+    .then(j => {
+      if (j && j.error) {
+        midiMsg("Errore: " + j.error, "err");
+      } else if (j && j.saved && j.reloaded === false) {
         midiMsg("Salvato, ma il motore non ha ricaricato: " +
                 (j.warning || "riavvia il motore"), "warn");
       } else {
         midiMsg("Salvato e applicato ✓", "");
+        setTimeout(() => { if ($("midi-msg").textContent === "Salvato e applicato ✓") midiMsg("", ""); }, 2000);
       }
+      if (j && j.config) fillMidiForm(j.config);
     })
-    .catch(err => { midiMsg("Errore: " + err.message, "err"); })
+    .catch(err => midiMsg("Errore: " + err.message, "err"))
     .finally(() => { btn.disabled = false; btn.textContent = label; });
 }
 
+function loadMidi() {
+  Promise.all([
+    fetch("/api/midi").then(r => r.json()),
+    fetch("/api/state").then(r => r.json()).catch(() => ({})),
+  ]).then(([j, st]) => {
+    if (!j || j.error) throw new Error(j && j.error ? j.error : "config non leggibile");
+    midiDevices = j.devices || midiDevices;
+    midiRenderDevices();
+    // "midi_last" serve solo al learn; qui si tiene l'ultimo seq noto per non
+    // far credere che un vecchio evento sia la pressione appena fatta.
+    if (st && st.midi_last) midiLastSeq = Number(st.midi_last.seq) || 0;
+    fillMidiForm(j.config || {});
+  }).catch(err => {
+    midiMsg("Errore: " + err.message, "err");
+    const btn = $("midi-save");
+    if (btn) btn.disabled = true;
+  });
+}
+
 // ── MIDI Learn ─────────────────────────────────────────────────────────────
-// Si legge il seq corrente di /api/state e si accetta il primo evento con seq
-// maggiore: così un CC o un PC già fermi nell'ultimo campione non vengono
-// «appresi» subito. Il motore scrive in midi_last sia i CC sia i Program
-// Change (kind/num/channel): un pedale che manda solo PC ora si vede.
-//
-// I campi si toccano SOLO quando l'evento è arrivato. Se scade il tempo non
-// resta un numero vecchio che sembra appreso: il messaggio dice che non è
-// arrivato niente e che i valori sono quelli di prima.
-function midiLearnStop(text, kind, stText) {
+let midiLastSeq = 0;
+
+function midiLearnStop(msg, kind) {
   if (!midiLearn) return;
-  const state = midiLearn;
+  clearTimeout(midiLearn.timer);
+  const st = $("midi-learn-" + midiLearn.id + "-st");
+  if (st) { st.textContent = msg || ""; st.className = "hint" + (kind ? " " + kind : ""); }
+  const btn = midiLearn.btn;
+  if (btn) btn.textContent = "Learn";
   midiLearn = null;
-  clearTimeout(state.timer);
-  state.btn.textContent = "Learn";
-  state.btn.classList.remove("on");
-  state.st.textContent = stText || "";
-  if (text) midiMsg(text, kind || "");
 }
-function midiLearnApply(state, kind, num, ch) {
-  const key = state.key;
-  midiSetValue("midi-kind-" + key, kind);
-  midiSetValue("midi-num-" + key, num);
-  midiSetValue("midi-ch-" + key, ch);
-  // Per un CC il campo «CC» e il numero sono lo stesso dato: si allineano,
-  // così il salvataggio non manda due valori diversi per la stessa azione.
-  // Per un PC il campo CC resta a -1 (un PC non ha un CC equivalente).
-  if (kind === "cc") midiSetValue("midi-cc-" + key, num);
-  midiShowTriggerNote(key);
-  midiLearnStop("appreso: " + (kind === "pc" ? "PC " : "CC ") + num +
-                " · ch " + ch, "", "appreso");
-}
-function midiLearnPoll(state) {
-  if (midiLearn !== state) return;
-  if (Date.now() >= state.deadline) {
-    midiLearnStop("Nessun evento ricevuto in 10 s: valori invariati (" +
-                  midiTriggerSummary(state.key) + ")", "warn", "nessun evento");
+
+function midiLearnTick(key, id) {
+  if (!midiLearn || midiLearn.key !== key) return;
+  if (Date.now() > midiLearn.deadline) {
+    // Scaduto: nessun valore scritto nei campi, così non resta un numero
+    // vecchio a far credere che sia stato appreso.
+    midiLearnStop("nessun evento ricevuto", "warn");
     return;
   }
-  state.timer = setTimeout(() => {
-    if (midiLearn !== state) return;
-    fetch("/api/state")
-      .then(r => r.json())
-      .then(sample => {
-        if (midiLearn !== state) return;
-        const last = sample && sample.midi_last;
-        if (last && Number.isFinite(last.seq) && last.seq > state.base) {
-          const kind = last.kind === "pc" ? "pc" : (last.kind === "cc" ? "cc" : "");
-          const num = last.num;
-          const ch = last.channel;
-          // Senza tutti e tre i dati non si scrive niente: un campo a metà è
-          // peggio di un campo invariato.
-          if (kind && Number.isInteger(num) && num >= 0 && num <= 127 &&
-              Number.isInteger(ch) && ch >= 1 && ch <= 16) {
-            midiLearnApply(state, kind, num, ch);
-            return;
-          }
-        }
-        midiLearnPoll(state);
-      })
-      .catch(() => midiLearnPoll(state));
-  }, MIDI_LEARN_POLL_MS);
+  fetch("/api/state").then(r => r.json()).then(st => {
+    if (!midiLearn || midiLearn.key !== key) return;
+    const last = st && st.midi_last;
+    const seq = last ? Number(last.seq) || 0 : 0;
+    if (last && seq > midiLearn.base) {
+      const kind = last.kind === "pc" ? "pc" : "cc";
+      const num = Number(last.num);
+      const ch = Number(last.channel) || 1;
+      midiSetValue("midi-kind-" + id, kind);
+      midiSetValue("midi-num-" + id, num);
+      midiSetValue("midi-ch-" + id, ch);
+      midiLastSeq = seq;
+      midiLearnStop("appreso: " + (kind === "pc" ? "PC " : "CC ") + num + " · ch " + ch, "");
+      return;
+    }
+    midiLearn.timer = setTimeout(() => midiLearnTick(key, id), MIDI_LEARN_POLL_MS);
+  }).catch(() => {
+    if (midiLearn && midiLearn.key === key) {
+      midiLearn.timer = setTimeout(() => midiLearnTick(key, id), MIDI_LEARN_POLL_MS);
+    }
+  });
 }
+
 function midiLearnStart(key) {
-  const btn = $("midi-learn-" + key);
-  const st = $("midi-learn-" + key + "-st");
-  if (!btn || !st) return;
-  // Un solo learn alla volta: premerlo su un'altra riga sposta l'ascolto.
-  midiLearnStop();
-  const state = {key, btn, st, timer: 0, base: 0,
-                 deadline: Date.now() + MIDI_LEARN_TIMEOUT_MS};
-  midiLearn = state;
-  btn.textContent = "Annulla";
-  btn.classList.add("on");
-  st.textContent = "in ascolto…";
-  midiMsg("Muovi un controllo sulla pedaliera MIDI…", "");
-  fetch("/api/state")
-    .then(r => r.json())
-    .catch(() => null)
-    .then(sample => {
-      if (midiLearn !== state) return; // annullato durante la lettura
-      const last = sample && sample.midi_last;
-      state.base = last && Number.isFinite(last.seq) ? last.seq : 0;
-      midiLearnPoll(state);
-    });
+  const id = midiId(key);
+  const btn = $("midi-learn-" + id);
+  const st = $("midi-learn-" + id + "-st");
+  if (btn) btn.textContent = "Annulla";
+  if (st) { st.textContent = "in ascolto…"; st.className = "hint"; }
+  midiLearn = {
+    key: key, id: id, base: midiLastSeq, btn: btn,
+    deadline: Date.now() + MIDI_LEARN_TIMEOUT_MS, timer: null,
+  };
+  midiLearn.timer = setTimeout(() => midiLearnTick(key, id), MIDI_LEARN_POLL_MS);
 }
 
 function initMidi() {
-  MIDI_CC_ACTIONS.forEach(([key]) => {
-    const ccEl = $("midi-cc-" + key);
-    const numEl = $("midi-num-" + key);
-    const kindEl = $("midi-kind-" + key);
-    const btn = $("midi-learn-" + key);
-    if (!ccEl || !numEl || !kindEl || !btn) return;
-    // Il tipo decide se il numero segue il campo CC: nessun polling, solo
-    // reazione a quello che l'utente scrive.
-    ccEl.addEventListener("input", () => midiSyncTrigger(key, "cc"));
-    numEl.addEventListener("input", () => midiSyncTrigger(key, "num"));
-    kindEl.addEventListener("change", () => {
-      if (kindEl.value === "cc") {
-        const n = Number(ccEl.value.trim());
-        if (ccEl.value.trim() !== "" && Number.isInteger(n) && n >= 0) {
-          numEl.value = String(n);
-        }
-      }
-      midiShowTriggerNote(key);
-    });
+  midiBuildMap();
+  [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key]) => {
+    const id = midiId(key);
+    const btn = $("midi-learn-" + id);
+    if (!btn) return;
     btn.addEventListener("click", () => {
-      if (midiLearn && midiLearn.btn === btn) midiLearnStop("Learn annullato", "");
-      else midiLearnStart(key);
+      if (midiLearn && midiLearn.key === key) midiLearnStop("Learn annullato", "");
+      else { if (midiLearn) midiLearnStop("", ""); midiLearnStart(key); }
     });
   });
-  $("midi-save").addEventListener("click", saveMidi);
-  $("midi-reload").addEventListener("click", loadMidi);
+  const save = $("midi-save");
+  if (save) save.addEventListener("click", saveMidi);
+  const reload = $("midi-reload");
+  if (reload) reload.addEventListener("click", loadMidi);
   loadMidi();
 }
 

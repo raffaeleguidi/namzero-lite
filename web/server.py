@@ -763,6 +763,15 @@ def midi_devices():
 # Le azioni comandabili da MIDI: gli stessi nomi di namzero::MidiAction nel
 # motore. Servono a validare il blocco "triggers".
 _MIDI_ACTIONS = ("gate", "comp", "drive", "mod", "amp", "ir", "delay", "reverb")
+# Chiavi dei trigger per le selezioni di tipo e il boost: stesse di
+# namzero::select_key() nel motore. "mod.tremolo" sceglie la variante, non
+# accende lo slot mod.
+_MIDI_SELECT_KEYS = (
+    "mod.tremolo", "mod.univibe", "mod.flanger", "mod.phaser",
+    "drive.fuzz", "drive.klon", "drive.tubescreamer",
+    "delay.stereo", "delay.ping_pong", "delay.ping_pong_stereo",
+    "boost",
+)
 
 
 # I CC validi: -1 significa "nessun binding", il resto e' 0..127.
@@ -950,9 +959,9 @@ def _validate_midi(data):
             _midi_error("triggers deve essere un oggetto")
         trg = {}
         for azione, regola in t.items():
-            if azione not in _MIDI_ACTIONS:
-                _midi_error("triggers: azione sconosciuta \"%s\" (ammesse: %s)"
-                            % (azione, ", ".join(_MIDI_ACTIONS)))
+            if azione not in _MIDI_ACTIONS and azione not in _MIDI_SELECT_KEYS:
+                _midi_error("triggers: chiave sconosciuta \"%s\" (ammesse: %s)"
+                            % (azione, ", ".join(_MIDI_ACTIONS + _MIDI_SELECT_KEYS)))
             if not isinstance(regola, dict):
                 _midi_error("triggers.%s deve essere un oggetto" % azione)
             kind = regola.get("kind")

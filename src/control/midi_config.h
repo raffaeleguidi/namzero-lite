@@ -55,6 +55,17 @@ struct MidiTrigger {
     int channel = 0;
 };
 
+// Trigger degli effetti singoli: le selezioni di tipo (mod, drive, delay) e il
+// boost. Secondo insieme rispetto alle azioni-slot perche' non accendono uno
+// slot ma scelgono *quale* variante usare. Anche loro possono essere comandati
+// da un CC o da un PC su un canale preciso: la pedaliera manda PC.
+//   indici 0..kModTypeCount-1   -> mod.tremolo, .univibe, .flanger, .phaser
+//   poi kDriveTypeCount         -> drive.fuzz, .klon, .tubescreamer
+//   poi kDelayModeCount         -> delay.stereo, .ping_pong, ...
+//   ultimo                      -> boost
+constexpr std::size_t kSelectTriggerCount =
+    kModTypeCount + kDriveTypeCount + kDelayModeCount + 1;
+
 // Tutta la configurazione MIDI, uguale per ogni preset: sta in un file a parte
 // (midi.json) proprio perche' cambiarla non deve richiedere ne' un preset nuovo
 // ne' una ricompilazione.
@@ -90,6 +101,9 @@ struct MidiConfig {
     // Trigger espliciti (blocco "triggers"): stessa azione, ma con tipo di
     // messaggio e canale scelti. set=false = si usa solo slot_cc.
     std::array<MidiTrigger, kMidiActionCount> triggers{};
+    // Trigger delle selezioni di tipo e del boost, indicizzati come
+    // kSelectTriggerCount: stessa semantica di `triggers`.
+    std::array<MidiTrigger, kSelectTriggerCount> select_triggers{};
 
     // CC che SELEZIONANO un tipo di modulazione (un tasto per effetto), indicizzati
     // come kModTypeNames. Il wah non c'e' piu' fra i tipi di mod: vive nel
@@ -123,7 +137,7 @@ struct MidiConfig {
     // Program Change 0-7 -> slot 0-7, con lo stesso percorso della tastiera
     // (switch_slot/current_slot, .last_slot, flash LED, re-exec). E' il nuovo
     // uso della G-Board in Program mode. Default: spento (canale 1 libero).
-    bool gboard_preset_pc = false;
+    bool gboard_preset_pc = true;
     // I PC-effetto restano disponibili solo con questo flag, per compatibilita'.
     // Default: spento. Canale dedicato (default 9) per non occupare il canale 1.
     bool gboard_pc_effects = false;
@@ -185,6 +199,15 @@ int effective_action_cc(const MidiConfig& cfg, MidiAction action);
 // nessun trigger corrisponde. is_pc distingue Program Change e CC; channel e'
 // il canale MIDI 1-16 dell'evento.
 int match_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel);
+
+// Come match_trigger, ma per le selezioni di tipo e il boost: ritorna l'indice
+// in select_triggers (vedi kSelectTriggerCount) oppure -1.
+int match_select_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel);
+
+// Il numero (CC o PC) che comanda un'azione-slot. Serve ai LED della G-Board:
+// li' la nota del LED e' il numero del tasto, quindi derivarla dalla mappatura
+// evita di doverla configurare a parte (e di tenerla allineata a mano).
+int effective_trigger_num(const MidiConfig& cfg, MidiAction action);
 
 // Solo la parte effetti legacy (mod_pc/drive_pc/boost_pc), ignorando i preset.
 // Si usa per il canale dedicato agli effetti, cosi' i due canali sono separati.

@@ -98,7 +98,13 @@ permette di legare un'azione a un CC **o** a un PC, specificando il canale:
 }
 ```
 
-- azioni ammesse: `gate`, `comp`, `drive`, `mod`, `amp`, `ir`, `delay`, `reverb`;
+- chiavi ammesse: le azioni-slot (`gate`, `comp`, `drive`, `mod`, `amp`, `ir`,
+  `delay`, `reverb`) e le selezioni di tipo (`mod.tremolo`, `mod.univibe`,
+  `mod.flanger`, `mod.phaser`, `drive.fuzz`, `drive.klon`,
+  `drive.tubescreamer`, `delay.stereo`, `delay.ping_pong`,
+  `delay.ping_pong_stereo`) più `boost`. Una azione-slot accende o spegne lo
+  slot; una selezione sceglie *quale* variante usare (e ripremere lo stesso
+  tasto la spegne);
 - `kind`: `"cc"` oppure `"pc"`;
 - `num`: 0..127 (il numero del CC o del Program Change);
 - `channel`: 1..16 (canale MIDI, quello che nei byte è `0xB0|ch-1` / `0xC0|ch-1`).
@@ -111,6 +117,26 @@ Perché il canale è esplicito: due pedaliere diverse possono mandare lo stesso
 numero su canali diversi, e senza il canale una pressione sul canale sbagliato
 farebbe scattare l'azione. Con `kind: "cc"` il canale viene rispettato anche
 per i Control Change.
+
+### La G-Board non si configura
+
+Con `triggers` la pedaliera non ha più bisogno di una sezione sua, perché tutto
+quello che serviva era già implicito nella mappatura:
+
+- **i LED** sono uno per slot e la loro nota è **il numero del tasto** che
+  comanda lo slot. Se il delay sta sul PC 11, il LED del delay è la nota 11:
+  non c'è una seconda tabella da tenere allineata a mano, ed era proprio la
+  causa dei LED che indicavano il tasto sbagliato dopo un cambio di CC.
+- **lo stato dei LED** è quello dello slot, letto dallo stato del motore e non
+  dalla strada che l'ha cambiato: MIDI, UI e caricamento preset passano tutti
+  da `apply_leds()`, quindi accendere il delay dall'interfaccia accende anche il
+  suo LED. (Prima non era così: solo `mod` e `drive` aggiornavano i LED dal
+  percorso della UI.)
+- **il device** si cerca da solo (`G_Boar`, `gboard`, `iCON`, `V106`): il nome
+  resta scrivibile in `midi.json`, ma non è un dato da compilare.
+- **i Program Change che non corrispondono a un trigger** cambiano preset, col
+  numero come indice dello slot: è l'assunzione del Program mode della
+  pedaliera, quindi non c'è un flag da attivare.
 
 **Come si compila senza indovinare**: Impostazioni → MIDI → il pulsante
 **Learn** accanto a ogni azione. Si preme Learn, si preme il tasto fisico, e la

@@ -51,8 +51,12 @@ int main() {
         CHECK(c.gboard_drive_led[0] == 4);
         CHECK(c.gboard_drive_led[2] == 6);
         CHECK(c.gboard_boost_led == 7);
-        // Default: PC-effetto spenti, preset spenti (canale 1 libero).
-        CHECK(!c.gboard_preset_pc);
+        // Default: i preset si cambiano gia' via Program Change. Non e' piu' un
+        // flag da configurare: sulla G-Board in Program mode il PC e' il numero
+        // del preset, e chiedere di attivarlo era un assunto dell'utente che il
+        // motore puo' fare da solo. I PC-effetto legacy restano spenti: gli
+        // effetti ora si comandano dai "triggers".
+        CHECK(c.gboard_preset_pc);
         CHECK(!c.gboard_pc_effects);
         CHECK(c.gboard_pc_effects_channel == 9);
         CHECK(c.gboard_pc_preset_channel == 1);
@@ -497,7 +501,7 @@ int main() {
                        "triggers.delay.channel"));
     CHECK(rejects_with(R"({ "triggers": { "volano": { "kind": "pc", "num": 1,
                                                        "channel": 1 } } })",
-                       "azione sconosciuta"));
+                       "chiave sconosciuta"));
     CHECK(rejects_with(R"({ "triggers": { "delay": "pc11" } })", "triggers.delay"));
     CHECK(rejects_with(R"({ "triggers": [1] })", "triggers"));
     // Lo stesso CC gia' usato dal drive di default: due azioni insieme.
