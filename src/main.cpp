@@ -1062,6 +1062,26 @@ static std::atomic<int> g_midi_num{-1};
 static std::atomic<int> g_midi_value{0};
 static std::atomic<int> g_midi_channel{0};
 
+// Diagnostica: quanti eventi sono arrivati e l'ultimo che non ha comandato
+// niente. Serve a distinguere "la pedaliera non manda nulla" da "manda un
+// numero che non corrisponde", che dal di fuori sembrano identici: in entrambi
+// i casi non succede niente e prima non restava traccia. Il caso reale: un
+// tasto che manda PC 11 mentre la mappa dice PC 3.
+static std::atomic<uint64_t> g_midi_events{0};
+static std::atomic<uint64_t> g_midi_unmatched{0};
+static std::atomic<int> g_midi_unmatched_num{-1};
+static std::atomic<int> g_midi_unmatched_channel{0};
+static std::atomic<int> g_midi_unmatched_kind{0};   // 0 = CC, 1 = PC
+
+// Registra un evento arrivato che non ha comandato niente. Non logga (lo fa il
+// chiamante dove ha senso): serve alla diagnostica in /api/state.
+static void midi_note_unmatched(int num, int channel, bool is_pc) {
+    g_midi_unmatched.fetch_add(1, std::memory_order_relaxed);
+    g_midi_unmatched_num.store(num, std::memory_order_relaxed);
+    g_midi_unmatched_channel.store(channel, std::memory_order_relaxed);
+    g_midi_unmatched_kind.store(is_pc ? 1 : 0, std::memory_order_relaxed);
+}
+
 namespace {
 
 #if defined(__APPLE__)
@@ -2719,6 +2739,17 @@ int main(int argc, char** argv) {
                 s["midi_last"] = last;
             }
         }
+        // Diagnostica MIDI: quanti eventi sono arrivati e l'ultimo che non ha
+        // comandato niente. E' la risposta a "il pedale non fa nulla": o non
+        // manda niente, o manda un numero diverso da quello configurato.
+        s["midi_diag"] = {
+            {"events", g_midi_events.load(std::memory_order_relaxed)},
+            {"unmatched", g_midi_unmatched.load(std::memory_order_relaxed)},
+            {"last_unmatched", g_midi_unmatched_num.load(std::memory_order_relaxed)},
+            {"last_unmatched_channel", g_midi_unmatched_channel.load(std::memory_order_relaxed)},
+            {"last_unmatched_kind",
+             g_midi_unmatched_kind.load(std::memory_order_relaxed) == 1 ? "pc" : "cc"},
+        };
         return s.dump();
     };
 
@@ -3912,6 +3943,7 @@ int main(int argc, char** argv) {
                     g_midi_value.store(is_pc ? 127 : e.value, std::memory_order_relaxed);
                     g_midi_channel.store(ev_channel, std::memory_order_relaxed);
                     g_midi_seq.fetch_add(1, std::memory_order_relaxed);
+                    g_midi_events.fetch_add(1, std::memory_order_relaxed);
                 }
                 bool is_expr = false;
                 if (is_cc) {
@@ -3982,6 +4014,12 @@ int main(int argc, char** argv) {
                     last_pc_num = e.cc;
                     last_pc_at = pc_now;
                     if (pc_repeat) continue;
+                    // Ogni pressione lascia traccia (il debounce ha gia'
+                    // scartato la copia del rilascio). Un PC e' raro, quindi
+                    // non sporca il log; e senza questa riga "la pedaliera non
+                    // fa nulla" e' indistinguibile da "manda un altro numero".
+                    std::printf("  midi: PC %d ch%d\n", e.cc, ch);
+                    std::fflush(stdout);
                     // Il debounce sta PRIMA del trigger di proposito: il PC e'
                     // una pressione, non un livello, e la seconda copia che la
                     // G-Board manda ~10 ms dopo non deve riportare l'effetto
@@ -4032,7 +4070,11 @@ int main(int argc, char** argv) {
                             gboard_drive(route.index, "PC", e.cc);
                         } else if (route.action == namzero::GboardPcAction::kBoost) {
                             gboard_boost("PC", e.cc);
+                        } else {
+                            midi_note_unmatched(e.cc, ch, true);
                         }
+                    } else {
+                        midi_note_unmatched(e.cc, ch, true);
                     }
                     continue;
                 }

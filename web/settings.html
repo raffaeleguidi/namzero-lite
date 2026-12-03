@@ -312,6 +312,7 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
     <button class="btn" id="midi-reload" type="button">Ricarica da server</button>
   </div>
+  <p class="hint" id="midi-last"></p>
   <div class="midi-sub">
     <h2>Ingresso</h2>
     <div class="field"><label for="midi-enabled">MIDI attivo</label>
@@ -1610,6 +1611,27 @@ function loadMidi() {
     // "midi_last" serve solo al learn; qui si tiene l'ultimo seq noto per non
     // far credere che un vecchio evento sia la pressione appena fatta.
     if (st && st.midi_last) midiLastSeq = Number(st.midi_last.seq) || 0;
+    // Diagnostica: senza questa riga "la pedaliera non fa nulla" e' identico a
+    // "manda un numero che non corrisponde". Qui si vede quale dei due e'.
+    const diagEl = $("midi-last");
+    if (diagEl) {
+      const d = (st && st.midi_diag) || {};
+      const ev = Number(d.events) || 0;
+      const un = Number(d.unmatched) || 0;
+      if (!ev) {
+        diagEl.textContent = "Nessun messaggio MIDI ricevuto dalla pedaliera " +
+          "dall'avvio del motore (programmi o control change).";
+      } else if (un) {
+        diagEl.textContent = "Messaggi ricevuti: " + ev + ". Ultimo non " +
+          "riconosciuto: " + String(d.last_unmatched_kind || "cc").toUpperCase() +
+          " " + d.last_unmatched + " · canale " + d.last_unmatched_channel +
+          ". Confrontalo con la mappatura qui sotto.";
+        diagEl.className = "hint warn";
+      } else {
+        diagEl.textContent = "Messaggi ricevuti: " + ev + ", tutti riconosciuti.";
+        diagEl.className = "hint";
+      }
+    }
     fillMidiForm(j.config || {});
   }).catch(err => {
     midiMsg("Errore: " + err.message, "err");
