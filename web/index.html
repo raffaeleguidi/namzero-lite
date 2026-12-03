@@ -78,7 +78,12 @@ main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-w
    a dimensioni o layout. Il selettore `option` copre tutte le select della
    pagina (#presetselect, i select dei pedali e quelli creati
    via JS dentro .pedal). */
-select, option { background-color:var(--card); color:var(--txt); }
+/* I controlli di modulo NON ereditano il font della pagina: senza questa riga
+   il <select> usa il font predefinito del browser per i form, che su WebKit
+   finisce su un monospaziato e stona con il resto della UI (sembra Courier).
+   font-family:inherit prende -apple-system da body; le dimensioni restano
+   quelle stabilite sotto (#presetselect ha la sua font-size). */
+select, option { background-color:var(--card); color:var(--txt); font-family:inherit; }
 option:checked { background-color:var(--line); color:#fff; }
 option:disabled { background-color:var(--card); color:var(--dim); }
 /* Il popup di un <select> NON e' HTML: in WebKitGTK lo disegna GTK con il

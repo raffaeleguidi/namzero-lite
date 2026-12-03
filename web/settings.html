@@ -51,7 +51,9 @@ li { color:#4fd1c5; font-family:ui-monospace,monospace; font-size:12px; }
    affidabile per avere contrasto nel menu aperto. Solo colori: nessuna modifica
    a dimensioni o layout. Il selettore `option` copre tutte le select della
    pagina (#audio-device, #audio-input, #audio-output). */
-select, option { background-color:#1e222b; color:#e6e9ef; }
+/* font-family:inherit perche' i controlli di modulo non ereditano il font:
+   senza, le combo usano il predefinito del browser e sembrano Courier. */
+select, option { background-color:#1e222b; color:#e6e9ef; font-family:inherit; }
 option:checked { background-color:#2c3240; color:#fff; }
 option:disabled { background-color:#1e222b; color:#8b93a7; }
 /* appearance:none e' quello che manca rispetto a index.html, dove le combo si
