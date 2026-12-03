@@ -11,9 +11,10 @@
     "amp": {
       "file": "models/1986-JCM-800-2204-With-Airis-Savage-Drive.nam",
       "gear_type": "amp",
+      "input_db": 0.0,
       "on": true,
       "slim": 0.49,
-      "trim_db": -19.5
+      "trim_db": -9.0
     },
     "comp": {
       "attack_ms": 10.0,
@@ -37,7 +38,7 @@
       "level_db": 0.0,
       "low_db": 5.0,
       "mid_db": 4.0,
-      "on": true,
+      "on": false,
       "tone": 0.5,
       "type": "tubescreamer"
     },
@@ -57,6 +58,7 @@
     "ir": {
       "file": "irs/TF-83-MARSH-800-4X12A-65-421-U5-3---Enhanced.wav",
       "on": true,
+      "output_db": -10.5,
       "taps": 2048
     },
     "mod": {

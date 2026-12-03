@@ -26,20 +26,19 @@
     "threshold_db": -70.0
   },
   "slots": [
-    "presets/fenderish.json",
     "presets/toneking_lean.json",
     "presets/toneking_crunch.json",
+    "presets/toneking_big.json",
+    "presets/fenderish.json",
     "presets/plexi_drive.json",
     "presets/plexi_clean.json",
+    "presets/plexi.json",
     "presets/jcm800.json",
     "presets/vox_clean.json",
     "presets/vox_ac30_edge.json",
     "presets/vox_ac30_klon.json",
-    "presets/plexi.json",
-    "presets/toneking_big.json",
     "presets/vox_ac30_tremolo.json",
-    "presets/vox_delay.json",
-    "presets/vox_wah.json"
+    "presets/vox_delay.json"
   ],
   "looper": {
     "autostart": false,

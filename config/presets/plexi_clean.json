@@ -11,9 +11,10 @@
     "amp": {
       "file": "models/Marshall_JTM45-CleanBooster.nam",
       "gear_type": "amp_cab",
+      "input_db": 0.0,
       "on": true,
       "slim": 0.49,
-      "trim_db": -4.5
+      "trim_db": 1.5
     },
     "comp": {
       "attack_ms": 10.0,
@@ -55,8 +56,9 @@
       "on": true
     },
     "ir": {
-      "file": "irs/deluxe_big.wav",
+      "file": "irs/TF-83-MARSH-800-4X12A-65-017-TUBE-3---Enhanced.wav",
       "on": false,
+      "output_db": 0.0,
       "taps": 2048
     },
     "mod": {

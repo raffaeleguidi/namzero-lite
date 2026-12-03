@@ -10,9 +10,11 @@
   "slots": {
     "amp": {
       "file": "models/vox_ac30_a2.nam",
+      "gear_type": "amp_cab",
+      "input_db": 0.0,
       "on": true,
       "slim": 0.49,
-      "trim_db": -6.0
+      "trim_db": -0.5
     },
     "comp": {
       "attack_ms": 10.0,
@@ -55,7 +57,8 @@
     },
     "ir": {
       "file": "",
-      "on": true,
+      "on": false,
+      "output_db": 0.0,
       "taps": 2048
     },
     "mod": {

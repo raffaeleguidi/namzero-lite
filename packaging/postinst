@@ -55,6 +55,15 @@ systemd_running() {
 DB_MODE=""
 DB_START_NOW="true"
 DB_DESKTOP_USER=""
+# Default prudenti: installa quello che manca, non sovrascrivere niente.
+DB_ASSETS_INSTALL="true"
+DB_ASSETS_OVERWRITE="false"
+# Override da ambiente (install.sh / install-deb.sh), come per
+# NAMZERO_INSTALL_MODE. Vanno ricordati a parte: il blocco debconf qui sotto
+# li sovrascriverebbe con le risposte, e quando si passa un override da
+# ambiente le risposte possono essere i default del template.
+ENV_ASSETS_INSTALL="${NAMZERO_ASSETS:-}"
+ENV_ASSETS_OVERWRITE="${NAMZERO_ASSETS_OVERWRITE:-}"
 if [ -r /usr/share/debconf/confmodule ]; then
     # shellcheck disable=SC1091
     . /usr/share/debconf/confmodule
@@ -65,8 +74,16 @@ if [ -r /usr/share/debconf/confmodule ]; then
     DB_START_NOW="${RET:-true}"
     db_get "$NAME/desktop-user" || true
     DB_DESKTOP_USER="${RET:-}"
+    db_get "$NAME/assets-install" || true
+    DB_ASSETS_INSTALL="${RET:-true}"
+    db_get "$NAME/assets-overwrite" || true
+    DB_ASSETS_OVERWRITE="${RET:-false}"
     db_stop || true
 fi
+
+# L'ambiente vince su debconf, come per la modalita' di installazione.
+[ -n "$ENV_ASSETS_INSTALL" ] && DB_ASSETS_INSTALL="$ENV_ASSETS_INSTALL"
+[ -n "$ENV_ASSETS_OVERWRITE" ] && DB_ASSETS_OVERWRITE="$ENV_ASSETS_OVERWRITE"
 
 # ── modalita' di installazione ────────────────────────────────────────────
 # Precedenza: ambiente (install.sh) -> debconf -> scelta precedente -> arch.
@@ -140,21 +157,83 @@ configure)
     if [ "$MODE" != "desktop" ]; then
         install -d -m 0755 -o "$SVC_USER" -g "$SVC_USER" \
             "$STATE" "$STATE/irs" "$STATE/models" "$STATE/backups"
-        # IR di fabbrica: senza, i preset che citano irs/*.wav suonano senza
-        # cassa (lo slot IR si disattiva). Si copiano solo se la directory e'
-        # ancora vuota, per non sovrascrivere quelle caricate dall'utente.
-        if [ -d "$APP/irs-factory" ] && [ -z "$(find "$STATE/irs" -maxdepth 1 -name '*.wav' -print -quit 2>/dev/null)" ]; then
-            n=0
-            for f in "$APP"/irs-factory/*.wav; do
+        # ── preset, modelli e IR inclusi nel pacchetto ────────────────────
+        # Due comportamenti, scelti in debconf:
+        #   assets-install=false  -> non si copia niente (chi ha gia' i suoi)
+        #   assets-overwrite=false -> si copia solo cio' che manca, quindi un
+        #                             aggiornamento non distrugge le modifiche
+        #                             fatte a mano ai preset
+        #   assets-overwrite=true -> si sostituiscono anche i file esistenti
+        #                             con lo stesso nome; gli altri restano
+        # Una copia dei preset sovrascritti finisce in $STATE/backups: la
+        # sovrascrittura e' voluta ma non deve essere irreversibile.
+        if [ "$DB_ASSETS_INSTALL" = "true" ]; then
+            copy_assets() {
+                # $1 = sorgente, $2 = destinazione, $3 = estensione
+                src="$1"; dst="$2"; ext="$3"
+                [ -d "$src" ] || return 0
+                added=0
+                kept=0
+                for f in "$src"/*"$ext"; do
+                    [ -f "$f" ] || continue
+                    base=$(basename "$f")
+                    if [ -f "$dst/$base" ] && [ "$DB_ASSETS_OVERWRITE" != "true" ]; then
+                        kept=$((kept + 1))
+                        continue
+                    fi
+                    install -m 0644 -o "$SVC_USER" -g "$SVC_USER" "$f" "$dst/" &&
+                        added=$((added + 1))
+                done
+                printf '%s %s' "$added" "$kept"
+            }
+            read -r a_irs k_irs <<EOF
+$(copy_assets "$APP/irs-factory" "$STATE/irs" ".wav")
+EOF
+            read -r a_mod k_mod <<EOF
+$(copy_assets "$APP/models" "$STATE/models" ".nam")
+EOF
+            log "IR: $a_irs installate, $k_irs gia' presenti lasciate"
+            log "modelli: $a_mod installati, $k_mod gia' presenti lasciati"
+
+            # Backup dei preset prima di un'eventuale sovrascrittura.
+            if [ "$DB_ASSETS_OVERWRITE" = "true" ]; then
+                bdir="$STATE/backups/presets-$(date +%Y%m%d-%H%M%S)"
+                install -d -m 0755 -o "$SVC_USER" -g "$SVC_USER" "$bdir"
+                for f in "$CFG"/presets/*.json; do
+                    [ -f "$f" ] || continue
+                    cp -a "$f" "$bdir/" 2>/dev/null || true
+                done
+                log "backup dei preset in $bdir"
+            fi
+            # Preset: stessi criteri, ma sono conffiles nel pacchetto e la copia
+            # qui serve alla modalita' servizio (in desktop li prende il launcher
+            # nella home dell'utente, che ha gia' la sua logica).
+            n_preset=0
+            for f in "$APP"/presets-factory/*.json; do
                 [ -f "$f" ] || continue
-                install -m 0644 -o "$SVC_USER" -g "$SVC_USER" "$f" "$STATE/irs/" && n=$((n + 1))
+                base=$(basename "$f")
+                if [ -f "$CFG/presets/$base" ] && [ "$DB_ASSETS_OVERWRITE" != "true" ]; then
+                    continue
+                fi
+                install -m 0660 -o root -g "$SVC_USER" "$f" "$CFG/presets/$base" &&
+                    n_preset=$((n_preset + 1))
             done
-            [ "$n" -gt 0 ] && log "$n IR di fabbrica copiate in $STATE/irs"
+            [ "$n_preset" -gt 0 ] && log "$n_preset preset installati in $CFG/presets"
+        else
+            log "preset, modelli e IR non installati (scelta in installazione)"
         fi
     else
         # In desktop i dati stanno nella home dell'utente: qui resta solo lo
         # stato del pacchetto (modalita' scelta, backup factory).
         install -d -m 0755 "$STATE/backups"
+        # La scelta di sovrascrivere vale anche qui, ma la home la tocca solo
+        # il launcher (gira come l'utente). Gli si lascia una richiesta
+        # one-shot: al prossimo avvio applica i preset di fabbrica e cancella
+        # il file, cosi' non riapplica a ogni avvio.
+        if [ "$DB_ASSETS_INSTALL" = "true" ] && [ "$DB_ASSETS_OVERWRITE" = "true" ]; then
+            printf 'presets\nmodels\nirs\n' > "$STATE/assets-refresh"
+            log "al prossimo avvio della GUI: preset, modelli e IR di fabbrica sostituiranno quelli per-utente"
+        fi
     fi
 
     # ── permessi della configurazione factory ─────────────────────────────

@@ -37,3 +37,27 @@ Description: Utente desktop da abilitare (facoltativo):
  Se qui indichi un utente locale (per esempio il tuo), viene aggiunto al
  gruppo "namzero" cosi' puo' leggere e scrivere la configurazione
  condivisa da terminale. Lascia vuoto per non toccare nessun utente.
+
+Template: namzero-lite/assets-overwrite
+Type: boolean
+Default: false
+Description: Sovrascrivere preset, modelli e IR gia' presenti?
+ .
+ Il pacchetto include un set completo: 13 preset gia' ordinati con i livelli
+ regolati, i 14 modelli .nam e le 95 IR .wav che usano.
+ .
+ Rispondendo no, si installano solo i file che mancano: i preset e i file
+ gia' presenti restano come sono. E' la scelta giusta per un aggiornamento,
+ perche' sovrascrivere cancellerebbe le modifiche fatte a mano.
+ .
+ Rispondendo si', i preset e i file della distribuzione sostituiscono quelli
+ esistenti con lo stesso nome. Quelli diversi non vengono toccati, e una copia
+ di sicurezza dei preset sovrascritti resta in /var/lib/namzero/backups.
+
+Template: namzero-lite/assets-install
+Type: boolean
+Default: true
+Description: Installare preset, modelli e IR?
+ .
+ Se hai gia' i tuoi preset e i tuoi file, puoi saltare questa parte: il
+ motore resta funzionante ma l'elenco dei preset sara' quello che hai.

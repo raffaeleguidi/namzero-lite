@@ -1,50 +1,82 @@
 {
-  "version": 1,
-  "name": "Tone King Crunch + Deluxe Oxford Big",
   "audio": {
     "device": "hw:XTONE",
-    "rate": 48000,
+    "gain_db": 0.0,
     "period_frames": 64,
     "periods": 3,
-    "gain_db": 0.0
+    "rate": 48000
   },
+  "name": "Tone King Crunch + Deluxe Oxford Big",
   "slots": {
+    "amp": {
+      "file": "models/toneking_a2.nam",
+      "gear_type": "amp",
+      "input_db": 0.0,
+      "on": true,
+      "slim": 0.49,
+      "trim_db": -13.0
+    },
+    "comp": {
+      "attack_ms": 10.0,
+      "makeup_db": 3.0,
+      "on": false,
+      "ratio": 3.0,
+      "release_ms": 150.0,
+      "threshold_db": -18.0
+    },
+    "delay": {
+      "feedback": 0.35,
+      "mix": 0.25,
+      "mode": "stereo",
+      "on": false,
+      "time_ms": 350.0,
+      "tone": 0.5
+    },
+    "drive": {
+      "amount": 0.15,
+      "blend": 0.4,
+      "level_db": 0.0,
+      "low_db": 5.0,
+      "mid_db": 4.0,
+      "on": true,
+      "tone": 0.5,
+      "type": "klon"
+    },
+    "filter": {
+      "depth": 0.5,
+      "high_hz": 2200.0,
+      "low_hz": 350.0,
+      "mix": 1.0,
+      "on": false,
+      "position": 0.5,
+      "q": 3.0,
+      "rate_hz": 1.0
+    },
     "gate": {
       "on": true
     },
-    "comp": {
-      "on": false,
-      "threshold_db": -18,
-      "ratio": 3,
-      "attack_ms": 10,
-      "release_ms": 150,
-      "makeup_db": 3
-    },
-    "drive": {
-      "on": false,
-      "type": "fuzz",
-      "blend": 0.4,
-      "amount": 0.15,
-      "tone": 0.5,
-      "level_db": 0
-    },
-    "amp": {
-      "on": true,
-      "file": "models/toneking_a2.nam",
-      "slim": 0.49,
-      "trim_db": -6
-    },
     "ir": {
+      "file": "irs/TF-83-MARSH-800-4X12A-65-57-3---Top-Boost.wav",
       "on": true,
-      "file": "irs/deluxe_big.wav",
+      "output_db": -3.0,
       "taps": 2048
     },
+    "mod": {
+      "depth": 0.6,
+      "feedback": 0.35,
+      "fx_mix": 0.5,
+      "on": false,
+      "position": "pre_amp",
+      "rate_hz": 4.5,
+      "type": "tremolo"
+    },
     "reverb": {
-      "on": true,
+      "damp": 0.45,
       "mix": 0.25,
-      "size": 0.55,
-      "damp": 0.45
+      "on": true,
+      "size": 0.55
     }
   },
-  "stats": false
+  "stats": false,
+  "version": 1
 }

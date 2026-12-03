@@ -317,6 +317,16 @@ cp config/presets.json config/midi.json config/wifi.json config/tone3000.json \
   "$STAGE/etc/namzero/"
 cp config/presets/*.json "$STAGE/etc/namzero/presets/"
 
+# Copia dei preset per il postinst: separata dai conffiles perche' il loro
+# ruolo e' diverso. I file in /etc/namzero/presets sono la configurazione
+# *dell'utente* (dpkg non li tocca su upgrade); copia in presets-factory e'
+# il set della distribuzione, che il postinst puo' reinstallare o sovrascrivere
+# secondo la scelta fatta in installazione. Se fosse la stessa directory, il
+# postinst non avrebbe niente da cui copiare una volta che l'utente modifica.
+mkdir -p "$STAGE/opt/$PKG/presets-factory"
+cp config/presets/*.json "$STAGE/opt/$PKG/presets-factory/"
+echo "   preset di fabbrica: $(ls "$STAGE/opt/$PKG/presets-factory" | wc -l | tr -d ' ')"
+
 # Symlink: la config factory sta in /etc, le IR (non ridistribuibili) in
 # /var/lib. In modalita' desktop il launcher copia /etc/namzero nella home;
 # questi symlink servono alla modalita' servizio.

@@ -153,6 +153,38 @@ esprime solo la configurazione di fabbrica, che il launcher copia nella home
 dell'utente al primo avvio. Nessun utente di servizio viene creato, nessuna
 regola sudoers, nessun drop-in DNS.
 
+### Preset, modelli e IR in installazione
+
+Il pacchetto include il set completo: **13 preset** gia' ordinati e con i
+livelli regolati, i **14 modelli `.nam`** e le **95 IR `.wav`** che usano.
+
+In installazione debconf chiede due cose:
+
+| Domanda | Default | Significato |
+|---|---|---|
+| Installare preset, modelli e IR? | si' | no = non si copia niente |
+| Sovrascrivere quelli gia' presenti? | **no** | no = si copiano solo i file mancanti |
+
+Il default "non sovrascrivere" e' deliberato: un aggiornamento non deve
+cancellare le modifiche fatte a mano. Con "si'" i file con lo stesso nome
+vengono sostituiti, quelli con nomi diversi restano, e una copia dei preset
+sovrascritti finisce in `/var/lib/namzero/backups/presets-<data>/`.
+
+I preset del pacchetto stanno in due posti con ruoli diversi:
+
+- `/etc/namzero/presets/` — la configurazione (conffiles), quella che l'utente
+  puo' modificare;
+- `/opt/namzero-lite/presets-factory/` — il set della distribuzione, da cui il
+  postinst copia secondo le risposte. Se fossero la stessa directory non ci
+  sarebbe niente da cui ricopiare dopo una modifica.
+
+In modalita' desktop il postinst non tocca la home: lascia una **richiesta
+one-shot** in `/var/lib/namzero/assets-refresh` che il launcher consuma al primo
+avvio, con backup in `~/.local/share/namzero/backups/`. E' davvero una volta
+sola: il launcher ricorda in `~/.local/state/namzero/assets-refresh.applied`
+l'identita' del marker applicato, perche' il marker e' di root e l'utente non
+puo' cancellarlo.
+
 ### Modelli e IR
 
 Il pacchetto include **tutti** i file audio disponibili al momento della build,

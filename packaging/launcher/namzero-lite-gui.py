@@ -221,6 +221,95 @@ def ensure_config() -> tuple[str, bool]:
     return cfg, False
 
 
+def apply_asset_refresh() -> int:
+    """Sostituisce preset, modelli e IR per-utente con quelli di fabbrica.
+
+    Serve alla modalita' desktop quando in installazione si e' scelto di
+    sovrascrivere: il postinst gira come root e non tocca la home, quindi
+    lascia un file di richiesta che il launcher consuma al primo avvio.
+
+    E' one-shot: il file viene rimosso dopo l'applicazione, altrimenti ogni
+    avvio cancellerebbe le modifiche fatte nel frattempo. I preset esistenti
+    vengono prima copiati in backups/ dentro la root dati, perche' qui non
+    c'e' dpkg a fare da rete di sicurezza.
+    """
+    marker = os.path.join("/var/lib/namzero", "assets-refresh")
+    if not os.access(marker, os.R_OK):
+        return 0
+    # Il marker e' di root in /var/lib/namzero: l'utente non puo' cancellarlo,
+    # quindi "one-shot" non si puo' ottenere rimuovendolo. Si ricorda invece
+    # l'identita' del marker gia' applicato in uno stato per-utente: stesso
+    # mtime e stessa dimensione = gia' fatto. Un nuovo pacchetto lo riscrive
+    # (mtime diverso) e la richiesta torna valida.
+    try:
+        st = os.stat(marker)
+        token = "%d:%d" % (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return 0
+    applied = os.path.join(state_dir(), "assets-refresh.applied")
+    try:
+        with open(applied) as f:
+            if f.read().strip() == token:
+                return 0      # gia' applicato: non si ripete a ogni avvio
+    except OSError:
+        pass
+    data = data_dir()
+    cfg = config_dir()
+    copied = 0
+    try:
+        # Backup dei preset prima di sostituirli.
+        presets_dir = os.path.join(cfg, "presets")
+        if os.path.isdir(presets_dir):
+            dest = os.path.join(data, "backups",
+                                "presets-" + time.strftime("%Y%m%d-%H%M%S"))
+            os.makedirs(dest, exist_ok=True)
+            for name in os.listdir(presets_dir):
+                if name.endswith(".json"):
+                    try:
+                        shutil.copy2(os.path.join(presets_dir, name), dest)
+                    except OSError:
+                        pass
+        # Preset: la factory sta in APP_DIR/presets-factory.
+        src = os.path.join(APP_DIR, "presets-factory")
+        if os.path.isdir(src):
+            os.makedirs(presets_dir, exist_ok=True)
+            for name in os.listdir(src):
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    shutil.copyfile(os.path.join(src, name),
+                                    os.path.join(presets_dir, name))
+                    copied += 1
+                except OSError:
+                    pass
+        # Modelli e IR: le funzioni di seeding copiano solo se la directory e'
+        # vuota, quindi qui si forza.
+        for sub, src_dir, ext in (("models", os.path.join(APP_DIR, "models"), ".nam"),
+                                  ("irs", os.path.join(APP_DIR, "irs-factory"), ".wav")):
+            if not os.path.isdir(src_dir):
+                continue
+            dst = os.path.join(data, sub)
+            os.makedirs(dst, exist_ok=True)
+            for name in os.listdir(src_dir):
+                if not name.endswith(ext):
+                    continue
+                try:
+                    shutil.copyfile(os.path.join(src_dir, name),
+                                    os.path.join(dst, name))
+                    copied += 1
+                except OSError:
+                    pass
+    except OSError:
+        return 0
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        with open(applied, "w") as f:
+            f.write(token)
+    except OSError:
+        pass
+    return copied
+
+
 def migrate_t3k_client() -> bool:
     """Sostituisce il vecchio segnaposto TONE3000 con il client_id predefinito.
 
@@ -596,6 +685,14 @@ class Launcher:
         if irs:
             self._note(
                 "%d IR di fabbrica copiate in %s/irs" % (irs, self.data)
+            )
+        # Dopo il seeding iniziale: se in installazione si e' scelto di
+        # sovrascrivere, il postinst ha lasciato una richiesta one-shot.
+        refreshed = apply_asset_refresh()
+        if refreshed:
+            self._note(
+                "%d file di fabbrica sostituiti (richiesta dell'installazione), "
+                "backup dei preset in %s/backups" % (refreshed, self.data)
             )
 
         self._build_window()
