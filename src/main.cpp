@@ -1049,12 +1049,16 @@ void store_max(std::atomic<uint64_t>& target, uint64_t value) {
 static namzero::MidiConfig* g_midi = nullptr;
 static bool g_boost_on = false;
 
-// Ultimo CC ricevuto, per il "MIDI learn" della web UI: l'utente preme Learn,
-// muove un pedale, e la UI legge da qui numero e valore. Serve un contatore
-// monotono (seq) perche' due pressioni dello stesso CC devono essere
-// distinguibili: senza, la UI non saprebbe che e' arrivato un evento nuovo.
+// Ultimo evento MIDI ricevuto, per il "MIDI learn" della web UI: l'utente
+// preme Learn, muove un pedale o preme un tasto, e la UI legge da qui tipo,
+// numero e canale. Serve un contatore monotono (seq) perche' due pressioni
+// dello stesso CC/PC devono essere distinguibili: senza, la UI non saprebbe
+// che e' arrivato un evento nuovo.
 static std::atomic<uint64_t> g_midi_seq{0};
-static std::atomic<int> g_midi_cc{-1};
+// 0 = CC, 1 = Program Change.
+static std::atomic<int> g_midi_kind{0};
+// Il numero dell'evento (CC o PC), comune a entrambi i tipi.
+static std::atomic<int> g_midi_num{-1};
 static std::atomic<int> g_midi_value{0};
 static std::atomic<int> g_midi_channel{0};
 
@@ -1383,11 +1387,23 @@ int main(int argc, char** argv) {
         if (!midi_path.empty()) {
             std::ifstream exists(midi_path);
             if (exists) {
-                if (!namzero::load_midi_config(midi_path, midi_cfg, err)) {
-                    std::fprintf(stderr, "errore: %s\n", err.c_str());
-                    return 2;
+                // Un midi.json sbagliato NON deve impedire l'avvio: l'audio e
+                // la chitarra non dipendono da quella mappa, e senza motore la
+                // web UI non parte nemmeno per correggerla. Si carica in una
+                // copia e, se il file e' invalido, si resta sui default con un
+                // avviso esplicito (la UI mostra il motivo nel tab MIDI).
+                namzero::MidiConfig caricata = midi_cfg;
+                std::string midi_err;
+                if (namzero::load_midi_config(midi_path, caricata, midi_err)) {
+                    midi_cfg = caricata;
+                    std::printf("midi: config %s\n", midi_path.c_str());
+                } else {
+                    std::fprintf(stderr,
+                                 "attenzione: %s\n"
+                                 "           mappa MIDI ignorata, uso i default; "
+                                 "correggila da Impostazioni > MIDI\n",
+                                 midi_err.c_str());
                 }
-                std::printf("midi: config %s\n", midi_path.c_str());
             } else if (midi_cli.config_set) {
                 std::fprintf(stderr, "errore: midi.json non leggibile: %s\n", midi_path.c_str());
                 return 2;
@@ -1889,6 +1905,23 @@ int main(int argc, char** argv) {
         for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
             std::printf("cfg.eq.gain%zu=%.4f\n", i, eq_ptr->gain_db(static_cast<int>(i)));
         }
+
+        // Mappa MIDI effettiva, blocco "triggers" compreso: --print-config e'
+        // la verifica che midi.json sia arrivato al motore senza errori e che
+        // ogni azione abbia il comando che ci si aspetta (CC o PC + canale).
+        for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
+            const char* name = namzero::midi_action_name(
+                static_cast<namzero::MidiAction>(i));
+            const namzero::MidiTrigger& t = midi_cfg.triggers[i];
+            if (t.set) {
+                std::printf("cfg.midi.trigger.%s=%s:%d@%s\n", name,
+                            t.is_pc ? "pc" : "cc", t.num,
+                            t.channel > 0 ? std::to_string(t.channel).c_str() : "any");
+                continue;
+            }
+            const int cc = midi_cfg.slot_cc[i];
+            if (cc >= 0) std::printf("cfg.midi.cc.%s=%d\n", name, cc);
+        }
         return 0;
     }
 
@@ -1999,11 +2032,28 @@ int main(int argc, char** argv) {
             std::printf("midi: espressione CC (multipli) | switch %s\n",
                         midi_cfg.switches.c_str());
             for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
-                const int cc = midi_cfg.slot_cc[i];
+                const char* name = namzero::midi_action_name(
+                    static_cast<namzero::MidiAction>(i));
+                const namzero::MidiTrigger& t = midi_cfg.triggers[i];
+                if (t.set) {
+                    // Un trigger esplicito prevale sul CC di "cc".
+                    if (t.is_pc) {
+                        if (t.channel > 0) {
+                            std::printf("  %-6s PC%d ch%d\n", name, t.num, t.channel);
+                        } else {
+                            std::printf("  %-6s PC%d (qualsiasi canale)\n", name, t.num);
+                        }
+                    } else if (t.channel > 0) {
+                        std::printf("  %-6s CC%d ch%d\n", name, t.num, t.channel);
+                    } else {
+                        std::printf("  %-6s CC%d (qualsiasi canale)\n", name, t.num);
+                    }
+                    continue;
+                }
+                const int cc = namzero::effective_action_cc(
+                    midi_cfg, static_cast<namzero::MidiAction>(i));
                 if (cc >= 0) {
-                    std::printf("  %-6s CC%d\n",
-                                namzero::midi_action_name(static_cast<namzero::MidiAction>(i)),
-                                cc);
+                    std::printf("  %-6s CC%d\n", name, cc);
                 }
             }
             auto print_select = [](const char* label, const int* ccs, std::size_t count) {
@@ -2151,9 +2201,14 @@ int main(int argc, char** argv) {
 
     // CC -> azione, costruita una volta sola: il thread MIDI non deve fare una
     // catena di confronti. midi.json ha gia' rifiutato i doppioni.
+    // Le azioni con un trigger esplicito NON entrano qui: le risolve
+    // match_trigger, che conosce tipo di messaggio e canale. Se ci finissero,
+    // un trigger CC legato al canale 5 scatterebbe anche sul canale 1 (questa
+    // tabella non ha canali: era il comportamento storico di "cc").
     std::array<int8_t, 128> cc_action{};
     cc_action.fill(-1);
     for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
+        if (midi_cfg.triggers[i].set) continue;
         const int cc = midi_cfg.slot_cc[i];
         if (cc >= 0) cc_action[static_cast<std::size_t>(cc)] = static_cast<int8_t>(i);
     }
@@ -2535,18 +2590,28 @@ int main(int argc, char** argv) {
                 t["confidence"] = 0.0;
             }
         }
-        // Ultimo CC ricevuto: la UI lo usa per il MIDI learn. Il campo e'
-        // assente finche' non arriva nulla, cosi' "nessun evento" si distingue
-        // da "evento con CC 0".
+        // Ultimo evento MIDI ricevuto (CC o Program Change): la UI lo usa per
+        // il MIDI learn. Il campo e' assente finche' non arriva nulla, cosi'
+        // "nessun evento" si distingue da "evento con numero 0". kind dice che
+        // tipo di messaggio e' arrivato, num e' il suo numero; il campo
+        // storico cc c'e' solo per i CC (vale num), come prima.
         {
             const uint64_t seq = g_midi_seq.load(std::memory_order_relaxed);
             if (seq > 0) {
-                s["midi_last"] = {
+                const int kind = g_midi_kind.load(std::memory_order_relaxed);
+                const int num = g_midi_num.load(std::memory_order_relaxed);
+                nlohmann::json last = {
                     {"seq", seq},
-                    {"cc", g_midi_cc.load(std::memory_order_relaxed)},
+                    {"kind", kind == 1 ? "pc" : "cc"},
+                    {"num", num},
                     {"value", g_midi_value.load(std::memory_order_relaxed)},
                     {"channel", g_midi_channel.load(std::memory_order_relaxed)},
                 };
+                // Campo storico della UI: c'e' solo per i CC, dove vale num.
+                // Per un PC non esiste un CC a cui corrisponda: meglio
+                // ometterlo che far leggere un numero finto.
+                if (kind == 0) last["cc"] = num;
+                s["midi_last"] = last;
             }
         }
         return s.dump();
@@ -3594,6 +3659,61 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         };
 
+        // Esegue l'azione kGate..kReverb (indice di MidiAction). Estratta
+        // perche' ci arrivano DUE percorsi: il CC mappato in "cc" e il
+        // Program Change/CC del blocco "triggers". Prima la logica viveva
+        // solo nel ramo CC: duplicarla avrebbe significato sbagliare due
+        // volte i casi speciali (mod, amp/ir assenti dal preset) e i LED.
+        // `source` e' solo l'etichetta del log (es. "CC11" o "PC11 ch9").
+        auto run_action = [&](int action, const std::string& source) {
+            const auto act = static_cast<namzero::MidiAction>(action);
+            const char* name = namzero::midi_action_name(act);
+
+            if (act == namzero::MidiAction::kMod) {
+                std::lock_guard<std::mutex> lk(ctrl_mtx);
+                // Il filter e' un altro slot: il mod cambia solo on/off,
+                // senza sovrascrivere il tipo scelto dall'utente.
+                cfg.mod_on = !cfg.mod_on;
+                if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
+                apply_leds();
+                std::printf("  mod: %s (%s, %s)\n", cfg.mod_on ? "on" : "off",
+                            cfg.mod_type.c_str(), source.c_str());
+                std::fflush(stdout);
+                return;
+            }
+
+            // amp e ir possono non esistere nel preset corrente.
+            if (act == namzero::MidiAction::kAmp && !has_amp) {
+                std::printf("  amp: non presente in questo preset (%s)\n",
+                            source.c_str());
+                std::fflush(stdout);
+                return;
+            }
+            const std::size_t idx = slot_index[action];
+            if (idx == kNoSlot) {
+                std::printf("  %s: non presente in questo preset (%s)\n", name,
+                            source.c_str());
+                std::fflush(stdout);
+                return;
+            }
+
+            {
+                std::lock_guard<std::mutex> lk(ctrl_mtx);
+                bool& flag = *slot_flag[action];
+                flag = !flag;
+                chain.set_enabled(idx, flag);
+                apply_leds();
+                if (act == namzero::MidiAction::kDrive) {
+                    std::printf("  drive: %s (%s, %s)\n", flag ? "on" : "off",
+                                source.c_str(), cfg.drive_type.c_str());
+                } else {
+                    std::printf("  %s: %s (%s)\n", name, flag ? "on" : "off",
+                                source.c_str());
+                }
+                std::fflush(stdout);
+            }
+        };
+
         namzero::WahAutoEngage ae;
         ae.configure(static_cast<float>(midi_cfg.wah_threshold), midi_cfg.wah_engage_ms,
                      midi_cfg.wah_release_ms,
@@ -3670,12 +3790,17 @@ int main(int argc, char** argv) {
             for (const auto& e : events) {
                 const uint8_t type = e.status & 0xF0;
                 const bool is_cc = (type == 0xB0);
-                if (is_cc) {
-                    // Prima di ogni altra cosa: il learn deve vedere anche i CC
-                    // che poi non corrispondono a nessuna azione mappata.
-                    g_midi_cc.store(e.cc, std::memory_order_relaxed);
-                    g_midi_value.store(e.value, std::memory_order_relaxed);
-                    g_midi_channel.store((e.status & 0x0F) + 1, std::memory_order_relaxed);
+                const bool is_pc = (type == 0xC0);
+                const int ev_channel = (e.status & 0x0F) + 1;  // canale MIDI 1-16
+                // Prima di ogni altro filtro, debounce compreso: il MIDI learn
+                // deve vedere ogni CC e ogni PC, anche quelli che non
+                // corrispondono a nessuna azione o che il debounce scarta. Un
+                // PC non ha valore: si riporta 127, come una pressione piena.
+                if (is_cc || is_pc) {
+                    g_midi_kind.store(is_pc ? 1 : 0, std::memory_order_relaxed);
+                    g_midi_num.store(e.cc, std::memory_order_relaxed);
+                    g_midi_value.store(is_pc ? 127 : e.value, std::memory_order_relaxed);
+                    g_midi_channel.store(ev_channel, std::memory_order_relaxed);
                     g_midi_seq.fetch_add(1, std::memory_order_relaxed);
                 }
                 bool is_expr = false;
@@ -3728,10 +3853,10 @@ int main(int argc, char** argv) {
                     }
                 }
 
-                if ((e.status & 0xF0) == 0xC0) {
+                if (is_pc) {
                     // Canali separati: i PC sul canale preset cambiano slot,
                     // quelli sul canale effetti comandano mod/drive/boost.
-                    const int ch = (e.status & 0x0F) + 1;  // canale MIDI 1-16
+                    const int ch = ev_channel;
                     // Debounce: la G-Board in Program mode manda lo stesso PC
                     // due volte (pressione + rilascio). Senza filtro ogni tasto
                     // farebbe on+off. Stessa finestra delle CC (150 ms).
@@ -3747,6 +3872,22 @@ int main(int argc, char** argv) {
                     last_pc_num = e.cc;
                     last_pc_at = pc_now;
                     if (pc_repeat) continue;
+                    // Il debounce sta PRIMA del trigger di proposito: il PC e'
+                    // una pressione, non un livello, e la seconda copia che la
+                    // G-Board manda ~10 ms dopo non deve riportare l'effetto
+                    // allo stato di partenza (on+off). midi_last e' gia' stato
+                    // aggiornato qui sopra, quindi il learn vede comunque
+                    // entrambe le copie e i PC non mappati.
+                    const int trig_action =
+                        namzero::match_trigger(midi_cfg, true, e.cc, ch);
+                    if (trig_action >= 0) {
+                        // Un trigger esplicito ha la precedenza sul percorso
+                        // preset/effetti legacy: chi scrive "triggers" sa
+                        // quale PC comanda cosa.
+                        run_action(trig_action, "PC" + std::to_string(e.cc) +
+                                                    " ch" + std::to_string(ch));
+                        continue;
+                    }
                     // Un Program Change copre tutti i 128 valori possibili
                     // (0-127): il numero e' l'indice dello slot. Prima ci si
                     // fermava a 7 perche' la G-Board ha otto tasti, ma la
@@ -3890,52 +4031,17 @@ int main(int argc, char** argv) {
                     continue;
                 }
 
-                const int action = cc_action[e.cc];
+                int action = cc_action[e.cc];
+                if (action < 0) {
+                    // Trigger esplicito ("triggers") di tipo CC: stesso
+                    // dispatch del percorso cc_action, ma con canale scelto.
+                    // Se un'azione ha un trigger, il suo vecchio cc non e' in
+                    // cc_action (vedi effective_action_cc), quindi non puo'
+                    // scattare due volte.
+                    action = namzero::match_trigger(midi_cfg, false, e.cc, ev_channel);
+                }
                 if (action < 0) continue;  // CC non mappato in midi.json
-
-                const auto act = static_cast<namzero::MidiAction>(action);
-                const char* name = namzero::midi_action_name(act);
-
-                if (act == namzero::MidiAction::kMod) {
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    // Il filter e' un altro slot: il mod cambia solo on/off,
-                    // senza sovrascrivere il tipo scelto dall'utente.
-                    cfg.mod_on = !cfg.mod_on;
-                    if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
-                    apply_leds();
-                    std::printf("  mod: %s (%s, CC%d)\n", cfg.mod_on ? "on" : "off",
-                                cfg.mod_type.c_str(), e.cc);
-                    std::fflush(stdout);
-                    continue;
-                }
-
-                // amp e ir possono non esistere nel preset corrente.
-                if (act == namzero::MidiAction::kAmp && !has_amp) {
-                    std::printf("  amp: non presente in questo preset (CC%d)\n", e.cc);
-                    std::fflush(stdout);
-                    continue;
-                }
-                const std::size_t idx = slot_index[action];
-                if (idx == kNoSlot) {
-                    std::printf("  %s: non presente in questo preset (CC%d)\n", name, e.cc);
-                    std::fflush(stdout);
-                    continue;
-                }
-
-                {
-                    std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    bool& flag = *slot_flag[action];
-                    flag = !flag;
-                    chain.set_enabled(idx, flag);
-                    apply_leds();
-                    if (act == namzero::MidiAction::kDrive) {
-                        std::printf("  drive: %s (CC%d, %s)\n", flag ? "on" : "off", e.cc,
-                                    cfg.drive_type.c_str());
-                    } else {
-                        std::printf("  %s: %s (CC%d)\n", name, flag ? "on" : "off", e.cc);
-                    }
-                    std::fflush(stdout);
-                }
+                run_action(action, "CC" + std::to_string(e.cc));
             }
 
             const float activation =

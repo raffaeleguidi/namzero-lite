@@ -43,6 +43,18 @@ inline const char* midi_action_name(MidiAction a) {
     }
 }
 
+// Un'azione comandata da un CC *oppure* da un Program Change (blocco
+// "triggers" di midi.json). Quando c'e', la sua regola prevale sul campo "cc"
+// della stessa azione, che resta per i file vecchi. channel 1-16 limita
+// l'evento a quel canale MIDI; 0 = qualunque canale (e' il default per i CC dei
+// file esistenti, che finora ignoravano il canale).
+struct MidiTrigger {
+    bool set = false;
+    bool is_pc = false;
+    int num = -1;
+    int channel = 0;
+};
+
 // Tutta la configurazione MIDI, uguale per ogni preset: sta in un file a parte
 // (midi.json) proprio perche' cambiarla non deve richiedere ne' un preset nuovo
 // ne' una ricompilazione.
@@ -74,6 +86,10 @@ struct MidiConfig {
     // Un CC per azione; -1 = nessun binding. Di default restano legati solo i
     // tre storici, cosi' senza file il comportamento non cambia.
     std::array<int, kMidiActionCount> slot_cc = {-1, -1, 20, 10, -1, -1, 11, -1};
+
+    // Trigger espliciti (blocco "triggers"): stessa azione, ma con tipo di
+    // messaggio e canale scelti. set=false = si usa solo slot_cc.
+    std::array<MidiTrigger, kMidiActionCount> triggers{};
 
     // CC che SELEZIONANO un tipo di modulazione (un tasto per effetto), indicizzati
     // come kModTypeNames. Il wah non c'e' piu' fra i tipi di mod: vive nel
@@ -159,6 +175,16 @@ struct GboardPcRoute {
 };
 
 GboardPcRoute route_gboard_pc(const MidiConfig& cfg, int pc);
+
+// CC che comanda davvero l'azione, oppure -1 se nessuno. Un trigger esplicito
+// vince su slot_cc; se il trigger e' un Program Change, l'azione non ha alcun
+// CC (la stessa azione non deve avere due comandi insieme).
+int effective_action_cc(const MidiConfig& cfg, MidiAction action);
+
+// Indice (0..kMidiActionCount-1) dell'azione comandata dal messaggio, o -1 se
+// nessun trigger corrisponde. is_pc distingue Program Change e CC; channel e'
+// il canale MIDI 1-16 dell'evento.
+int match_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel);
 
 // Solo la parte effetti legacy (mod_pc/drive_pc/boost_pc), ignorando i preset.
 // Si usa per il canale dedicato agli effetti, cosi' i due canali sono separati.

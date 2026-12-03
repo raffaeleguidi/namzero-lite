@@ -84,6 +84,40 @@ C = 30/43/42. Con questa mappa i tre banchi coprono tutti gli slot tranne `amp`,
 non è assegnato dall'XTONE (il CC 23 è libero per un controller esterno).
 
 
+### Comandare un'azione con un Program Change: `triggers`
+
+Il campo `cc` mappa un'azione su un Control Change. Non basta quando la
+pedaliera manda **Program Change** invece di CC: la G-Board, per esempio, in
+Program mode manda `PC 11` sul canale 9 e non un CC. Il blocco `triggers`
+permette di legare un'azione a un CC **o** a un PC, specificando il canale:
+
+```json
+"triggers": {
+  "delay": {"kind": "pc", "num": 11, "channel": 9},
+  "gate":  {"kind": "cc", "num": 20, "channel": 1}
+}
+```
+
+- azioni ammesse: `gate`, `comp`, `drive`, `mod`, `amp`, `ir`, `delay`, `reverb`;
+- `kind`: `"cc"` oppure `"pc"`;
+- `num`: 0..127 (il numero del CC o del Program Change);
+- `channel`: 1..16 (canale MIDI, quello che nei byte è `0xB0|ch-1` / `0xC0|ch-1`).
+
+`triggers` è **retrocompatibile**: se il blocco manca, valgono le regole di
+`cc` come prima. Se un'azione compare in `triggers`, quella regola prevale
+sulla sua voce in `cc`.
+
+Perché il canale è esplicito: due pedaliere diverse possono mandare lo stesso
+numero su canali diversi, e senza il canale una pressione sul canale sbagliato
+farebbe scattare l'azione. Con `kind: "cc"` il canale viene rispettato anche
+per i Control Change.
+
+**Come si compila senza indovinare**: Impostazioni → MIDI → il pulsante
+**Learn** accanto a ogni azione. Si preme Learn, si preme il tasto fisico, e la
+pagina scrive tipo, numero e canale dell'evento ricevuto (`PC 11 · ch 9`).
+Funziona sia con i CC sia con i PC perché il motore registra l'ultimo evento
+**prima** di qualsiasi filtro.
+
 ### XTONE: i tre gruppi (A verde, B blu, C rosso)
 
 L'XTONE cambia i CC che manda a seconda del gruppo selezionato:

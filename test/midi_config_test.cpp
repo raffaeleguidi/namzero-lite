@@ -56,6 +56,10 @@ int main() {
         CHECK(!c.gboard_pc_effects);
         CHECK(c.gboard_pc_effects_channel == 9);
         CHECK(c.gboard_pc_preset_channel == 1);
+        // Nessun trigger esplicito: senza blocco triggers valgono solo i CC.
+        for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
+            CHECK(!c.triggers[i].set);
+        }
     }
 
     // File completo: tutti gli slot mappati, parametri del pedale compresi.
@@ -354,6 +358,76 @@ int main() {
         CHECK(c.gboard_allow_cc_conflicts);
     }
 
+    // triggers: un'azione comandata da un PC sul canale della pedaliera (la
+    // G-Board manda PC 11 sul canale 9) oppure da un CC sul canale scelto.
+    // La regola in "triggers" prevale su "cc" della stessa azione.
+    {
+        const auto j = nlohmann::json::parse(R"({
+            "cc": { "delay": 11 },
+            "triggers": {
+                "delay": { "kind": "pc", "num": 11, "channel": 9 },
+                "gate":  { "kind": "cc", "num": 60, "channel": 1 }
+            }
+        })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        const auto di = static_cast<std::size_t>(namzero::MidiAction::kDelay);
+        const auto gi = static_cast<std::size_t>(namzero::MidiAction::kGate);
+        CHECK(c.triggers[di].set);
+        CHECK(c.triggers[di].is_pc);
+        CHECK(c.triggers[di].num == 11);
+        CHECK(c.triggers[di].channel == 9);
+        CHECK(c.triggers[gi].set);
+        CHECK(!c.triggers[gi].is_pc);
+        CHECK(c.triggers[gi].num == 60);
+        CHECK(c.triggers[gi].channel == 1);
+        // Il trigger prevale: il PC toglie il CC storico del delay, il CC del
+        // trigger sostituisce quello di "cc" per il gate.
+        CHECK(namzero::effective_action_cc(c, namzero::MidiAction::kDelay) == -1);
+        CHECK(namzero::effective_action_cc(c, namzero::MidiAction::kGate) == 60);
+        // match_trigger distingue tipo e canale.
+        CHECK(namzero::match_trigger(c, true, 11, 9) ==
+              static_cast<int>(namzero::MidiAction::kDelay));
+        CHECK(namzero::match_trigger(c, true, 11, 8) == -1);
+        CHECK(namzero::match_trigger(c, false, 11, 9) == -1);
+        CHECK(namzero::match_trigger(c, false, 60, 1) ==
+              static_cast<int>(namzero::MidiAction::kGate));
+        CHECK(namzero::match_trigger(c, false, 60, 2) == -1);
+    }
+
+    // channel assente per un trigger CC = qualunque canale, cosi' un CC puo'
+    // continuare a comportarsi come i file vecchi (che ignoravano il canale).
+    {
+        const auto j = nlohmann::json::parse(R"({
+            "cc": { "mod": -1, "drive": -1, "delay": -1 },
+            "triggers": { "reverb": { "kind": "cc", "num": 20 } }
+        })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        const auto ri = static_cast<std::size_t>(namzero::MidiAction::kReverb);
+        CHECK(c.triggers[ri].set);
+        CHECK(c.triggers[ri].channel == 0);
+        CHECK(namzero::match_trigger(c, false, 20, 1) ==
+              static_cast<int>(namzero::MidiAction::kReverb));
+        CHECK(namzero::match_trigger(c, false, 20, 16) ==
+              static_cast<int>(namzero::MidiAction::kReverb));
+    }
+
+    // Retrocompatibilita': un file senza "triggers" si comporta come prima.
+    {
+        const auto j = nlohmann::json::parse(R"({ "cc": { "delay": 12 } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        const auto di = static_cast<std::size_t>(namzero::MidiAction::kDelay);
+        CHECK(!c.triggers[di].set);
+        CHECK(namzero::effective_action_cc(c, namzero::MidiAction::kDelay) == 12);
+        CHECK(namzero::match_trigger(c, false, 12, 1) == -1);
+        CHECK(namzero::match_trigger(c, true, 12, 1) == -1);
+    }
+
     // Errori: un file sbagliato deve dirlo, non essere ignorato.
     CHECK(rejects(R"({ "cc": { "drieve": 12 } })"));                       // azione ignota
     CHECK(rejects(R"({ "cc": { "drive": 200 } })"));                       // fuori range
@@ -401,6 +475,48 @@ int main() {
     CHECK(rejects_with(R"({ "gboard": { "flash_ms": 5000 } })", "flash_ms"));
     CHECK(rejects_with(R"({ "gboard": { "preset_pc": "true" } })", "preset_pc"));
     CHECK(rejects_with(R"({ "gboard": { "pc_effects": 1 } })", "pc_effects"));
+
+    // triggers: tipo sconosciuto, numero/canale fuori range, azione ignota,
+    // oggetto malformato e doppio PC.
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "kind": "sysex",
+                                                       "num": 1, "channel": 9 } } })",
+                       "triggers.delay.kind"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "num": 11, "channel": 9 } } })",
+                       "triggers.delay.kind"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "kind": "pc", "num": 200,
+                                                       "channel": 9 } } })",
+                       "triggers.delay.num"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "kind": "pc", "num": "11",
+                                                       "channel": 9 } } })",
+                       "triggers.delay.num"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "kind": "pc", "num": 11,
+                                                       "channel": 0 } } })",
+                       "triggers.delay.channel"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": { "kind": "pc", "num": 11,
+                                                       "channel": 17 } } })",
+                       "triggers.delay.channel"));
+    CHECK(rejects_with(R"({ "triggers": { "volano": { "kind": "pc", "num": 1,
+                                                       "channel": 1 } } })",
+                       "azione sconosciuta"));
+    CHECK(rejects_with(R"({ "triggers": { "delay": "pc11" } })", "triggers.delay"));
+    CHECK(rejects_with(R"({ "triggers": [1] })", "triggers"));
+    // Lo stesso CC gia' usato dal drive di default: due azioni insieme.
+    CHECK(rejects_with(R"({ "triggers": { "gate": { "kind": "cc", "num": 20,
+                                                     "channel": 1 } } })",
+                       "stesso CC"));
+    CHECK(rejects_with(R"({ "triggers": {
+                            "delay":  { "kind": "pc", "num": 11, "channel": 9 },
+                            "reverb": { "kind": "pc", "num": 11, "channel": 9 } } })",
+                       "Program Change"));
+    // Lo stesso PC su canali diversi e' lecito: sono due comandi distinti.
+    {
+        const auto j = nlohmann::json::parse(R"({ "triggers": {
+            "delay":  { "kind": "pc", "num": 11, "channel": 9 },
+            "reverb": { "kind": "pc", "num": 11, "channel": 10 } } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+    }
 
     // Lettura da file: il wrapper deve riportare l'errore di parsing.
     {

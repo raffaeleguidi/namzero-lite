@@ -760,6 +760,11 @@ def midi_devices():
     }
 
 
+# Le azioni comandabili da MIDI: gli stessi nomi di namzero::MidiAction nel
+# motore. Servono a validare il blocco "triggers".
+_MIDI_ACTIONS = ("gate", "comp", "drive", "mod", "amp", "ir", "delay", "reverb")
+
+
 # I CC validi: -1 significa "nessun binding", il resto e' 0..127.
 def _cc_ok(v):
     return isinstance(v, int) and not isinstance(v, bool) and (v == -1 or 0 <= v <= 127)
@@ -868,6 +873,99 @@ def _validate_midi(data):
             if not isinstance(v, (int, float)) or isinstance(v, bool) or not -24 <= v <= 24:
                 _midi_error("boost.db deve stare fra -24 e 24")
         out["boost"] = b
+
+    if "expression" in data:
+        e = data["expression"]
+        if not isinstance(e, dict):
+            _midi_error("expression deve essere un oggetto")
+        ex = dict(e)
+        for key in ("min_raw", "max_raw"):
+            if key in ex:
+                v = ex[key]
+                if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 127:
+                    _midi_error("expression.%s deve essere fra 0 e 127" % key)
+        if "ccs" in ex:
+            v = ex["ccs"]
+            if not isinstance(v, list) or not v:
+                _midi_error("expression.ccs deve essere un elenco non vuoto")
+            for x in v:
+                if not _cc_ok(x) or x < 0:
+                    _midi_error("expression.ccs: valori fra 0 e 127")
+        if "invert" in ex and not isinstance(ex["invert"], bool):
+            _midi_error("expression.invert deve essere true o false")
+        out["expression"] = ex
+
+    if "wah_autoengage" in data:
+        w = data["wah_autoengage"]
+        if not isinstance(w, dict):
+            _midi_error("wah_autoengage deve essere un oggetto")
+        wa = dict(w)
+        for key in ("threshold", "release_threshold"):
+            if key in wa:
+                v = wa[key]
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= 1:
+                    _midi_error("wah_autoengage.%s deve stare fra 0 e 1" % key)
+                wa[key] = float(v)
+        for key in ("engage_ms", "release_ms"):
+            if key in wa:
+                v = wa[key]
+                if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 5000:
+                    _midi_error("wah_autoengage.%s deve stare fra 0 e 5000" % key)
+        if "invert" in wa and not isinstance(wa["invert"], bool):
+            _midi_error("wah_autoengage.invert deve essere true o false")
+        out["wah_autoengage"] = wa
+
+    if "looper" in data:
+        lp = data["looper"]
+        if not isinstance(lp, dict):
+            _midi_error("looper deve essere un oggetto")
+        lo = dict(lp)
+        for key in ("toggle", "stop", "clear"):
+            if key in lo and not _cc_ok(lo[key]):
+                _midi_error("looper.%s: CC fra -1 (disattivato) e 127" % key)
+        out["looper"] = lo
+
+    if "ble" in data:
+        b = data["ble"]
+        if not isinstance(b, dict):
+            _midi_error("ble deve essere un oggetto")
+        bl = dict(b)
+        if "socket" in bl:
+            v = bl["socket"]
+            if not isinstance(v, str) or not v.strip():
+                _midi_error("ble.socket non puo' essere vuoto")
+            if len(v) > 128:
+                _midi_error("ble.socket troppo lungo (max 128 caratteri)")
+            if any(ord(ch) < 32 for ch in v):
+                _midi_error("ble.socket con caratteri di controllo")
+            bl["socket"] = v.strip()
+        out["ble"] = bl
+
+    if "triggers" in data:
+        # Ogni azione puo' essere comandata da un CC o da un Program Change su
+        # un canale preciso: e' cosi' che una pedaliera che manda PC (e non CC)
+        # puo' comandare un effetto. Vedi docs/midi.md.
+        t = data["triggers"]
+        if not isinstance(t, dict):
+            _midi_error("triggers deve essere un oggetto")
+        trg = {}
+        for azione, regola in t.items():
+            if azione not in _MIDI_ACTIONS:
+                _midi_error("triggers: azione sconosciuta \"%s\" (ammesse: %s)"
+                            % (azione, ", ".join(_MIDI_ACTIONS)))
+            if not isinstance(regola, dict):
+                _midi_error("triggers.%s deve essere un oggetto" % azione)
+            kind = regola.get("kind")
+            if kind not in ("cc", "pc"):
+                _midi_error("triggers.%s.kind deve essere \"cc\" o \"pc\"" % azione)
+            num = regola.get("num")
+            if not isinstance(num, int) or isinstance(num, bool) or not 0 <= num <= 127:
+                _midi_error("triggers.%s.num deve essere fra 0 e 127" % azione)
+            ch = regola.get("channel")
+            if not _channel_ok(ch):
+                _midi_error("triggers.%s.channel deve essere fra 1 e 16" % azione)
+            trg[azione] = {"kind": kind, "num": num, "channel": ch}
+        out["triggers"] = trg
 
     if "gboard" in data:
         g = data["gboard"]

@@ -8,6 +8,9 @@ namespace {
 
 bool in_cc_range(int cc) { return cc >= 0 && cc <= 127; }
 
+// -1 = "nessun binding": e' il valore che questi array hanno di default.
+bool is_cc_or_disabled(int cc) { return cc == -1 || in_cc_range(cc); }
+
 // Legge un intero opzionale; false solo se il campo c'e' ed e' del tipo sbagliato.
 bool get_int(const nlohmann::json& j, const char* key, int& out, std::string& err) {
     if (!j.contains(key)) return true;
@@ -98,6 +101,26 @@ GboardPcRoute route_gboard_pc(const MidiConfig& cfg, int pc) {
     }
 
     return route_gboard_pc_effects(cfg, pc);
+}
+
+int effective_action_cc(const MidiConfig& cfg, MidiAction action) {
+    const std::size_t i = static_cast<std::size_t>(action);
+    if (i >= kMidiActionCount) return -1;
+    const MidiTrigger& t = cfg.triggers[i];
+    if (t.set) return t.is_pc ? -1 : t.num;
+    return cfg.slot_cc[i];
+}
+
+int match_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel) {
+    if (!in_cc_range(num)) return -1;
+    for (std::size_t i = 0; i < kMidiActionCount; ++i) {
+        const MidiTrigger& t = cfg.triggers[i];
+        if (!t.set || t.is_pc != is_pc || t.num != num) continue;
+        // channel 0 = qualunque canale: i CC dei file vecchi non lo guardavano.
+        if (t.channel != 0 && t.channel != channel) continue;
+        return static_cast<int>(i);
+    }
+    return -1;
 }
 
 bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& err) {
@@ -193,8 +216,12 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                 return false;
             }
             const int value = it.value().get<int>();
-            if (!in_cc_range(value)) {
-                err = "midi.json: il CC di \"" + it.key() + "\" deve stare fra 0 e 127";
+            // -1 = disattivato, ed e' il default compilato di questi array:
+            // va accettato, altrimenti il file non puo' esprimere lo stato che
+            // il motore usa gia' quando il blocco manca.
+            if (!is_cc_or_disabled(value)) {
+                err = "midi.json: il CC di \"" + it.key() +
+                      "\" deve stare fra 0 e 127, oppure -1 per disattivarlo";
                 return false;
             }
             cfg.mod_select_cc[static_cast<std::size_t>(idx)] = value;
@@ -219,8 +246,12 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                 return false;
             }
             const int value = it.value().get<int>();
-            if (!in_cc_range(value)) {
-                err = "midi.json: il CC di \"" + it.key() + "\" deve stare fra 0 e 127";
+            // -1 = disattivato, ed e' il default compilato di questi array:
+            // va accettato, altrimenti il file non puo' esprimere lo stato che
+            // il motore usa gia' quando il blocco manca.
+            if (!is_cc_or_disabled(value)) {
+                err = "midi.json: il CC di \"" + it.key() +
+                      "\" deve stare fra 0 e 127, oppure -1 per disattivarlo";
                 return false;
             }
             cfg.drive_select_cc[static_cast<std::size_t>(idx)] = value;
@@ -439,8 +470,12 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                 return false;
             }
             const int value = it.value().get<int>();
-            if (!in_cc_range(value)) {
-                err = "midi.json: il CC di \"" + it.key() + "\" deve stare fra 0 e 127";
+            // -1 = disattivato, ed e' il default compilato di questi array:
+            // va accettato, altrimenti il file non puo' esprimere lo stato che
+            // il motore usa gia' quando il blocco manca.
+            if (!is_cc_or_disabled(value)) {
+                err = "midi.json: il CC di \"" + it.key() +
+                      "\" deve stare fra 0 e 127, oppure -1 per disattivarlo";
                 return false;
             }
             cfg.delay_select_cc[static_cast<std::size_t>(idx)] = value;
@@ -492,6 +527,74 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
         }
     }
 
+    // "triggers": la stessa azione comandata da un CC *oppure* da un Program
+    // Change su un canale scelto. E' l'estensione che rende usabile una
+    // pedaliera che manda solo PC (es. G-Board: PC 11 sul canale 9). Blocco
+    // assente = comportamento invariato; se un'azione compare qui, la sua
+    // regola prevale su "cc" della stessa azione.
+    if (j.contains("triggers")) {
+        const auto& tr = j["triggers"];
+        if (!tr.is_object()) {
+            err = "midi.json: \"triggers\" deve essere un oggetto "
+                  "{azione: {kind, num, channel}}";
+            return false;
+        }
+        for (auto it = tr.begin(); it != tr.end(); ++it) {
+            const int idx = action_index(it.key());
+            if (idx < 0) {
+                err = "midi.json: triggers: azione sconosciuta \"" + it.key() +
+                      "\" (attese: gate, comp, drive, mod, amp, ir, delay, reverb)";
+                return false;
+            }
+            const auto& t = it.value();
+            if (!t.is_object()) {
+                err = "midi.json: triggers." + it.key() +
+                      " deve essere un oggetto {kind, num, channel}";
+                return false;
+            }
+            MidiTrigger trig;
+            trig.set = true;
+            if (!t.contains("kind") || !t["kind"].is_string()) {
+                err = "midi.json: triggers." + it.key() +
+                      ".kind deve essere \"cc\" o \"pc\"";
+                return false;
+            }
+            const std::string kind = t["kind"].get<std::string>();
+            if (kind != "cc" && kind != "pc") {
+                err = "midi.json: triggers." + it.key() + ".kind vale \"" + kind +
+                      "\" (atteso \"cc\" o \"pc\")";
+                return false;
+            }
+            trig.is_pc = (kind == "pc");
+            if (!t.contains("num") || !t["num"].is_number_integer()) {
+                err = "midi.json: triggers." + it.key() + ".num deve essere un intero";
+                return false;
+            }
+            trig.num = t["num"].get<int>();
+            if (!in_cc_range(trig.num)) {
+                err = "midi.json: triggers." + it.key() +
+                      ".num deve stare fra 0 e 127";
+                return false;
+            }
+            // Canale: se c'e' vale per CC e PC; assente = qualunque canale,
+            // cosi' un CC puo' continuare a comportarsi come prima.
+            if (t.contains("channel")) {
+                if (!t["channel"].is_number_integer()) {
+                    err = "midi.json: triggers." + it.key() +
+                          ".channel deve essere un intero";
+                    return false;
+                }
+                trig.channel = t["channel"].get<int>();
+                if (trig.channel < 1 || trig.channel > 16) {
+                    err = "midi.json: triggers." + it.key() +
+                          ".channel deve stare fra 1 e 16";
+                    return false;
+                }
+            }
+            cfg.triggers[static_cast<std::size_t>(idx)] = trig;
+        }
+    }
+
     // Vincoli che rendono il file usabile: un CC duplicato accenderebbe due
     // blocchi insieme, e l'espressione non puo' coincidere con un footswitch.
     if (cfg.expression_ccs.empty()) cfg.expression_ccs.push_back(cfg.expression_cc);
@@ -508,7 +611,8 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
         return false;
     };
     for (std::size_t i = 0; i < kMidiActionCount; ++i) {
-        const int cc = cfg.slot_cc[i];
+        // Il CC effettivo, non slot_cc: un trigger esplicito prevale su "cc".
+        const int cc = effective_action_cc(cfg, static_cast<MidiAction>(i));
         if (cc < 0) continue;
         if (!in_cc_range(cc)) {
             err = std::string("midi.json: CC fuori range per ") +
@@ -521,12 +625,29 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (std::size_t k = 0; k < i; ++k) {
-            if (cfg.slot_cc[k] == cc) {
+            if (effective_action_cc(cfg, static_cast<MidiAction>(k)) == cc) {
                 err = std::string("midi.json: ") + midi_action_name(static_cast<MidiAction>(k)) +
                       " e " + midi_action_name(static_cast<MidiAction>(i)) +
                       " hanno lo stesso CC";
                 return false;
             }
+        }
+    }
+
+    // Due trigger PC identici farebbero scattare due azioni insieme. I doppioni
+    // dei CC sono gia' coperti dal giro qui sopra (usa il CC effettivo).
+    for (std::size_t i = 0; i < kMidiActionCount; ++i) {
+        const MidiTrigger& ti = cfg.triggers[i];
+        if (!ti.set || !ti.is_pc) continue;
+        for (std::size_t k = 0; k < i; ++k) {
+            const MidiTrigger& tk = cfg.triggers[k];
+            if (!tk.set || !tk.is_pc || tk.num != ti.num) continue;
+            // Canale assente = qualunque canale: collide con tutto.
+            if (tk.channel != 0 && ti.channel != 0 && tk.channel != ti.channel) continue;
+            err = std::string("midi.json: ") + midi_action_name(static_cast<MidiAction>(k)) +
+                  " e " + midi_action_name(static_cast<MidiAction>(i)) +
+                  " hanno lo stesso Program Change " + std::to_string(ti.num);
+            return false;
         }
     }
 
@@ -539,7 +660,7 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (std::size_t k = 0; k < kMidiActionCount; ++k) {
-            if (cfg.slot_cc[k] == cc) {
+            if (effective_action_cc(cfg, static_cast<MidiAction>(k)) == cc) {
                 err = std::string("midi.json: mod_select \"") + kModTypeNames[i] +
                       "\" usa lo stesso CC di " + midi_action_name(static_cast<MidiAction>(k));
                 return false;
@@ -563,7 +684,7 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (std::size_t k = 0; k < kMidiActionCount; ++k) {
-            if (cfg.slot_cc[k] == cc) {
+            if (effective_action_cc(cfg, static_cast<MidiAction>(k)) == cc) {
                 err = std::string("midi.json: drive_select \"") + kDriveTypeNames[i] +
                       "\" usa lo stesso CC di " + midi_action_name(static_cast<MidiAction>(k));
                 return false;
@@ -594,7 +715,7 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (std::size_t k = 0; k < kMidiActionCount; ++k) {
-            if (cfg.slot_cc[k] == cc) {
+            if (effective_action_cc(cfg, static_cast<MidiAction>(k)) == cc) {
                 err = std::string("midi.json: delay_select \"") + kDelayModeNames[i] +
                       "\" usa lo stesso CC di " + midi_action_name(static_cast<MidiAction>(k));
                 return false;
@@ -637,7 +758,7 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
             return false;
         }
         for (std::size_t k = 0; k < kMidiActionCount; ++k) {
-            if (cfg.slot_cc[k] == cfg.boost_cc) {
+            if (effective_action_cc(cfg, static_cast<MidiAction>(k)) == cfg.boost_cc) {
                 err = std::string("midi.json: boost usa lo stesso CC di ") +
                       midi_action_name(static_cast<MidiAction>(k));
                 return false;
@@ -723,10 +844,10 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                 occupied.emplace_back(c, "expression.cc");
             }
             for (std::size_t i = 0; i < kMidiActionCount; ++i) {
-                if (cfg.slot_cc[i] >= 0) {
-                    occupied.emplace_back(cfg.slot_cc[i],
-                                          std::string("cc.") +
-                                              midi_action_name(static_cast<MidiAction>(i)));
+                const int cc = effective_action_cc(cfg, static_cast<MidiAction>(i));
+                if (cc >= 0) {
+                    occupied.emplace_back(cc, std::string("cc.") +
+                                                  midi_action_name(static_cast<MidiAction>(i)));
                 }
             }
             for (std::size_t i = 0; i < kModTypeCount; ++i) {
