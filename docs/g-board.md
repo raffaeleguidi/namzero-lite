@@ -37,6 +37,29 @@ percorso della tastiera (`switch_slot` + `current_slot`, `.last_slot`, re-exec
 ~0,5 s). Gli effetti restano sul canale `pc_effects_channel` (default 9), quindi
 i due usi convivono. I PC sono **one-shot**: nessun debounce.
 
+### Cosa manda davvero, e il debounce
+
+Misurato con un ascoltatore CoreMIDI indipendente sulla pedaliera collegata
+(firmware 1.06): i tasti mandano **solo Program Change 0-7 sul canale 9**, e
+**ogni pressione arriva 4 volte**, a pochi millisecondi di distanza. Non manda
+nessun CC in Program mode.
+
+Conseguenze pratiche:
+
+- il numero di un tasto è **0-7**, non 50-57: mappare un tasto su un CC 50 o su
+  un PC 11 significa non ricevere mai niente, e il sintomo è "il pedale non fa
+  nulla";
+- il debounce sui PC (150 ms) riduce le 4 copie a **una** commutazione:
+  verificato mandando 4 copie a 60 ms, il motore commuta una volta sola. Senza,
+  ogni pressione farebbe on+off e l'effetto sembrerebbe non rispondere;
+- le copie sono contate in `midi_diag` e stampate come `midi: PC N chM`, quindi
+  se un tasto non risponde si vede subito se il messaggio arriva.
+
+**Se la pedaliera smette del tutto di rispondere** (nessun evento, learn muto):
+con il firmware 1.06 è successo, ed è uno stato della pedaliera, non del
+software. Si risolve staccando e riattaccando l'USB. Il motore manda i LED solo
+ai cambi reali proprio per ridurre il rischio di mandarla in quello stato.
+
 ## Control/CC mode: CC 50-57 = effetti
 
 | Pulsante | CC | Funzione | LED (nota) | Config in `midi.json` |
