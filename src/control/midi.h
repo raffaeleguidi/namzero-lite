@@ -34,4 +34,10 @@ private:
     MidiParser parser_;
 };
 
+// Elenco dei device rawmidi visti da ALSA, in JSON (sources = porte di
+// ingresso, destinations = porte di uscita). Lo consuma la web UI
+// (Impostazioni > MIDI) per popolare l'elenco: senza, l'unico modo di sapere
+// come si chiama un pedale sarebbe leggere /proc/asound a mano.
+std::string list_midi_devices_json();
+
 }  // namespace namzero

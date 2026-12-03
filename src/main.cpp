@@ -331,6 +331,7 @@ void usage() {
         "Uso: namzero-lite [--preset file.json] | [opzioni]\n"
         "\n"
         "  -p, --preset <file>  carica un preset JSON (alternativo agli altri flag)\n"
+        "  --list-midi-devices  elenca le porte MIDI viste dal sistema (JSON)\n"
         "  --device <nome>      device audio (default da config/presets.json;\n"
         "                       su Linux un PCM ALSA tipo hw:XTONE, su macOS il\n"
         "                       nome del device o \"default\")\n"
@@ -1048,6 +1049,15 @@ void store_max(std::atomic<uint64_t>& target, uint64_t value) {
 static namzero::MidiConfig* g_midi = nullptr;
 static bool g_boost_on = false;
 
+// Ultimo CC ricevuto, per il "MIDI learn" della web UI: l'utente preme Learn,
+// muove un pedale, e la UI legge da qui numero e valore. Serve un contatore
+// monotono (seq) perche' due pressioni dello stesso CC devono essere
+// distinguibili: senza, la UI non saprebbe che e' arrivato un evento nuovo.
+static std::atomic<uint64_t> g_midi_seq{0};
+static std::atomic<int> g_midi_cc{-1};
+static std::atomic<int> g_midi_value{0};
+static std::atomic<int> g_midi_channel{0};
+
 namespace {
 
 #if defined(__APPLE__)
@@ -1080,6 +1090,17 @@ int main(int argc, char** argv) {
     // l'output resta nel buffer da 4 KB e il log sembra vuoto o in ritardo
     // proprio nel caso in cui serve (avvio che non arriva all'audio).
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
+
+    // Elenco dei device MIDI per la web UI. Vale su entrambe le piattaforme:
+    // i nomi cambiano da ALSA ("hw:XTONE") a CoreMIDI ("iCON G_Boar V1.03"),
+    // e sono l'unica cosa che l'utente deve saper scrivere in midi.json.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--list-midi-devices") == 0) {
+            std::printf("%s\n", namzero::list_midi_devices_json().c_str());
+            return 0;
+        }
+    }
+
 #if defined(__APPLE__)
     // Elenco dei device per la web UI. Su Linux la UI interroga `aplay -l`;
     // su macOS quel comando non esiste e comunque non direbbe quali device
@@ -2514,6 +2535,20 @@ int main(int argc, char** argv) {
                 t["confidence"] = 0.0;
             }
         }
+        // Ultimo CC ricevuto: la UI lo usa per il MIDI learn. Il campo e'
+        // assente finche' non arriva nulla, cosi' "nessun evento" si distingue
+        // da "evento con CC 0".
+        {
+            const uint64_t seq = g_midi_seq.load(std::memory_order_relaxed);
+            if (seq > 0) {
+                s["midi_last"] = {
+                    {"seq", seq},
+                    {"cc", g_midi_cc.load(std::memory_order_relaxed)},
+                    {"value", g_midi_value.load(std::memory_order_relaxed)},
+                    {"channel", g_midi_channel.load(std::memory_order_relaxed)},
+                };
+            }
+        }
         return s.dump();
     };
 
@@ -3635,6 +3670,14 @@ int main(int argc, char** argv) {
             for (const auto& e : events) {
                 const uint8_t type = e.status & 0xF0;
                 const bool is_cc = (type == 0xB0);
+                if (is_cc) {
+                    // Prima di ogni altra cosa: il learn deve vedere anche i CC
+                    // che poi non corrispondono a nessuna azione mappata.
+                    g_midi_cc.store(e.cc, std::memory_order_relaxed);
+                    g_midi_value.store(e.value, std::memory_order_relaxed);
+                    g_midi_channel.store((e.status & 0x0F) + 1, std::memory_order_relaxed);
+                    g_midi_seq.fetch_add(1, std::memory_order_relaxed);
+                }
                 bool is_expr = false;
                 if (is_cc) {
                     for (int c : midi_cfg.expression_ccs) {

@@ -113,7 +113,7 @@ Sempre sotto i 720 px:
 
 ## Impostazioni: tab
 
-`settings.html` divide i pannelli in **quattro tab**, con una tab bar
+`settings.html` divide i pannelli in **cinque tab**, con una tab bar
 orizzontale subito sotto l'header:
 
 - **Modelli & IR / TONE3000**: upload NAM, upload IR, liste dei file caricati e
@@ -126,6 +126,46 @@ orizzontale subito sotto l'header:
   risposta è `{"mode":"desktop"}`; se l'endpoint non risponde il tab resta
   visibile (non nascondere nulla per un errore è l'errore meno dannoso).
 - **Accordatore**: riferimento A4, transpose e riferimento effettivo.
+- **MIDI**: dispositivi visti dal sistema, mappatura dei CC, pedaliera.
+
+### Tab MIDI
+
+Tre sezioni, più il salvataggio:
+
+- **Dispositivi collegati**: ingressi e uscite elencati dal sistema, più le
+  caselle per scegliere quali ingressi aprire (`config.devices`) e un campo per
+  scrivere nomi a mano. L'elenco arriva dal **motore** (`--list-midi-devices`),
+  non da un comando di sistema: è l'unico che enumera le porte allo stesso modo
+  in cui poi le apre, quindi su Linux mostra `hw:XTONE` e su macOS
+  `iCON G_Boar V1.03`. La casella si segna anche quando il nome configurato è
+  solo un prefisso di quello elencato (`"iCON G_Boar"` → `"iCON G_Boar V1.03"`),
+  che è la stessa regola con cui il motore risolve il nome.
+- **Mappatura CC**: una riga per ogni azione (gate, comp, drive, mod, amp, ir,
+  delay, reverb) con il CC, −1 = disattivato; le selezioni di tipo per mod,
+  drive e delay; boost (CC e dB). Ogni CC ha un pulsante **Learn**.
+- **Pedaliera (G-Board)**: device, modo Program Change (preset/effetti), canali,
+  CC e note LED dei tasti.
+
+**MIDI learn** non è un'API a parte: quando si preme Learn la pagina ricorda il
+valore corrente di `midi_last.seq` da `GET /api/state` e interroga ogni 150 ms
+per al massimo 10 secondi; al primo evento con `seq` maggiore prende il numero
+di CC e lo scrive nel campo. `midi_last` contiene l'ultimo CC ricevuto dal
+motore **prima** di qualsiasi filtro, quindi si può imparare anche un CC che non
+è ancora assegnato a nulla. Il contatore `seq` esiste perché due pressioni dello
+stesso CC devono essere distinguibili: senza, la pagina non saprebbe che è
+arrivato un evento nuovo.
+
+La validazione avviene prima dell'invio (CC in {−1} ∪ [0,127], canali 1..16, dB
+−24..24): un valore fuori intervallo blocca il salvataggio con un messaggio sul
+campo, invece di essere scritto e poi ignorato dal motore. Anche il server
+rivalida e risponde 400, quindi la stessa protezione vale per un `curl`.
+
+Il salvataggio fonde il patch nel `midi.json` esistente, non lo sostituisce:
+quello che la pagina non mostra (`expression`, `wah_autoengage`, `looper`, `ble`)
+resta com'è. Prima di scrivere lascia un backup in `midi.json.bak`. Dopo il
+salvataggio chiede al motore un reload (re-exec): se il motore non risponde la
+config è comunque salvata e la pagina lo dice ("Salvato, ma il motore non ha
+ricaricato: …") invece di far credere che sia applicata.
 
 La tab bar è sticky e su mobile scorre in orizzontale (le voci non vanno a capo;
 la tab attiva viene portata in vista). Un solo pannello è visibile alla volta:
@@ -135,7 +175,7 @@ caricamento della pagina (un pannello nascosto non blocca nulla).
 
 L'ultima tab scelta è ricordata in `localStorage` (`namzero-settings-tab`) e si
 può aprire un pannello direttamente dal link: `#tab=models`, `#tab=audio`,
-`#tab=wifi`, `#tab=tuner`. Le tab hanno i ruoli ARIA (`tablist`/`tab`/
+`#tab=wifi`, `#tab=tuner`, `#tab=midi`. Le tab hanno i ruoli ARIA (`tablist`/`tab`/
 `tabpanel`) e si cambiano anche con le frecce sinistra/destra quando hanno il
 focus.
 

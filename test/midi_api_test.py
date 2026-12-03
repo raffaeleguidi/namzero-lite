@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Test della parte server della configurazione MIDI (senza motore).
+
+Copre le due cose che si rompono in silenzio:
+  1. la validazione: un CC fuori range o un canale a 17 devono essere rifiutati
+     con un messaggio chiaro, non accettati e poi ignorati dal motore;
+  2. il salvataggio: il patch della UI viene FUSO nel midi.json esistente, non
+     lo sostituisce, e un backup del file precedente resta disponibile.
+
+Non serve un motore in esecuzione: le funzioni si importano dal server e il
+percorso della config e' puntato a una directory temporanea.
+
+Uso:  python3 test/midi_api_test.py [-v]
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+QUI = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(QUI)
+SERVER = os.path.join(REPO, "web", "server.py")
+
+falliti = []
+verifiche = 0
+
+
+def check(nome, condizione, dettaglio=""):
+    global verifiche
+    verifiche += 1
+    if condizione:
+        print("  ok   %s" % nome)
+    else:
+        print("  FAIL %s %s" % (nome, dettaglio))
+        falliti.append(nome)
+
+
+def carica_server(root):
+    """Importa web/server.py con la config puntata su `root`."""
+    os.environ["NAMZERO_ROOT"] = root
+    os.environ["NAMZERO_CTL_SOCKET"] = os.path.join(root, "nessun-motore.sock")
+    spec = importlib.util.spec_from_file_location("nz_server", SERVER)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def main():
+    root = tempfile.mkdtemp(prefix="namzero-midi-test-")
+    try:
+        os.makedirs(os.path.join(root, "config"))
+        copia = os.path.join(root, "config", "midi.json")
+        shutil.copy(os.path.join(REPO, "config", "midi.json"), copia)
+
+        m = carica_server(root)
+
+        print("validazione")
+        # (dati, deve_passare, etichetta)
+        casi = [
+            ({"cc": {"drive": 20}}, True, "CC valido"),
+            ({"cc": {"drive": -1}}, True, "CC -1 = disattivato"),
+            ({"cc": {"drive": 128}}, False, "CC 128 fuori range"),
+            ({"cc": {"drive": 200}}, False, "CC 200 fuori range"),
+            ({"cc": {"drive": "20"}}, False, "CC come stringa"),
+            ({"cc": {"drive": True}}, False, "CC booleano"),
+            ({"boost": {"cc": 44, "db": 30}}, False, "boost.db fuori range"),
+            ({"boost": {"cc": 44, "db": -24}}, True, "boost.db al minimo"),
+            ({"gboard": {"pc_effects_channel": 16}}, True, "canale 16"),
+            ({"gboard": {"pc_effects_channel": 17}}, False, "canale 17"),
+            ({"gboard": {"pc_effects_channel": 0}}, False, "canale 0"),
+            ({"gboard": {"preset_pc": "si"}}, False, "booleano come stringa"),
+            ({"switches": "boh"}, False, "switches non valido"),
+            ({"switches": "edge"}, True, "switches edge"),
+            ({"devices": ["iCON G_Boar"]}, True, "nome con spazi (macOS)"),
+            ({"devices": ["a\x01b"]}, False, "carattere di controllo"),
+            ({"devices": "hw:XTONE"}, False, "devices non e' una lista"),
+            ({"expression_ccs": []}, False, "expression_ccs vuoto"),
+            ({"expression_ccs": [7, 4, 1]}, True, "expression_ccs valido"),
+            ({"wah_threshold": 1.5}, False, "wah_threshold fuori range"),
+            ({"enabled": "no"}, False, "enabled non booleano"),
+            ({}, True, "patch vuoto"),
+        ]
+        for dati, deve_passare, etichetta in casi:
+            try:
+                m._validate_midi(dati)
+                passato = True
+                motivo = ""
+            except ValueError as exc:
+                passato = False
+                motivo = str(exc)
+            check("%-32s (%s)" % (etichetta, "accettato" if deve_passare else "rifiutato"),
+                  passato == deve_passare,
+                  "" if passato == deve_passare else "-> %s" % (motivo or "accettato"))
+
+        print("\nsalvataggio")
+        prima = m.midi_config()
+        check("config iniziale letta", bool(prima.get("gboard")), str(prima)[:60])
+
+        patch = m._validate_midi({"devices": ["iCON G_Boar"],
+                                  "gboard": {"device": "iCON G_Boar"}})
+        salvata = m._write_midi(patch)
+
+        check("devices aggiornati", salvata["devices"] == ["iCON G_Boar"],
+              str(salvata.get("devices")))
+        check("gboard.device aggiornato", salvata["gboard"]["device"] == "iCON G_Boar",
+              str(salvata["gboard"].get("device")))
+        # Il punto del merge: le chiavi che la UI non manda devono restare.
+        check("boost.cc non toccato", salvata["boost"]["cc"] == prima["boost"]["cc"])
+        check("cc.drive non toccato", salvata["cc"]["drive"] == prima["cc"]["drive"])
+        check("gboard.mod_cc non toccato",
+              salvata["gboard"]["mod_cc"] == prima["gboard"]["mod_cc"])
+        check("backup del file precedente creato", os.path.exists(copia + ".bak"))
+
+        # Rilettura da disco: quello che il motore trovera' al prossimo avvio.
+        with open(copia) as fh:
+            su_disco = json.load(fh)
+        check("salvato su disco", su_disco["gboard"]["device"] == "iCON G_Boar")
+        check("file leggibile come JSON valido", isinstance(su_disco, dict))
+
+        print("\n%s: %d verifiche, %d fallite" %
+              ("FALLITO" if falliti else "PASSATO", verifiche, len(falliti)))
+        return 1 if falliti else 0
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

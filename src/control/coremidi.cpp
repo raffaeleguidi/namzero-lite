@@ -69,6 +69,26 @@ MIDIEndpointRef find_endpoint(bool sources, const std::string& want, std::string
 
 }  // namespace
 
+// ── elenco device ─────────────────────────────────────────────────────────
+
+std::string list_midi_devices_json() {
+    auto raccogli = [](bool sources) {
+        const ItemCount n = sources ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
+        std::string out = "[";
+        for (ItemCount i = 0; i < n; ++i) {
+            MIDIEndpointRef ep = sources ? MIDIGetSource(i) : MIDIGetDestination(i);
+            if (ep == 0) continue;
+            const std::string name = endpoint_name(ep);
+            if (name.empty()) continue;
+            if (out.size() > 1) out += ",";
+            out += "\"" + name + "\"";
+        }
+        out += "]";
+        return out;
+    };
+    return "{\"sources\":" + raccogli(true) + ",\"destinations\":" + raccogli(false) + "}";
+}
+
 // ── ingresso ──────────────────────────────────────────────────────────────
 
 MidiInput::~MidiInput() { close(); }

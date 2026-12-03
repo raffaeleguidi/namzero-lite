@@ -71,4 +71,9 @@ private:
     MIDIEndpointRef dest_ = 0;
 };
 
+// Elenco dei device MIDI visti dal sistema, in JSON. Lo consuma la web UI
+// (Impostazioni > MIDI): qui il nome E' l'identificativo con cui si apre il
+// device, quindi e' l'unica lista che serve compilare a mano.
+std::string list_midi_devices_json();
+
 }  // namespace namzero

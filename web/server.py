@@ -720,6 +720,260 @@ def parse_aplay_l(text):
     return devices
 
 
+MIDI_CFG = (os.environ.get("NAMZERO_MIDI_CONFIG")
+            or os.path.join(ROOT, "config/midi.json"))
+
+
+def midi_devices():
+    """Porte MIDI viste dal sistema, chieste al motore.
+
+    Il motore e' l'unico che sa enumerarle allo stesso modo in cui poi le apre:
+    su Linux con i hint di ALSA (hw:XTONE, hw:V106), su macOS con CoreMIDI
+    (iCON G_Boar V1.03). Enumerarle qui con un comando di sistema diverso
+    vorrebbe dire mostrare nomi che poi non si aprono.
+    """
+    vuoto = {"sources": [], "destinations": [], "error": ""}
+    engine = os.path.join(APP, "namzero-lite")
+    if not os.access(engine, os.X_OK):
+        vuoto["error"] = "motore non trovato: %s" % engine
+        return vuoto
+    try:
+        proc = subprocess.run([engine, "--list-midi-devices"],
+                              capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        vuoto["error"] = str(exc)
+        return vuoto
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0 or not out:
+        vuoto["error"] = ((proc.stderr or "").strip()
+                          or "elenco delle porte MIDI non disponibile")
+        return vuoto
+    try:
+        data = json.loads(out)
+    except ValueError as exc:
+        vuoto["error"] = "risposta non leggibile dal motore: %s" % exc
+        return vuoto
+    return {
+        "sources": [x for x in data.get("sources", []) if isinstance(x, str)],
+        "destinations": [x for x in data.get("destinations", []) if isinstance(x, str)],
+        "error": "",
+    }
+
+
+# I CC validi: -1 significa "nessun binding", il resto e' 0..127.
+def _cc_ok(v):
+    return isinstance(v, int) and not isinstance(v, bool) and (v == -1 or 0 <= v <= 127)
+
+
+def _channel_ok(v):
+    return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 16
+
+
+def _midi_error(msg):
+    raise ValueError(msg)
+
+
+def _validate_midi(data):
+    """Valida il blocco MIDI e restituisce una copia normalizzata.
+
+    Si accettano solo i campi che il motore legge davvero: un refuso nella UI
+    (o in un file importato) deve dare un errore chiaro qui invece di essere
+    ignorato in silenzio al prossimo riavvio del motore.
+    """
+    if not isinstance(data, dict):
+        _midi_error("config MIDI non valida")
+    out = {}
+
+    if "enabled" in data:
+        if not isinstance(data["enabled"], bool):
+            _midi_error("enabled deve essere true o false")
+        out["enabled"] = data["enabled"]
+
+    if "devices" in data:
+        devs = data["devices"]
+        if not isinstance(devs, list) or not all(isinstance(d, str) for d in devs):
+            _midi_error("devices deve essere un elenco di nomi")
+        if len(devs) > 8:
+            _midi_error("troppi device: massimo 8")
+        for d in devs:
+            if len(d) > 128:
+                _midi_error("nome di device troppo lungo (max 128 caratteri)")
+            if any(ord(ch) < 32 for ch in d):
+                _midi_error("nome di device con caratteri di controllo")
+        out["devices"] = [d.strip() for d in devs if d.strip()]
+
+    if "switches" in data:
+        if data["switches"] not in ("any", "edge"):
+            _midi_error("switches deve essere \"any\" o \"edge\"")
+        out["switches"] = data["switches"]
+
+    if "expression_ccs" in data:
+        v = data["expression_ccs"]
+        if not isinstance(v, list) or not v:
+            _midi_error("expression_ccs deve essere un elenco non vuoto")
+        for x in v:
+            if not _cc_ok(x) or x < 0:
+                _midi_error("expression_ccs: valori fra 0 e 127")
+        out["expression_ccs"] = v
+
+    for key in ("expression_min_raw", "expression_max_raw"):
+        if key in data:
+            v = data[key]
+            if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 127:
+                _midi_error("%s deve essere fra 0 e 127" % key)
+            out[key] = v
+
+    if "expression_invert" in data:
+        if not isinstance(data["expression_invert"], bool):
+            _midi_error("expression_invert deve essere true o false")
+        out["expression_invert"] = data["expression_invert"]
+
+    for key, lo, hi in (("wah_threshold", 0.0, 1.0),
+                        ("wah_release_threshold", 0.0, 1.0)):
+        if key in data:
+            v = data[key]
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+                _midi_error("%s deve stare fra %s e %s" % (key, lo, hi))
+            out[key] = float(v)
+    for key in ("wah_engage_ms", "wah_release_ms"):
+        if key in data:
+            v = data[key]
+            if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 5000:
+                _midi_error("%s deve stare fra 0 e 5000" % key)
+            out[key] = v
+    if "wah_invert" in data:
+        if not isinstance(data["wah_invert"], bool):
+            _midi_error("wah_invert deve essere true o false")
+        out["wah_invert"] = data["wah_invert"]
+
+    for blocco in ("cc", "mod_select", "drive_select", "delay_select"):
+        if blocco not in data:
+            continue
+        v = data[blocco]
+        if not isinstance(v, dict):
+            _midi_error("%s deve essere un oggetto" % blocco)
+        for k, cc in v.items():
+            if not _cc_ok(cc):
+                _midi_error("%s.%s: CC fra -1 (disattivato) e 127" % (blocco, k))
+        out[blocco] = v
+
+    if "boost" in data:
+        b = data["boost"]
+        if not isinstance(b, dict):
+            _midi_error("boost deve essere un oggetto")
+        if "cc" in b and not _cc_ok(b["cc"]):
+            _midi_error("boost.cc fra -1 e 127")
+        if "db" in b:
+            v = b["db"]
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not -24 <= v <= 24:
+                _midi_error("boost.db deve stare fra -24 e 24")
+        out["boost"] = b
+
+    if "gboard" in data:
+        g = data["gboard"]
+        if not isinstance(g, dict):
+            _midi_error("gboard deve essere un oggetto")
+        gb = dict(g)
+        if "device" in gb:
+            if not isinstance(gb["device"], str) or len(gb["device"]) > 128:
+                _midi_error("gboard.device non valido")
+            if any(ord(ch) < 32 for ch in gb["device"]):
+                _midi_error("gboard.device con caratteri di controllo")
+        for key in ("boost_cc",):
+            if key in gb and not _cc_ok(gb[key]):
+                _midi_error("gboard.%s fra -1 e 127" % key)
+        for key in ("mod_cc", "drive_cc"):
+            if key in gb:
+                v = gb[key]
+                if not isinstance(v, list) or not all(_cc_ok(x) for x in v):
+                    _midi_error("gboard.%s: elenco di CC fra -1 e 127" % key)
+        for key in ("boost_led",):
+            if key in gb:
+                v = gb[key]
+                if not isinstance(v, int) or isinstance(v, bool) or not -1 <= v <= 127:
+                    _midi_error("gboard.%s: nota fra -1 e 127" % key)
+        for key in ("mod_led", "drive_led"):
+            if key in gb:
+                v = gb[key]
+                if not isinstance(v, list) or not all(
+                        isinstance(x, int) and not isinstance(x, bool) and -1 <= x <= 127
+                        for x in v):
+                    _midi_error("gboard.%s: note fra -1 e 127" % key)
+        for key in ("preset_pc", "pc_effects"):
+            if key in gb and not isinstance(gb[key], bool):
+                _midi_error("gboard.%s deve essere true o false" % key)
+        for key in ("pc_effects_channel", "pc_preset_channel"):
+            if key in gb and not _channel_ok(gb[key]):
+                _midi_error("gboard.%s fra 1 e 16" % key)
+        out["gboard"] = gb
+
+    return out
+
+
+def midi_config():
+    """Contenuto di midi.json, o un oggetto vuoto se il file manca."""
+    try:
+        with open(MIDI_CFG) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_midi(patch):
+    """Fonde il patch nella config esistente e salva in modo atomico.
+
+    Si fonde e non si sostituisce: la UI puo' mandare solo le sezioni che ha
+    toccato senza cancellare il resto del file (cheservirebbe a chi edita a
+    mano altre chiavi).
+    """
+    raw = midi_config()
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(raw.get(k), dict):
+            raw[k] = {**raw[k], **v}
+        else:
+            raw[k] = v
+    tmp = MIDI_CFG + ".tmp"
+    try:
+        parent = os.path.dirname(MIDI_CFG)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        if os.path.exists(MIDI_CFG):
+            _backup_file(MIDI_CFG)
+            mode = os.stat(MIDI_CFG).st_mode & 0o777
+        else:
+            mode = 0o644
+        with open(tmp, "w") as f:
+            json.dump(raw, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, mode)
+        os.replace(tmp, MIDI_CFG)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise ValueError("salvataggio midi.json: %s" % exc)
+    return raw
+
+
+def _midi_reload():
+    """Chiede al motore di rileggere midi.json (re-exec, stesso PID).
+
+    A differenza dell'audio non si aspetta una conferma: il motore riparte e
+    riapre le porte MIDI, e non c'e' un campo che lo distingua in modo
+    affidabile come boot_id per l'audio. Si riporta solo se il comando e'
+    arrivato.
+    """
+    try:
+        ctl({"cmd": "reload"})
+    except Exception as exc:
+        return {"reloaded": False,
+                "warning": "motore non raggiungibile (%s): config salvata, "
+                           "sara' applicata al prossimo avvio" % exc}
+    return {"reloaded": True}
+
+
 def audio_devices_macos():
     """Elenco device chiesto al motore: su macOS non c'e' `aplay -l`.
 
@@ -1174,6 +1428,14 @@ a{color:#4fd1c5}
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
+        if path == "/api/midi":
+            try:
+                self._json({"ok": True,
+                            "devices": midi_devices(),
+                            "config": midi_config()})
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+            return
         if path == "/api/mode":
             self._json({"mode": detect_mode()})
             return
@@ -1407,6 +1669,23 @@ a{color:#4fd1c5}
                 result = _audio_reload(cfg)
                 self._json({"ok": True, "audio": cfg, "rate": AUDIO_RATE,
                             **result})
+                return
+            if self.path.split("?", 1)[0] == "/api/midi":
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    self._json({"error": "JSON non valido"}, 400)
+                    return
+                patch = data.get("config", data)
+                try:
+                    patch = _validate_midi(patch)
+                    _write_midi(patch)
+                except ValueError as exc:
+                    self._json({"error": str(exc)}, 400)
+                    return
+                result = _midi_reload()
+                self._json({"ok": True, "saved": True,
+                            "config": midi_config(), **result})
                 return
             if self.path.startswith("/api/save"):
                 self._json(ctl({"cmd": "save"}))

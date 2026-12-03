@@ -1,11 +1,61 @@
 #include "control/midi.h"
 
+#include <cstdlib>
 #include <ctime>
 
 #include <cerrno>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace namzero {
+
+std::string list_midi_devices_json() {
+    // snd_device_name_hint enumera i dispositivi ALSA per interfaccia: con
+    // "rawmidi" si ottengono le porte MIDI, e il hint IOID dice se la porta e'
+    // di ingresso o di uscita ("Input"/"Output"). Un pedale USB compare
+    // tipicamente come due voci (una per verso) sullo stesso CARD/DEV.
+    std::vector<std::string> sources;
+    std::vector<std::string> destinations;
+
+    void** hints = nullptr;
+    if (snd_device_name_hint(-1, "rawmidi", &hints) == 0 && hints != nullptr) {
+        for (void** h = hints; *h != nullptr; ++h) {
+            char* name = snd_device_name_get_hint(*h, "NAME");
+            char* ioid = snd_device_name_get_hint(*h, "IOID");
+            if (name != nullptr) {
+                const std::string n(name);
+                // Le voci "null"/"default" non sono porte reali.
+                const bool reale = n != "null" && n != "default" && !n.empty();
+                if (reale) {
+                    if (ioid == nullptr) {
+                        // Senza IOID la porta fa entrambi i versi.
+                        sources.push_back(n);
+                        destinations.push_back(n);
+                    } else if (std::strcmp(ioid, "Input") == 0) {
+                        sources.push_back(n);
+                    } else if (std::strcmp(ioid, "Output") == 0) {
+                        destinations.push_back(n);
+                    }
+                }
+            }
+            if (name != nullptr) free(name);
+            if (ioid != nullptr) free(ioid);
+        }
+        snd_device_name_free_hint(hints);
+    }
+
+    auto array = [](const std::vector<std::string>& v) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            if (i > 0) out += ",";
+            out += "\"" + v[i] + "\"";
+        }
+        out += "]";
+        return out;
+    };
+    return "{\"sources\":" + array(sources) + ",\"destinations\":" + array(destinations) + "}";
+}
 
 MidiInput::~MidiInput() { close(); }
 

@@ -180,3 +180,12 @@ add_test(NAME midi_socket COMMAND midi_socket_test)
 add_executable(midi_config_test test/midi_config_test.cpp src/control/midi_config.cpp)
 target_include_directories(midi_config_test PRIVATE src third_party)
 add_test(NAME midi_config COMMAND midi_config_test)
+
+# API di configurazione MIDI lato server (web/server.py): validazione dei CC e
+# fusione del patch nel midi.json. Non serve il motore: si importano le
+# funzioni e la config e' puntata a una directory temporanea.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME midi_api
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/midi_api_test.py)
+endif()
