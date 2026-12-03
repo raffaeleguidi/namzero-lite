@@ -431,8 +431,14 @@ function fillAudioDevices(devices, current) {
     if (!d || typeof d !== "object") return;
     const base = d.label || [d.id, d.name].filter(Boolean).join(" — ") || d.pcm;
     if (!base) return;
-    add(d.pcm, base + " — hw");
-    add(d.plughw, base + " — plughw (conversione)");
+    if (d.native) {
+      // Su macOS il device si apre con il suo nome: le varianti hw/plughw
+      // sono un fatto di ALSA e mostrarliele qui sarebbe solo rumore.
+      add(d.pcm, base);
+    } else {
+      add(d.pcm, base + " — hw");
+      add(d.plughw, base + " — plughw (conversione)");
+    }
   });
   // Un device configurato a mano (es. hw:CARD=XTONE,DEV=0) resta selezionabile
   // anche se non compare nell'elenco di `aplay -l`.

@@ -133,6 +133,21 @@ preset è il prossimo passo.
 
 Dettaglio e milestone in [PLAN.md](PLAN.md).
 
+## Installazione (macOS)
+
+Stessa applicazione, stesso motore, stessa web UI: cambiano solo audio
+(CoreAudio) e MIDI (CoreMIDI). Un `.app`, nessun `sudo`, nessun servizio.
+
+```sh
+./scripts/build-mac.sh      # compila, esegue i test, crea dist/namzero-lite.app
+./scripts/install-mac.sh    # copia in /Applications e prepara il venv (PyObjC)
+```
+
+Al primo avvio macOS chiede il permesso **microfono** (serve: è l'ingresso
+della chitarra) e, siccome il bundle è firmato ad-hoc, va aperto con click
+destro → Apri. Dettagli, architettura del backend e verifiche fatte in
+[docs/macos.md](docs/macos.md).
+
 ## Installazione (.deb)
 
 Un solo pacchetto per **Raspberry Pi (arm64)** e **desktop Linux (amd64)**:

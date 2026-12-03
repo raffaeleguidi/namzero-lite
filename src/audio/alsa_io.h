@@ -6,22 +6,10 @@
 #include <cstdint>
 #include <string>
 
+#include "audio/audio_config.h"
 #include "audio/audio_defaults.h"
 
 namespace namzero {
-
-struct AudioConfig {
-    std::string device = "hw:XTONE";
-    unsigned rate = kAudioRate;
-    unsigned period_frames = 64;
-    unsigned periods = 3;
-    // Canale di cattura (0 = L, 1 = R) che il chiamante usa come ingresso.
-    // AlsaDuplex apre comunque 2 canali: la selezione avviene nel loop audio.
-    unsigned input = 0;
-    // Uscita (0 = stereo L/R, 1 = mono sul canale 1, 2 = mono sul canale 2).
-    // Il mix mono (L+R)/2 viene fatto dal chiamante nel loop di playback.
-    unsigned output = 0;
-};
 
 // Full-duplex I/O su un'unica scheda ALSA.
 // Formato fisso: S32_LE interleaved, 2 canali. La conversione float<->int32

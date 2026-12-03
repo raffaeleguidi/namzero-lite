@@ -9,6 +9,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "control/socket_util.h"
+
 namespace namzero {
 
 namespace {
@@ -31,7 +33,7 @@ bool ControlSocket::listen(const std::string& path, std::string& err) {
     }
     std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
 
-    fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    fd_ = socket_util::listen_socket();
     if (fd_ < 0) {
         err = std::string("socket: ") + std::strerror(errno);
         return false;
@@ -113,7 +115,7 @@ void ControlSocket::poll(std::vector<CtlLine>& lines, int idle_ms) {
     // il re-exec si accavallano. Accettarne una sola per poll riempirebbe il
     // backlog (64) e farebbe sembrare il motore irraggiungibile.
     for (;;) {
-        const int cfd = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        const int cfd = socket_util::accept_client(fd_);
         if (cfd < 0) {
             if (errno == EINTR) continue;
             break;  // EAGAIN/EWOULDBLOCK: non c'e' altro, oppure errore

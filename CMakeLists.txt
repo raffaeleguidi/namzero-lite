@@ -11,30 +11,54 @@ endif()
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
-find_package(ALSA REQUIRED)
 find_package(Threads REQUIRED)
+
+# Backend della piattaforma. L'interfaccia audio e il MIDI sono gli unici due
+# pezzi che devono cambiare da un sistema all'altro; il resto del motore e'
+# identico. Su macOS i framework sono di sistema (niente da installare), su
+# Linux serve libasound.
+if(APPLE)
+  set(NAMZERO_AUDIO_SOURCES src/audio/coreaudio_io.cpp)
+  set(NAMZERO_MIDI_SOURCES src/control/coremidi.cpp)
+  find_library(COREAUDIO_FRAMEWORK CoreAudio REQUIRED)
+  find_library(AUDIOTOOLBOX_FRAMEWORK AudioToolbox REQUIRED)
+  find_library(COREMIDI_FRAMEWORK CoreMIDI REQUIRED)
+  find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+  set(NAMZERO_PLATFORM_LIBS
+    ${COREAUDIO_FRAMEWORK} ${AUDIOTOOLBOX_FRAMEWORK}
+    ${COREMIDI_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
+  set(NAMZERO_AUDIO_INCLUDES "")
+  # Apple clang non accetta -flto=1, solo -flto.
+  set(NAMZERO_LTO_FLAG "-flto")
+else()
+  find_package(ALSA REQUIRED)
+  set(NAMZERO_AUDIO_SOURCES src/audio/alsa_io.cpp)
+  set(NAMZERO_MIDI_SOURCES src/control/midi.cpp src/control/midi_output.cpp)
+  set(NAMZERO_PLATFORM_LIBS ${ALSA_LIBRARIES})
+  set(NAMZERO_AUDIO_INCLUDES ${ALSA_INCLUDE_DIRS})
+  set(NAMZERO_LTO_FLAG "-flto=1")
+endif()
 
 set(NAM_DIR "" CACHE PATH "Checkout di NeuralAmpModelerCore (abilita lo slot amp)")
 
 add_executable(namzero-lite
   src/main.cpp
-  src/audio/alsa_io.cpp
+  ${NAMZERO_AUDIO_SOURCES}
+  ${NAMZERO_MIDI_SOURCES}
   src/audio/rt.cpp
   src/dsp/chain.cpp
   src/dsp/ir_slot.cpp
   src/dsp/partitioned_convolver.cpp
   src/dsp/wav.cpp
   src/dsp/nam_slot.cpp
-  src/control/midi.cpp
   src/control/midi_config.cpp
   src/control/control_socket.cpp
-  src/control/midi_output.cpp
   src/control/midi_socket.cpp
   src/control/presets_config.cpp
 )
 
-target_include_directories(namzero-lite PRIVATE src third_party ${ALSA_INCLUDE_DIRS})
-target_link_libraries(namzero-lite PRIVATE ${ALSA_LIBRARIES} Threads::Threads)
+target_include_directories(namzero-lite PRIVATE src third_party ${NAMZERO_AUDIO_INCLUDES})
+target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads)
 
 if(NAM_DIR)
   file(GLOB NAM_CORE_SOURCES "${NAM_DIR}/NAM/*.cpp" "${NAM_DIR}/NAM/*/*.cpp")
@@ -49,23 +73,37 @@ if(NAM_DIR)
   # Percorso veloce dedicato ai modelli A2 (a2_fast.cpp): senza questa define
   # i modelli A2 passano dal WaveNet generico e costano ~6x di piu'.
   target_compile_definitions(nam_core PRIVATE NAM_ENABLE_A2_FAST)
-  target_compile_options(nam_core PRIVATE -Ofast -flto=1)
-  target_link_options(nam_core PRIVATE -flto=1)
-  # I parser del core si registrano con inizializzatori statici: in una libreria
-  # statica gli oggetti non referenziati non vengono estratti e il registro
-  # resterebbe vuoto ("No config parser registered"). Serve il whole-archive.
-  target_link_libraries(namzero-lite PRIVATE
-    -Wl,--whole-archive nam_core -Wl,--no-whole-archive)
-  target_link_options(namzero-lite PRIVATE -flto=1)
+  target_compile_options(nam_core PRIVATE -Ofast ${NAMZERO_LTO_FLAG})
+  target_link_options(nam_core PRIVATE ${NAMZERO_LTO_FLAG})
+  # I parser del core si registrano con inizializzatori statici: in una
+  # libreria statica gli oggetti non referenziati non vengono estratti e il
+  # registro resterebbe vuoto ("No config parser registered"). Serve tenere
+  # tutto: --whole-archive con GNU ld, -force_load con il linker Mach-O.
+  if(APPLE)
+    # Il link per percorso non basta: serve anche il link come target, che e'
+    # quello che propaga gli include PUBBLICI di nam_core (Eigen, nlohmann)
+    # a nam_slot.cpp.
+    target_link_libraries(namzero-lite PRIVATE nam_core)
+    target_link_libraries(namzero-lite PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  else()
+    target_link_libraries(namzero-lite PRIVATE
+      -Wl,--whole-archive nam_core -Wl,--no-whole-archive)
+  endif()
+  target_link_options(namzero-lite PRIVATE ${NAMZERO_LTO_FLAG})
   target_compile_definitions(namzero-lite PRIVATE NAMZERO_HAVE_NAM=1)
   target_include_directories(namzero-lite PRIVATE "${NAM_DIR}")
   # Solo lo slot amp parla C++20 (Eigen + core NAM).
   set_source_files_properties(src/dsp/nam_slot.cpp PROPERTIES CXX_STANDARD 20)
   add_executable(bench_nam_slot test/bench_nam_slot.cpp src/dsp/nam_slot.cpp)
   target_include_directories(bench_nam_slot PRIVATE src "${NAM_DIR}")
-  target_link_libraries(bench_nam_slot PRIVATE
-    -Wl,--whole-archive nam_core -Wl,--no-whole-archive Threads::Threads)
-  target_link_options(bench_nam_slot PRIVATE -flto=1)
+  if(APPLE)
+    target_link_libraries(bench_nam_slot PRIVATE nam_core Threads::Threads)
+    target_link_libraries(bench_nam_slot PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  else()
+    target_link_libraries(bench_nam_slot PRIVATE
+      -Wl,--whole-archive nam_core -Wl,--no-whole-archive Threads::Threads)
+  endif()
+  target_link_options(bench_nam_slot PRIVATE ${NAMZERO_LTO_FLAG})
   target_compile_definitions(bench_nam_slot PRIVATE NAMZERO_HAVE_NAM=1)
   target_compile_features(bench_nam_slot PRIVATE cxx_std_20)
   message(STATUS "NAM abilitato da ${NAM_DIR}")

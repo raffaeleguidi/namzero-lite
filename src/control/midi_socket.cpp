@@ -8,6 +8,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "control/socket_util.h"
+
 namespace namzero {
 
 MidiSocket::~MidiSocket() { close(); }
@@ -23,7 +25,7 @@ bool MidiSocket::listen(const std::string& path, std::string& err) {
     }
     std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
 
-    fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    fd_ = socket_util::listen_socket();
     if (fd_ < 0) {
         err = std::string("socket: ") + std::strerror(errno);
         return false;
@@ -75,9 +77,10 @@ void MidiSocket::poll(std::vector<MidiEvent>& out) {
     if (fd_ < 0) return;
 
     if (client_ < 0) {
-        // accept4: su Linux il socket accettato NON eredita O_NONBLOCK. Con
-        // accept() il primo recv resterebbe bloccato e fermerebbe il thread MIDI.
-        client_ = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        // Il socket accettato deve essere non bloccante (altrimenti il primo
+        // recv ferma il thread MIDI) e cloexec: la differenza fra accept4 e
+        // accept+fcntl sta in socket_util.h.
+        client_ = socket_util::accept_client(fd_);
         if (client_ < 0) return;  // EAGAIN: nessuno si e' connesso
         parser_.reset();
     }

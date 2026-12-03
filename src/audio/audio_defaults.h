@@ -65,7 +65,12 @@ inline std::vector<std::string> audio_device_candidates(const std::string& confi
     };
     add(configured);
     add("default");
+#if !defined(__APPLE__)
+    // "hw:XTONE" e' un nome ALSA: su macOS non esiste e tentarlo significa
+    // solo una riga d'errore in piu' nel log. Il device predefinito di
+    // sistema ("default") e' l'equivalente giusto.
     add("hw:XTONE");
+#endif
     return out;
 }
 

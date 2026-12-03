@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Costruisce namzero-lite.app per macOS: motore, web UI, preset, modelli, IR.
+#
+# Non compila per altre piattaforme e non tocca il pacchetto .deb: e' il
+# corrispettivo di scripts/build-deb.sh per il Mac.
+#
+# Uso:
+#   ./scripts/build-mac.sh              # build + test + bundle
+#   ./scripts/build-mac.sh --no-test    # salta ctest
+#
+# Il venv con PyObjC NON viene creato qui: un venv contiene percorsi assoluti
+# e non sopravvive al trasferimento del bundle. Lo crea scripts/install-mac.sh
+# (o il primo avvio) nella home dell'utente.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO"
+
+RUN_TESTS=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-test) RUN_TESTS=0 ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "opzione sconosciuta: $arg" >&2; exit 2 ;;
+  esac
+done
+
+[ "$(uname -s)" = "Darwin" ] || { echo "questo script e' per macOS" >&2; exit 1; }
+
+VERSION="$(cat VERSION 2>/dev/null || echo 0.0.0)"
+APP="dist/namzero-lite.app"
+CONTENTS="$APP/Contents"
+RES="$CONTENTS/Resources"
+APPDIR="$RES/app"
+
+echo "== namzero-lite $VERSION per macOS ($(uname -m))"
+
+# ── core NAM ──────────────────────────────────────────────────────────────
+# Il core non e' nel repo (50 MB, licenza a parte). Si cerca in .nam/ come fa
+# build-deb.sh; senza, lo slot amp non esiste e il resto funziona lo stesso.
+NAM_ARG=()
+if [ -d .nam ]; then
+  NAM_ARG=(-DNAM_DIR="$REPO/.nam")
+  echo "   core NAM: $REPO/.nam"
+else
+  echo "   ATTENZIONE: .nam assente, build SENZA slot amp"
+fi
+
+# ── motore ────────────────────────────────────────────────────────────────
+BUILD=build-mac
+echo "== compilo ($BUILD)"
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release "${NAM_ARG[@]}" >/dev/null
+cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)" | grep -Ev '^\[[0-9]+/[0-9]+\] (Building|Linking)' || true
+
+if [ "$RUN_TESTS" = 1 ]; then
+  echo "== test"
+  ctest --test-dir "$BUILD" --output-on-failure | tail -4
+fi
+
+# ── bundle ────────────────────────────────────────────────────────────────
+echo "== assemblo il bundle"
+rm -rf "$APP"
+mkdir -p "$APPDIR" "$CONTENTS/MacOS" "$RES"
+
+install -m 0755 "$BUILD/namzero-lite" "$APPDIR/namzero-lite"
+
+# web UI e launcher condiviso: gli stessi file del pacchetto Debian
+cp -R web "$APPDIR/web"
+install -m 0644 packaging/launcher/namzero-lite-gui.py "$APPDIR/namzero-lite-gui.py"
+install -m 0644 packaging/macos/namzero-lite-mac.py "$APPDIR/namzero-lite-mac.py"
+
+# config, preset, modelli, IR: la factory che il launcher copia nella home
+cp -R config "$APPDIR/config"
+# Attenzione ai nomi: il launcher cerca i modelli in models/ e le IR di
+# fabbrica in irs-factory/ (irs/ e' la directory dei dati per-utente, e nel
+# pacchetto sta nella home). Metterle in irs/ qui vorrebbe dire non copiarle
+# mai e ritrovarsi con lo slot IR spento al primo avvio.
+mkdir -p "$APPDIR/models" "$APPDIR/irs-factory"
+if compgen -G "models/*.nam" >/dev/null; then cp models/*.nam "$APPDIR/models/"; fi
+if compgen -G "irs/*.wav" >/dev/null; then cp irs/*.wav "$APPDIR/irs-factory/"; fi
+printf '%s\n' "$VERSION" > "$APPDIR/VERSION"
+
+# Il preset di fabbrica arriva dal repo, dove il device e' "hw:XTONE" perche'
+# il target e' il Pi. Su macOS quel nome non esiste: un primo avvio con
+# "default" evita un tentativo fallito e una riga d'errore nel log. Chi ha
+# gia' una config per-utente non viene toccato (il launcher non sovrascrive).
+python3 - "$APPDIR/config/presets.json" <<'PYFIX'
+import json, sys
+path = sys.argv[1]
+with open(path) as fh:
+    cfg = json.load(fh)
+audio = cfg.setdefault("audio", {})
+audio["device"] = "default"
+with open(path, "w") as fh:
+    json.dump(cfg, fh, indent=2)
+    fh.write("\n")
+PYFIX
+
+# Il motore apre config/ relativa alla cwd, e il launcher ci mette la root
+# dati per-utente: qui serve solo che la factory esista nel bundle.
+
+# ── eseguibile del bundle ─────────────────────────────────────────────────
+cat > "$CONTENTS/MacOS/namzero-lite" <<'LAUNCH'
+#!/bin/sh
+# Avvia il front-end con l'interprete del venv (PyObjC non e' nel sistema).
+set -eu
+SELF="$0"
+while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+MACOS_DIR="$(cd "$(dirname "$SELF")" && pwd)"
+APP_DIR="$(cd "$MACOS_DIR/../Resources/app" && pwd)"
+VENV="${NAMZERO_VENV:-$HOME/Library/Application Support/namzero-lite/venv}"
+
+if [ ! -x "$VENV/bin/python3" ]; then
+  # Primo avvio senza installazione: si crea il venv. Puo' richiedere rete.
+  osascript -e 'display notification "Preparo l'"'"'ambiente Python (una volta sola)..." with title "namzero-lite"' >/dev/null 2>&1 || true
+  if ! NAMZERO_VENV="$VENV" "$APP_DIR/namzero-lite-venv.sh" create; then
+    osascript -e 'display dialog "namzero-lite: non riesco a preparare l'"'"'ambiente Python.\nEsegui scripts/install-mac.sh dal repo." buttons {"OK"} default button 1 with icon caution' >/dev/null 2>&1 || true
+    exit 1
+  fi
+fi
+
+exec "$VENV/bin/python3" "$APP_DIR/namzero-lite-mac.py" "$@"
+LAUNCH
+chmod 0755 "$CONTENTS/MacOS/namzero-lite"
+
+# script di creazione del venv, dentro il bundle (usato dal primo avvio)
+install -m 0755 scripts/macos-venv.sh "$APPDIR/namzero-lite-venv.sh"
+
+for f in "$APPDIR/namzero-lite-mac.py" "$APPDIR/namzero-lite-gui.py" "$APPDIR/web/server.py"; do
+  [ -f "$f" ] || { echo "manca $f nel bundle" >&2; exit 1; }
+done
+
+# ── Info.plist ────────────────────────────────────────────────────────────
+cat > "$CONTENTS/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>namzero-lite</string>
+  <key>CFBundleDisplayName</key><string>namzero-lite</string>
+  <key>CFBundleIdentifier</key><string>net.namzero.lite</string>
+  <key>CFBundleExecutable</key><string>namzero-lite</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>${VERSION}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>namzero-lite legge la chitarra dall'interfaccia audio per elaborarla in tempo reale.</string>
+</dict>
+</plist>
+PLIST
+
+# ── firma ad-hoc ──────────────────────────────────────────────────────────
+# Non e' una firma di sviluppatore: serve solo a far accettare il bundle a
+# macOS su una macchina che lo ha costruito. Per distribuirlo ad altri serve
+# un certificato Apple (e la notarizzazione).
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
+    && echo "   firmato ad-hoc" \
+    || echo "   ATTENZIONE: firma ad-hoc non riuscita (il bundle si apre lo stesso)"
+fi
+
+echo
+echo "pronto: $REPO/$APP"
+echo "   contenuto: $(du -sh "$APPDIR" | cut -f1) in $APPDIR"
+echo "   installa con: ./scripts/install-mac.sh"

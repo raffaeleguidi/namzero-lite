@@ -125,20 +125,43 @@ if _root_err:
 # pygobject non c'e' nulla da fare, e un traceback non dice all'utente cosa
 # installare. ValueError arriva da require_version quando il typelib esiste ma
 # nella versione sbagliata (es. solo webkit2gtk-4.0).
-try:
-    import gi
+GLib = Gtk = WebKit2 = None
 
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("WebKit2", "4.1")
-    from gi.repository import GLib, Gtk, WebKit2
-except (ImportError, ValueError) as exc:  # pragma: no cover - dipende dal sistema
-    print(
-        "namzero-lite-gui: manca GTK3/WebKit2GTK per Python 3 (%s).\n"
-        "Installare: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1"
-        % exc,
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
+
+def require_gtk() -> None:
+    """Importa GTK/WebKitGTK alla prima finestra, non all'import del modulo.
+
+    Motivo concreto: la logica di avvio (config, dati, processi figli) e' la
+    stessa su ogni piattaforma, e il launcher macOS la riusa importando questo
+    file. Un `import gi` in testa lo renderebbe impossibile, perche' su macOS
+    GTK non c'e' e questo modulo uscirebbe prima di definire qualsiasi cosa.
+    """
+    global GLib, Gtk, WebKit2
+    if Gtk is not None:
+        return
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("WebKit2", "4.1")
+        from gi.repository import GLib as _GLib
+        from gi.repository import Gtk as _Gtk
+        from gi.repository import WebKit2 as _WebKit2
+    except (ImportError, ValueError) as exc:  # pragma: no cover - dipende dal sistema
+        print(
+            "namzero-lite-gui: manca GTK3/WebKit2GTK per Python 3 (%s).\n"
+            "Installare: sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1"
+            % exc,
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    GLib, Gtk, WebKit2 = _GLib, _Gtk, _WebKit2
+
+
+# Valori di GLib.SOURCE_*: sono letteralmente True/False, ma scriverli qui
+# permette ai callback di funzionare anche senza GTK (front-end macOS).
+SOURCE_CONTINUE = True
+SOURCE_REMOVE = False
 
 
 # ── directory XDG ──────────────────────────────────────────────────────────
@@ -659,7 +682,14 @@ class Launcher:
             % (preferred, min(preferred + PORT_SCAN, 65535))
         )
 
-    def run(self) -> None:
+    def prepare(self) -> bool:
+        """Config, dati e figli: tutto cio' che non dipende dalla finestra.
+
+        Separato da run() perche' il launcher macOS usa esattamente questa
+        parte e sostituisce solo il ciclo grafico. Ritorna False se non c'e'
+        niente da mostrare (porta occupata): l'errore e' gia' stato caricato
+        nella vista.
+        """
         os.makedirs(state_dir(), exist_ok=True)
         self._note("avvio: porta %d, log %s" % (self.port, self.log_path))
 
@@ -695,8 +725,6 @@ class Launcher:
                 "backup dei preset in %s/backups" % (refreshed, self.data)
             )
 
-        self._build_window()
-        self.window.show_all()
         # Gli handler vanno installati prima del primo figlio: un SIGTERM in
         # mezzo all'avvio deve comunque chiudere quello che e' gia' partito.
         self._install_signal_handlers()
@@ -706,13 +734,11 @@ class Launcher:
         port_err = self._choose_port()
         if port_err:
             self._note("ERRORE: " + port_err)
-            self.view.load_html(
+            self._load_html(
                 error_html(self.port, self.log_path, port_err,
-                           "non avviato", False),
-                "file:///",
+                           "non avviato", False)
             )
-            Gtk.main()
-            return
+            return False
 
         if not self.web_external:
             self._start_web()
@@ -728,9 +754,44 @@ class Launcher:
             self._start_engine()
 
         self._wait_deadline = time.monotonic() + WAIT_TIMEOUT_S
-        GLib.timeout_add(POLL_MS, self._poll_ready)
-        Gtk.main()
+        return True
+
+    def run(self) -> None:
+        """Ciclo grafico GTK: finestra, avvio, polling."""
+        require_gtk()
+        self._build_window()
+        self.window.show_all()
+        if not self.prepare():
+            self._main_loop()
+            return
+        self._schedule(POLL_MS, self._poll_ready)
+        self._main_loop()
         self._note("uscita")
+
+    # ── pezzi che il front-end macOS sostituisce ──────────────────────────
+    # Il ciclo grafico e' l'unica cosa che cambia davvero fra GTK e WKWebView:
+    # tutto il resto (figli, attese, chiusura) resta in questa classe.
+
+    def _main_loop(self) -> None:
+        Gtk.main()
+
+    def _schedule(self, ms: int, callback):
+        return GLib.timeout_add(ms, callback)
+
+    def _quit_main_loop(self) -> None:
+        Gtk.main_quit()
+
+    def _close_window(self) -> None:
+        if self.window is not None:
+            self.window.destroy()
+        else:
+            self._begin_shutdown()
+
+    def _load_html(self, html: str) -> None:
+        self.view.load_html(html, "file:///")
+
+    def _load_url(self, url: str) -> None:
+        self.view.load_uri(url)
 
     def _build_window(self) -> None:
         window = Gtk.Window()
@@ -874,7 +935,7 @@ class Launcher:
 
     def _poll_ready(self) -> bool:
         if self._shutting_down:
-            return GLib.SOURCE_REMOVE
+            return SOURCE_REMOVE
         if (
             self.web is not None
             and self.web.poll() is not None
@@ -883,7 +944,7 @@ class Launcher:
             # Uscito prima di ascoltare: aspettare i 10 s non aggiungerebbe
             # nulla, il log dice gia' perche'.
             self._show_error("il web server \u00e8 uscito subito dopo l'avvio")
-            return GLib.SOURCE_REMOVE
+            return SOURCE_REMOVE
         # Motore uscito: NON e' la modalita' offline (in quel caso il motore
         # resta vivo di proposito). Un motore morto rende la UI inutile, quindi
         # va detto subito invece di caricare una pagina di controlli che non
@@ -896,17 +957,17 @@ class Launcher:
                 "funzionare senza di lui: i controlli resterebbero muti.\n\n"
                 "Ultime righe del log:\n%s" % (code, tail)
             )
-            return GLib.SOURCE_REMOVE
+            return SOURCE_REMOVE
         if port_is_open(self.port):
-            self.view.load_uri(self.url)
+            self._load_url(self.url)
             self._note("web UI pronta su %s" % self.url)
-            return GLib.SOURCE_REMOVE
+            return SOURCE_REMOVE
         if time.monotonic() >= self._wait_deadline:
             self._show_error(
                 "la web UI non ha risposto entro %d s" % int(WAIT_TIMEOUT_S)
             )
-            return GLib.SOURCE_REMOVE
-        return GLib.SOURCE_CONTINUE
+            return SOURCE_REMOVE
+        return SOURCE_CONTINUE
 
     def _show_error(self, detail: str) -> None:
         self._note("ERRORE: " + detail)
@@ -920,15 +981,14 @@ class Launcher:
                     "uscito con codice %s (possibile modalit\u00e0 offline: "
                     "controlla il device audio)" % code
                 )
-        self.view.load_html(
+        self._load_html(
             error_html(
                 self.port,
                 self.log_path,
                 detail,
                 engine_state,
                 self.web_external,
-            ),
-            "file:///",
+            )
         )
 
     # ── segnali e chiusura ────────────────────────────────────────────────
@@ -943,11 +1003,8 @@ class Launcher:
 
     def _on_unix_signal(self) -> bool:
         self._note("segnale ricevuto: chiudo")
-        if self.window is not None:
-            self.window.destroy()  # destroy -> _begin_shutdown
-        else:
-            self._begin_shutdown()
-        return GLib.SOURCE_CONTINUE
+        self._close_window()  # destroy -> _begin_shutdown
+        return SOURCE_CONTINUE
 
     def _on_destroy(self, *_args) -> None:
         self._begin_shutdown()
@@ -965,18 +1022,18 @@ class Launcher:
                     pass
         self._shutdown_deadline = time.monotonic() + TERM_TIMEOUT_S
         if not self._children:
-            Gtk.main_quit()
+            self._quit_main_loop()
             return
-        GLib.timeout_add(100, self._poll_shutdown)
+        self._schedule(100, self._poll_shutdown)
 
     def _poll_shutdown(self) -> bool:
         alive = [p for p in self._children if p.poll() is None]
         if not alive:
-            Gtk.main_quit()
-            return GLib.SOURCE_REMOVE
+            self._quit_main_loop()
+            return SOURCE_REMOVE
         now = time.monotonic()
         if now < self._shutdown_deadline:
-            return GLib.SOURCE_CONTINUE
+            return SOURCE_CONTINUE
         if not self._force_killed:
             # SIGTERM ignorato (o motore bloccato su un device audio che non
             # risponde): dopo 3 s si passa a SIGKILL, altrimenti il lock
@@ -988,10 +1045,10 @@ class Launcher:
                     pass
             self._force_killed = True
             self._shutdown_deadline = now + KILL_TIMEOUT_S
-            return GLib.SOURCE_CONTINUE
+            return SOURCE_CONTINUE
         # Nemmeno SIGKILL ha liberato i figli in tempo: non si resta appesi.
-        Gtk.main_quit()
-        return GLib.SOURCE_REMOVE
+        self._quit_main_loop()
+        return SOURCE_REMOVE
 
     def force_kill(self) -> None:
         """Uscita di emergenza (es. Ctrl-C durante l'avvio, loop non ancora su)."""
@@ -1091,6 +1148,7 @@ def main(argv=None) -> int:
 
     # prgname prima della finestra: da qui GTK ricava il WM_CLASS, che deve
     # combaciare con StartupWMClass del file .desktop e col nome dell'icona.
+    require_gtk()
     GLib.set_prgname("namzero-lite")
     GLib.set_application_name("namzero-lite")
 

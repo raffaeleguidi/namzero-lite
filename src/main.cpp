@@ -1,4 +1,3 @@
-#include <alsa/asoundlib.h>
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -21,12 +20,23 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <sys/file.h>
 #include <termios.h>
 #include <unistd.h>
 
+// Il motore parla con una sola interfaccia audio: cambia il backend sotto,
+// non il codice che lo usa.
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+
+#include "audio/coreaudio_io.h"
+#else
+#include <alsa/asoundlib.h>
+
 #include "audio/alsa_io.h"
+#endif
 #include "audio/rt.h"
 #include "dsp/chain.h"
 #include "dsp/comp_slot.h"
@@ -41,14 +51,22 @@
 #include "dsp/meter.h"
 #include "dsp/reverb_slot.h"
 #include "dsp/tuner.h"
+// MIDI: rawmidi su Linux, CoreMIDI su macOS. Le classi hanno lo stesso
+// nome e la stessa interfaccia, quindi chi le usa non cambia.
+#if defined(__APPLE__)
+#include "control/coremidi.h"
+#else
 #include "control/midi.h"
+#endif
 #include "control/midi_config.h"
 #include "control/delay_modes.h"
 #include "control/drive_types.h"
 #include "control/mod_types.h"
 #include "control/presets_config.h"
 #include "control/control_socket.h"
+#if !defined(__APPLE__)
 #include "control/midi_output.h"
+#endif
 #include "control/midi_socket.h"
 #include "control/switch_debounce.h"
 #include "control/wah_autoengage.h"
@@ -313,7 +331,9 @@ void usage() {
         "Uso: namzero-lite [--preset file.json] | [opzioni]\n"
         "\n"
         "  -p, --preset <file>  carica un preset JSON (alternativo agli altri flag)\n"
-        "  --device <hw:ID>     PCM ALSA (default da config/presets.json, poi hw:XTONE)\n"
+        "  --device <nome>      device audio (default da config/presets.json;\n"
+        "                       su Linux un PCM ALSA tipo hw:XTONE, su macOS il\n"
+        "                       nome del device o \"default\")\n"
         "  --rate <hz>          legacy: il motore usa sempre 48000 Hz\n"
         "  --buffer <frame>     frame per periodo (default 64)\n"
         "  --periods <n>        periodi nel buffer (default 3)\n"
@@ -1029,12 +1049,48 @@ static namzero::MidiConfig* g_midi = nullptr;
 static bool g_boost_on = false;
 
 namespace {
+
+#if defined(__APPLE__)
+
+// Backend audio della piattaforma. Su macOS il device chiama il motore, su
+// Linux e' il motore a chiamare il device: la differenza resta dentro la
+// classe, il loop qui sotto non la vede.
+using AudioEngine = namzero::CoreAudioDuplex;
+
+// Gli errori dei backend sono errno negativi, come snd_pcm_*: stessa
+// convenzione, testo diverso.
+const char* audio_error_text(int n) { return std::strerror(n < 0 ? -n : n); }
+
+#else
+
+using AudioEngine = namzero::AlsaDuplex;
+
+const char* audio_error_text(int n) { return snd_strerror(n); }
+
 // Silenzia gli errori ALSA (es. card MIDI assente a ogni retry): non devono
 // riempire il journal/SD quando un device e' scollegato.
 void quiet_alsa(const char*, int, const char*, int, const char*, ...) {}
+
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Riga per riga anche quando stdout e' un file o un journal: senza questo
+    // l'output resta nel buffer da 4 KB e il log sembra vuoto o in ritardo
+    // proprio nel caso in cui serve (avvio che non arriva all'audio).
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#if defined(__APPLE__)
+    // Elenco dei device per la web UI. Su Linux la UI interroga `aplay -l`;
+    // su macOS quel comando non esiste e comunque non direbbe quali device
+    // possono fare duplex, che e' l'unica cosa che conta qui.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--list-audio-devices") == 0) {
+            std::printf("%s\n", namzero::list_devices_json().c_str());
+            return 0;
+        }
+    }
+#endif
     // Il motore non funziona da root, e non e' una limitazione da aggirare:
     // da root la HOME e' /root, quindi la config letta non e' quella
     // dell'utente (l'engine apre "config/presets.json" relativo alla cwd), i
@@ -1068,7 +1124,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+#if !defined(__APPLE__)
     snd_lib_error_set_handler(quiet_alsa);
+#endif
     Config cfg;
     MidiCli midi_cli;
     std::string preset_path;
@@ -1845,7 +1903,7 @@ int main(int argc, char** argv) {
     acfg.input = cfg.input_channel;
     acfg.output = cfg.output_channel;
 
-    namzero::AlsaDuplex io;
+    AudioEngine io;
     // Fallback: device configurato -> "default" -> "hw:XTONE". Un device
     // sbagliato non deve zittire la chitarra: si prova il successivo, con log
     // esplicito. Se NESSUNO si apre il motore resta vivo in modalita' offline
@@ -2062,7 +2120,7 @@ int main(int argc, char** argv) {
     std::printf("latenza elaborazione: %zu campioni (%.2f ms) — nessun ritardo "
                 "aggiunto dalla catena\n", latency, latency_ms);
     if (io.online()) {
-        std::printf("latenza totale: %.2f ms (buffer ALSA %u frame, %.2f ms, + %.2f ms di catena)\n",
+        std::printf("latenza totale: %.2f ms (buffer %u frame, %.2f ms, + %.2f ms di catena)\n",
                     buf_ms + latency_ms, io.buffer_frames(), buf_ms, latency_ms);
     }
     std::printf("tasti: g gate | c comp | o overdrive | k modello drive | p modo delay | + - volume amp\n"
@@ -2123,7 +2181,7 @@ int main(int argc, char** argv) {
                      "possibile underrun iniziale\n");
     }
 
-    if (!namzero::rt::install(err)) {
+    if (!namzero::rt::install(err, io.period_frames(), io.rate())) {
         // Non e' un errore fatale: senza priorita' FIFO si suona lo stesso, ma
         // con buffer piccoli gli xrun diventano probabili. Il rimedio va detto,
         // altrimenti sembra che il programma sia rotto.
@@ -3890,7 +3948,7 @@ int main(int argc, char** argv) {
                 stats.xruns.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
-            std::fprintf(stderr, "read: %s\n", snd_strerror(static_cast<int>(n)));
+            std::fprintf(stderr, "read: %s\n", audio_error_text(static_cast<int>(n)));
             break;
         }
         if (static_cast<std::size_t>(n) != frames) continue;
@@ -3954,7 +4012,7 @@ int main(int argc, char** argv) {
                 stats.xruns.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
-            std::fprintf(stderr, "write: %s\n", snd_strerror(static_cast<int>(w)));
+            std::fprintf(stderr, "write: %s\n", audio_error_text(static_cast<int>(w)));
             break;
         }
 
@@ -3978,14 +4036,25 @@ int main(int argc, char** argv) {
             io.close();
             char* args[] = {argv[0], const_cast<char*>("-p"), const_cast<char*>(file.c_str()),
                             nullptr};
+            // Si esegue il percorso VERO dell'eseguibile, non argv[0]: con
+            // un path relativo o un symlink il nuovo processo non partirebbe.
             // Eseguire "/proc/self/exe" cambierebbe il nome del processo in
             // "exe": pgrep/pkill del servizio non lo troverebbero piu'.
+#if defined(__APPLE__)
+            char raw[4096];
+            uint32_t raw_size = sizeof(raw);
+            char resolved[PATH_MAX];
+            if (_NSGetExecutablePath(raw, &raw_size) == 0 && ::realpath(raw, resolved) != nullptr) {
+                execv(resolved, args);
+            }
+#else
             char real[4096];
             const ssize_t n = ::readlink("/proc/self/exe", real, sizeof(real) - 1);
             if (n > 0) {
                 real[n] = '\0';
                 execv(real, args);
             }
+#endif
             execv(argv[0], args);
             std::perror("execv");
         }

@@ -16,6 +16,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -175,6 +176,10 @@ def detect_mode():
     "service": e' il comportamento storico, e non nascondere nulla e' l'errore
     meno dannoso.
     """
+    # Su macOS non esiste un'installazione "servizio": niente systemd, niente
+    # access point. Il pannello WiFi della UI non ha senso e va nascosto.
+    if sys.platform == "darwin":
+        return "desktop"
     try:
         with open("/var/lib/namzero/install-mode") as f:
             mode = f.read().strip()
@@ -703,8 +708,58 @@ def parse_aplay_l(text):
     return devices
 
 
+def audio_devices_macos():
+    """Elenco device chiesto al motore: su macOS non c'e' `aplay -l`.
+
+    Il backend CoreAudio e' l'unico che sa quali device possono fare duplex
+    su un solo device (ingresso e uscita insieme), che e' il vincolo vero del
+    motore. Elencarli qui con un comando di sistema diverso vorrebbe dire
+    mostrare nella UI device che poi non si aprono.
+    """
+    devices = []
+    error = ""
+    engine = os.path.join(APP, "namzero-lite")
+    try:
+        proc = subprocess.run([engine, "--list-audio-devices"],
+                              capture_output=True, text=True, timeout=5)
+        raw = (proc.stdout or "").strip()
+        if proc.returncode != 0 or not raw:
+            error = (proc.stderr or "").strip() or "elenco device non disponibile"
+            return {"devices": devices, "error": error}
+        for d in json.loads(raw):
+            name = d.get("name") or ""
+            if not name:
+                continue
+            devices.append({
+                "card": None,
+                "device": None,
+                # Su macOS il "nome" E' l'identificativo con cui si apre il
+                # device: niente varianti hw/plughw, non esistono.
+                "name": name,
+                "id": name,
+                "pcm": name,
+                "plughw": None,
+                "native": True,
+                "label": "%s — %d in / %d out a %d Hz%s"
+                         % (name, d.get("in", 0), d.get("out", 0),
+                            d.get("rate", 0),
+                            " (predefinito)" if d.get("default") else ""),
+            })
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        error = str(exc)
+    devices.insert(0, {
+        "card": None, "device": None,
+        "name": "Device di sistema (predefinito di macOS)",
+        "id": "default", "pcm": "default", "plughw": None, "native": True,
+        "label": "default — device predefinito di macOS",
+    })
+    return {"devices": devices, "error": error}
+
+
 def audio_devices():
     """Elenco device da `aplay -l`, con `default` in testa."""
+    if sys.platform == "darwin":
+        return audio_devices_macos()
     devices = []
     error = ""
     try:

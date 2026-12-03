@@ -1,0 +1,125 @@
+# namzero-lite su macOS
+
+Stessa applicazione, stesso motore, stessa web UI della versione Linux. Cambiano
+solo i due pezzi che toccano il sistema operativo: **l'audio** e il **MIDI**. Il
+resto - catena DSP, preset, NAM, IR, accordatore, looper, meter - è lo stesso
+codice e gli stessi file.
+
+## Cosa c'è
+
+- Finestra nativa con **WKWebView** (non un browser esterno)
+- Audio **CoreAudio** su una sola interfaccia full-duplex, con periodo
+  configurabile dalla UI (16..2048 frame; 64 frame = 1,33 ms)
+- **MIDI** via CoreMIDI: footswitch, expression, LED del G-Board
+- Preset, modelli `.nam` e IR `.wav` nella home dell'utente, come su Linux
+- Nessun `sudo`, nessun servizio di sistema: un `.app` e una cartella dati
+
+Non c'è invece: il pannello WiFi (su un Mac non c'è un access point), il
+servizio systemd, il pacchetto debconf. Il tab WiFi si nasconde da solo perché
+la web UI riconosce macOS come "desktop".
+
+## Installazione
+
+```sh
+./scripts/build-mac.sh          # compila, esegue i test, crea dist/namzero-lite.app
+./scripts/install-mac.sh        # copia in /Applications e prepara il venv Python
+```
+
+`install-mac.sh` non usa `sudo`: se `/Applications` non è scrivibile installa in
+`~/Applications`. Non modifica niente fuori da:
+
+```
+/Applications/namzero-lite.app            (o ~/Applications)
+~/Library/Application Support/namzero-lite/venv    (PyObjC)
+~/.config/namzero                          (configurazione)
+~/.local/share/namzero                     (modelli, IR, backup)
+~/.local/state/namzero                     (log)
+```
+
+Per disinstallare: trascina il `.app` nel cestino e cancella quelle tre
+cartelle.
+
+### Primo avvio: due permessi di macOS
+
+1. **Microfono.** Al primo avvio macOS chiede l'accesso al microfono. È
+   necessario: l'ingresso della chitarra passa da lì. Se il dialogo non compare
+   (per esempio perché l'app è stata lanciata da uno script o da un terminale
+   remoto), l'apertura del device resta **bloccata** in attesa di una risposta
+   che non arriva: si vede il motore fermo prima della riga `audio:` nel log.
+   Rimedio: Impostazioni di Sistema → Privacy e sicurezza → Microfono, e
+   abilitare namzero-lite.
+2. **Applicazione non firmata.** Il bundle è firmato ad-hoc, non con un
+   certificato Apple: al primo avvio serve click destro sull'app → **Apri**.
+   La firma vera richiede un account sviluppatore a pagamento e la
+   notarizzazione: è un passo separato, non ancora fatto.
+
+## Perché il codice è cambiato poco
+
+Il motore aveva già il seam giusto: `main.cpp` parla con una sola classe di
+I/O, `AlsaDuplex`. Il porting è stato aggiungere `CoreAudioDuplex` con la
+**stessa superficie** (`open`/`close`/`online`/`read_i32`/`write_i32`/
+`recover`/`prime_playback`), e scegliere quale usare con una `using`:
+
+```cpp
+#if defined(__APPLE__)
+using AudioEngine = namzero::CoreAudioDuplex;
+#else
+using AudioEngine = namzero::AlsaDuplex;
+#endif
+```
+
+Il loop audio, la catena e i preset non sanno quale backend stanno usando.
+
+### La differenza strutturale
+
+Su ALSA **il motore chiama**: `read_i32` si blocca finché il periodo non c'è.
+Su CoreAudio **il device chiama**: un IOProc viene invocato ogni periodo e deve
+rispondere subito. Il ponte sono due anelli single-producer/single-consumer:
+
+```
+IOProc ----capture----> [anello in]  ---> read_i32
+IOProc <---playback---- [anello out] <--- write_i32
+```
+
+Regole che tengono sano il callback: nessun lock, nessuna allocazione, nessuna
+syscall bloccante al suo interno; la sveglia del thread del motore è un
+semaforo Mach (`semaphore_signal` non blocca mai chi lo segnala, a differenza
+di una condition variable); gli indici degli anelli sono atomici con
+release/acquire.
+
+### Il realtime è diverso
+
+Su macOS `mlockall` non esiste ("Function not implemented", verificato) e
+`SCHED_FIFO` non è negli header pubblici. Il sostituto è
+`thread_policy_set(THREAD_TIME_CONSTRAINT_POLICY)`, con periodo, tempo di
+calcolo e scadenza derivati dal periodo audio reale.
+
+### Cose che non esistono e non servono
+
+- **Il bridge BLE non serve**: CoreMIDI vede i device BLE MIDI in modo nativo.
+  Il Chocolate compare come sorgente come l'XTONE.
+- **`plughw` non esiste**: i device si aprono per nome, e la UI lo sa (niente
+  varianti "hw/plughw" nel selettore).
+- **`/proc/self/exe` non esiste**: il re-exec al cambio preset usa
+  `_NSGetExecutablePath`.
+
+## Verifiche fatte
+
+Su Mac Intel (x86_64), macOS 14.8.2, Scarlett Solo USB:
+
+- `ctest`: **14/14** (gli stessi test del Pi e di Ubuntu)
+- Motore: **48000 Hz, periodo 64 frame, 0 xrun** su ~4000 blocchi,
+  max blocco 0,14 ms su un periodo di 1,33 ms
+- MIDI: verificato con una sorgente CoreMIDI virtuale che invia CC 20 (drive),
+  CC 44 (boost), CC 10 (mod) - il motore reagisce come su Linux
+- Finestra: WKWebView carica la UI (processi WebKit e connessioni al web server
+  osservati), non verificabile a schermo da una sessione senza desktop
+
+## Cosa non è ancora stato provato
+
+- **Latency percepita con la chitarra in mano.** I numeri ci sono, l'orecchio
+  no: è la prova che serve per dire se il modello a callback va bene o se
+  conviene passare a un ring buffer più profondo (+1 periodo).
+- Apple Silicon: il codice è portabile, ma il binario qui è x86_64. Un
+  universale è `-arch x86_64 -arch arm64` in fase di build.
+- Firma e notarizzazione per distribuire ad altri.
