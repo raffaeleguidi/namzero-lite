@@ -18,7 +18,10 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 /* Meter di uscita: barra orizzontale con fondo scala -60..0 dBFS.
    La tacca e' il picco recente (decadimento lento), la barra l'RMS attuale. */
 #meter { display:flex; align-items:center; gap:8px; min-width:0; flex:0 0 auto; }
-#meter-bar { position:relative; width:120px; height:10px; border-radius:5px;
+/* flex:0 0 auto: la barra NON si restringe. Senza questo, quando il numero
+   accanto diventava piu' largo (da "-3.2 dB" a "-60.0 dB") il flex-shrink la
+   comprimeva, e il meter sembrava rimpicciolirsi da solo. */
+#meter-bar { position:relative; flex:0 0 auto; width:120px; height:10px; border-radius:5px;
   background:#12151b; border:1px solid var(--line); overflow:hidden; }
 /* Il colore e' un allarme, non decorazione: la barra resta neutra (ciano) e
    diventa gialla vicino al fondo scala, rossa solo negli ultimi 3 dB. Prima era
@@ -30,8 +33,13 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 #meter-fill.clip { background:#e05252; }
 #meter-peak { position:absolute; top:0; bottom:0; width:2px; left:0;
   background:#fff; opacity:.9; transition:left 120ms linear; }
+/* Larghezza riservata e fissa, non min-width: il testo piu' lungo che il meter
+   puo' scrivere ("-100.0 dB") misura 51 px a 11px con il font di sistema, e con
+   min-width:3.4em (37 px) cresceva oltre, spingendo e comprimendo la barra.
+   56 px lasciano margine; le cifre sono tabulari, quindi la larghezza del
+   singolo numero non cambia da un valore all'altro. */
 #meter-db { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums;
-  min-width:3.4em; text-align:right; }
+  flex:0 0 auto; width:56px; text-align:right; white-space:nowrap; }
 @media (max-width: 720px) { #meter-bar { width:70px; } #meter-db { display:none; } }
 
 /* Nota sul modello ampli: dice se la cassa e' gia' inclusa nel .nam. */
