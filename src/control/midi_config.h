@@ -53,6 +53,11 @@ struct MidiTrigger {
     bool is_pc = false;
     int num = -1;
     int channel = 0;
+    // Nota del LED della G-Board per questo comando. La pedaliera accende il
+    // LED del tasto che ha mandato il messaggio, e quel tasto ha una nota che
+    // coincide con il suo Program Change: quindi per un trigger PC si deriva da
+    // num, senza doverla scrivere. -2 = non specificata, -1 = nessun LED.
+    int led = -2;
 };
 
 // Trigger degli effetti singoli: le selezioni di tipo (mod, drive, delay) e il
@@ -208,6 +213,10 @@ int match_select_trigger(const MidiConfig& cfg, bool is_pc, int num, int channel
 // li' la nota del LED e' il numero del tasto, quindi derivarla dalla mappatura
 // evita di doverla configurare a parte (e di tenerla allineata a mano).
 int effective_trigger_num(const MidiConfig& cfg, MidiAction action);
+
+// Nota del LED della G-Board per un'azione-slot: quella scritta a mano se
+// c'e', altrimenti derivata dal Program Change, altrimenti -1 (nessun LED).
+int led_note_for(const MidiConfig& cfg, MidiAction action);
 
 // Solo la parte effetti legacy (mod_pc/drive_pc/boost_pc), ignorando i preset.
 // Si usa per il canale dedicato agli effetti, cosi' i due canali sono separati.

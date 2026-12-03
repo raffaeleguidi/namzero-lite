@@ -158,9 +158,21 @@ int effective_trigger_num(const MidiConfig& cfg, MidiAction action) {
     if (idx >= cfg.triggers.size()) return -1;
     const MidiTrigger& t = cfg.triggers[idx];
     if (t.set) return t.num;
-    // Nessun trigger esplicito: vale il CC storico, se c'e'. Serve ai LED, che
-    // devono riflettere lo stato dello slot comunque sia comandato.
+    // Nessun trigger esplicito: vale il CC storico, se c'e'.
     return cfg.slot_cc[idx];
+}
+
+int led_note_for(const MidiConfig& cfg, MidiAction action) {
+    const std::size_t idx = static_cast<std::size_t>(action);
+    if (idx >= cfg.triggers.size()) return -1;
+    const MidiTrigger& t = cfg.triggers[idx];
+    if (t.led != -2) return t.led;        // scritto a mano: vince
+    // La pedaliera ha un LED per tasto e la nota del LED coincide con il
+    // Program Change di quel tasto. Per un trigger PC la nota si ricava, quindi
+    // non va configurata. Per un CC non c'e' nessun PC da cui derivarla: meglio
+    // nessun LED che uno sbagliato (prima si mandava il numero del CC, es. 20,
+    // e la pedaliera accendeva un tasto qualunque).
+    return t.set && t.is_pc ? t.num : -1;
 }
 
 bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& err) {
@@ -634,6 +646,18 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
                 if (trig.channel < 1 || trig.channel > 16) {
                     err = "midi.json: triggers." + it.key() +
                           ".channel deve stare fra 1 e 16";
+                    return false;
+                }
+            }
+            if (t.contains("led")) {
+                if (!t["led"].is_number_integer()) {
+                    err = "midi.json: triggers." + it.key() + ".led deve essere un intero";
+                    return false;
+                }
+                trig.led = t["led"].get<int>();
+                if (trig.led < -1 || trig.led > 127) {
+                    err = "midi.json: triggers." + it.key() +
+                          ".led deve stare fra -1 (nessun LED) e 127";
                     return false;
                 }
             }

@@ -110,32 +110,39 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   .field { flex-wrap:wrap; }
   .field input, .field input.wide, .field select { width:100%; max-width:100%; box-sizing:border-box; }
 }
-/* Mappatura: una riga per comando, in colonne allineate. Il grid e' quello
-   che rende leggibili insieme canale, tipo e numero: prima erano quattro campi
-   in fila senza intestazione e non si capiva quale fosse quale. */
-.midi-map { display:flex; flex-direction:column; gap:2px; margin-top:6px; }
-.midi-map h3 { font-size:11px; text-transform:uppercase; letter-spacing:1px;
-  color:#8b93a7; margin:12px 0 4px; font-weight:600; }
-.midi-map h3:first-child { margin-top:0; }
-.midi-map-head, .midi-row { display:grid; align-items:center; gap:6px;
-  grid-template-columns: minmax(0,1fr) 62px 66px 62px auto 78px; }
-.midi-map-head { color:#8b93a7; font-size:11px; padding-bottom:2px; }
-.midi-map-head span:nth-child(2), .midi-map-head span:nth-child(3),
-.midi-map-head span:nth-child(4) { text-align:right; }
-.midi-row { padding:2px 0; }
-.midi-row label { min-width:0; overflow:hidden; text-overflow:ellipsis;
-  white-space:nowrap; font-size:13px; }
-.midi-row input, .midi-row select { width:100%; padding:3px 4px; background:#12151b;
+/* Mappatura: una tabella vera, non due grid affiancate.
+   Con due grid separate (una per l'intestazione, una per ogni riga) la colonna
+   flessibile si risolve in modo diverso in ciascuna e le intestazioni finiscono
+   sopra la colonna sbagliata - "Canale" sopra il tipo, e cosi' via. Una tabella
+   allinea le colonne per costruzione e non c'e' niente da tenere sincronizzato. */
+.midi-map-card { flex:1 1 100%; max-width:none; min-width:0; }
+.midi-map { width:100%; max-width:860px; border-collapse:collapse; margin-top:6px; }
+/* Oltre gli 860px la colonna del nome diventerebbe uno spazio vuoto enorme:
+   la tabella non ha bisogno di tutta la larghezza della card. */
+.midi-map th, .midi-map td { padding:2px 4px; text-align:left; vertical-align:middle; }
+.midi-map thead th { color:#8b93a7; font-size:11px; font-weight:600;
+  text-transform:uppercase; letter-spacing:.6px; padding-bottom:4px;
+  border-bottom:1px solid #2c3240; }
+/* La colonna del nome prende lo spazio che avanza: e' l'unica che contiene
+   testo lungo ("Drive · Tube Screamer") e prima veniva schiacciata a 46 px. */
+.midi-map th:first-child, .midi-map td:first-child { width:auto; white-space:nowrap; }
+.midi-map .midi-col-num { width:78px; }
+.midi-map .midi-col-kind { width:74px; }
+.midi-map .midi-col-ch { width:72px; }
+.midi-map .midi-col-btn { width:76px; }
+.midi-map .midi-col-st { width:150px; }
+.midi-map tr.midi-group th { padding-top:14px; font-size:11px; color:#4fd1c5;
+  text-transform:uppercase; letter-spacing:1px; border-bottom:none; }
+.midi-map tbody tr + tr td { border-top:1px solid rgba(44,50,64,.6); }
+.midi-map input, .midi-map select { width:100%; padding:3px 4px; background:#12151b;
   color:#e6e9ef; border:1px solid #2c3240; border-radius:5px; font-size:13px;
   font-family:inherit; }
-.midi-row .btn { padding:3px 8px; font-size:12px; white-space:nowrap; }
-.midi-row .hint { margin:0; font-size:11px; white-space:nowrap; overflow:hidden;
+.midi-map .btn { padding:3px 8px; font-size:12px; white-space:nowrap; }
+.midi-map .hint { margin:0; font-size:11px; white-space:nowrap; overflow:hidden;
   text-overflow:ellipsis; }
-@media (max-width: 560px) {
-  /* Su schermo stretto la colonna del nome sparisce sotto: le tre colonne
-     restano allineate e leggibili, che e' il punto. */
-  .midi-map-head, .midi-row { grid-template-columns: minmax(0,1fr) 56px 60px 56px auto; }
-  .midi-map-head span:last-child, .midi-row .hint { display:none; }
+@media (max-width: 700px) {
+  /* Su schermo stretto la colonna di stato non serve: le altre restano. */
+  .midi-col-st { display:none; }
 }
 /* ── Tab MIDI ───────────────────────────────────────────────────────────────
    Riga CC: campo numerico, pulsante Learn e stato del learn sulla stessa riga.
@@ -319,7 +326,7 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
     le modifiche non salvate.</p>
   </div>
 </section>
-<section>
+<section class="midi-map-card">
   <h2>Mappatura</h2>
   <p class="hint">Un comando per riga: <strong>canale</strong> MIDI (1…16),
   <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>. Tutti e
@@ -1268,32 +1275,55 @@ let midiLearn = null;   // {key, base, timer, deadline, btn, st}
 function midiBuildMap() {
   const box = $("midi-map");
   if (!box || box.childElementCount) return;
-  const head = document.createElement("div");
-  head.className = "midi-map-head";
-  ["", "Canale", "Tipo", "Numero", "", ""].forEach(t => {
-    const sp = document.createElement("span");
-    sp.textContent = t;
-    head.append(sp);
-  });
+  box.innerHTML = "";
+
+  const table = document.createElement("table");
+  table.className = "midi-map";
+
+  const thead = document.createElement("thead");
+  const hrow = document.createElement("tr");
+  [["", ""], ["Canale", "midi-col-ch"], ["Tipo", "midi-col-kind"],
+   ["Numero", "midi-col-num"], ["", "midi-col-btn"], ["", "midi-col-st"]]
+    .forEach(([testo, cls]) => {
+      const th = document.createElement("th");
+      th.textContent = testo;
+      if (cls) th.className = cls;
+      hrow.append(th);
+    });
+  thead.append(hrow);
+  table.append(thead);
+
+  const tbody = document.createElement("tbody");
 
   const build = (title, rows) => {
-    const h = document.createElement("h3");
-    h.textContent = title;
-    box.append(h, head.cloneNode(true));
+    const g = document.createElement("tr");
+    g.className = "midi-group";
+    const gth = document.createElement("th");
+    gth.colSpan = 6;
+    gth.textContent = title;
+    g.append(gth);
+    tbody.append(g);
+
     rows.forEach(([key, label]) => {
       const id = midiId(key);
-      const row = document.createElement("div");
-      row.className = "midi-row";
+      const tr = document.createElement("tr");
 
+      const tdLab = document.createElement("td");
       const lab = document.createElement("label");
       lab.textContent = label;
       lab.htmlFor = "midi-num-" + id;
+      tdLab.append(lab);
 
+      const tdCh = document.createElement("td");
+      tdCh.className = "midi-col-ch";
       const ch = document.createElement("input");
       ch.type = "number"; ch.min = "1"; ch.max = "16"; ch.step = "1";
       ch.id = "midi-ch-" + id;
       ch.title = "Canale MIDI (1…16) di " + label;
+      tdCh.append(ch);
 
+      const tdKind = document.createElement("td");
+      tdKind.className = "midi-col-kind";
       const kind = document.createElement("select");
       kind.id = "midi-kind-" + id;
       kind.title = "Tipo di messaggio di " + label;
@@ -1302,27 +1332,40 @@ function midiBuildMap() {
         o.value = v; o.textContent = t;
         kind.append(o);
       });
+      tdKind.append(kind);
 
+      const tdNum = document.createElement("td");
+      tdNum.className = "midi-col-num";
       const num = document.createElement("input");
       num.type = "number"; num.min = "0"; num.max = "127"; num.step = "1";
       num.id = "midi-num-" + id;
       num.title = "Numero del CC o del Program Change di " + label;
+      tdNum.append(num);
 
+      const tdBtn = document.createElement("td");
+      tdBtn.className = "midi-col-btn";
       const btn = document.createElement("button");
       btn.className = "btn"; btn.type = "button";
       btn.id = "midi-learn-" + id;
       btn.textContent = "Learn";
+      tdBtn.append(btn);
 
+      const tdSt = document.createElement("td");
+      tdSt.className = "midi-col-st";
       const st = document.createElement("span");
       st.className = "hint";
       st.id = "midi-learn-" + id + "-st";
+      tdSt.append(st);
 
-      row.append(lab, ch, kind, num, btn, st);
-      box.append(row);
+      tr.append(tdLab, tdCh, tdKind, tdNum, tdBtn, tdSt);
+      tbody.append(tr);
     });
   };
   build("Slot e blocchi", MIDI_SLOT_ROWS);
   build("Effetti singoli", MIDI_SELECT_ROWS);
+
+  table.append(tbody);
+  box.append(table);
 }
 
 function midiSetValue(id, value) {

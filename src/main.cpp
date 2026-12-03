@@ -2409,7 +2409,7 @@ int main(int argc, char** argv) {
             }
         };
         for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
-            const int note = namzero::effective_trigger_num(
+            const int note = namzero::led_note_for(
                 midi_cfg, static_cast<namzero::MidiAction>(i));
             note_on(i, note, *slot_flag[i]);
         }

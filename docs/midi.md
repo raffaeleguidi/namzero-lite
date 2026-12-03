@@ -123,10 +123,16 @@ per i Control Change.
 Con `triggers` la pedaliera non ha più bisogno di una sezione sua, perché tutto
 quello che serviva era già implicito nella mappatura:
 
-- **i LED** sono uno per slot e la loro nota è **il numero del tasto** che
-  comanda lo slot. Se il delay sta sul PC 11, il LED del delay è la nota 11:
-  non c'è una seconda tabella da tenere allineata a mano, ed era proprio la
-  causa dei LED che indicavano il tasto sbagliato dopo un cambio di CC.
+- **i LED** sono uno per slot e la loro nota si ricava dal **Program Change**
+  del tasto: la pedaliera ha un LED per tasto e la nota coincide con il PC che
+  quel tasto manda. Se il delay sta sul `PC 3`, il suo LED è la nota 3. Per uno
+  slot comandato da un CC non c'è nessun PC da cui derivarla, quindi non si
+  manda niente: meglio nessun LED che uno sbagliato (prima si spediva il numero
+  del CC, es. 20, e la pedaliera accendeva un tasto a caso).
+  Se la nota derivata non è quella giusta si scrive a mano:
+  `"triggers": {"delay": {"kind": "pc", "num": 3, "channel": 9, "led": 11}}`.
+  Per scoprire quale nota corrisponde a quale tasto:
+  `./scripts/led-sweep` le accende in sequenza.
 - **lo stato dei LED** è quello dello slot, letto dallo stato del motore e non
   dalla strada che l'ha cambiato: MIDI, UI e caricamento preset passano tutti
   da `apply_leds()`, quindi accendere il delay dall'interfaccia accende anche il
