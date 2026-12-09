@@ -99,8 +99,9 @@ Chocolate via BLE.
   sono mod, 5-7 drive, 8 boost (CC 50-57). I Program Change 0-7 fanno i preset
   con `preset_pc: true`, altrimenti gli effetti legacy con `pc_effects: true`;
   il `config/midi.json` di esempio ha `preset_pc: false` e `pc_effects: true`.
-  LED aggiornati in tempo reale, note invariate
-  ([mappa completa](docs/g-board.md))
+  LED aggiornati in tempo reale; ognuno prende la nota della sua riga in
+  Impostazioni → MIDI (`led`), e un effetto che non è mappato non ne accende
+  nessuno ([mappa completa](docs/g-board.md))
 - Selezioni radio spegnibili per mod, drive e delay (via CC; i PC-effetto
   legacy restano solo con `gboard.pc_effects: true` e `preset_pc: false`)
 - **M-Vave Chocolate via BLE**: bridge Python separato (systemd) che scrive sulla
@@ -149,7 +150,8 @@ Chocolate via BLE.
 - **Pagina di preset** per raggiungere dal pedale anche gli slot oltre l'ottavo
   (oggi i tasti e i Program Change coprono solo i primi).
 - Cambio preset **a caldo** (~200 ms) al posto del ri-exec attuale (~300 ms).
-- LED per gli altri slot (gate/comp/delay/reverb) quando ci saranno LED liberi.
+- LED per gli altri slot (gate/comp/delay/reverb): oggi si assegnano a mano,
+  uno alla volta, ma con 8 LED tutti presi non resta posto per un nono.
 
 Dettaglio e milestone in [PLAN.md](PLAN.md).
 

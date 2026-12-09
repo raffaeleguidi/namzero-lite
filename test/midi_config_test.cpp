@@ -565,6 +565,86 @@ int main() {
         CHECK(namzero::parse_midi_config(j, c, err));
     }
 
+    // Le selezioni di tipo si contendono lo stesso messaggio come gli slot:
+    // due righe sullo stesso PC (e canale) farebbero vincere la prima in
+    // tabella e l'altra tacerebbe. Era il caso flanger/phaser su PC 2.
+    CHECK(rejects_with(R"({ "triggers": {
+                            "mod.flanger": { "kind": "pc", "num": 2, "channel": 9 },
+                            "mod.phaser":  { "kind": "pc", "num": 2, "channel": 9 } } })",
+                       "mod.flanger"));
+    CHECK(rejects_with(R"({ "triggers": {
+                            "mod.phaser": { "kind": "pc", "num": 2, "channel": 9 },
+                            "delay":      { "kind": "pc", "num": 2, "channel": 9 } } })",
+                       "Program Change 2"));
+    // ...ma lo stesso PC su un altro canale resta lecito: e' il file di chi ha
+    // il flanger sul canale 9 e il phaser sul canale 1.
+    {
+        const auto j = nlohmann::json::parse(R"({ "triggers": {
+            "mod.flanger": { "kind": "pc", "num": 2, "channel": 9 },
+            "mod.phaser":  { "kind": "pc", "num": 2, "channel": 1 } } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        CHECK(namzero::match_select_trigger(c, true, 2, 9) == 2);   // flanger
+        CHECK(namzero::match_select_trigger(c, true, 2, 1) == 3);   // phaser
+    }
+
+    // Il LED di un tipo viene dalla riga mappata, non dall'indice del tipo: e'
+    // cosi' che il phaser puo' stare sulla nota 2 e lasciare la 3 al delay.
+    {
+        const auto j = nlohmann::json::parse(R"({
+            "triggers": {
+              "mod.phaser": { "kind": "pc", "num": 2, "channel": 9, "led": 2 },
+              "drive.klon": { "kind": "pc", "num": 5, "channel": 1, "led": 6 },
+              "boost":      { "kind": "pc", "num": 7, "channel": 1, "led": 7 }
+            } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        // Phaser mappato sulla nota 2: prima era sempre 3 (indice del tipo).
+        CHECK(namzero::select_led_note(c, 3) == 2);
+        // Tremolo, univibe e flanger NON sono mappati: nessuna nota in prestito.
+        // Il flanger in particolare non puo' prendersi la 2 del phaser.
+        CHECK(namzero::select_led_note(c, 0) == -1);
+        CHECK(namzero::select_led_note(c, 1) == -1);
+        CHECK(namzero::select_led_note(c, 2) == -1);
+        CHECK(namzero::select_led_note(c, namzero::kModTypeCount + 1) == 6);  // klon
+        // Gli altri drive non sono mappati: niente nota implicita, perche' il
+        // gruppo ha gia' una riga mappata.
+        CHECK(namzero::select_led_note(c, namzero::kModTypeCount) == -1);
+        CHECK(namzero::select_led_note(c, namzero::kSelectTriggerCount - 1) == 7);
+        // I modi del delay non hanno un LED fisso.
+        CHECK(namzero::select_led_note(c, namzero::kModTypeCount +
+                                             namzero::kDriveTypeCount) == -1);
+        // Fuori tabella.
+        CHECK(namzero::select_led_note(c, namzero::kSelectTriggerCount) == -1);
+    }
+    // File vecchio, senza "triggers" per il gruppo: restano le note della
+    // tabella gboard.*_led, che era l'unico modo di avere i LED prima.
+    {
+        const auto j = nlohmann::json::parse(R"({ "gboard": {
+            "mod_led": [4, 5, 6, 7], "drive_led": [0, 1, 2], "boost_led": 3 } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        CHECK(namzero::select_led_note(c, 0) == 4);
+        CHECK(namzero::select_led_note(c, 3) == 7);
+        CHECK(namzero::select_led_note(c, namzero::kModTypeCount) == 0);
+        CHECK(namzero::select_led_note(c, namzero::kSelectTriggerCount - 1) == 3);
+    }
+    // Una riga mappata SENZA nota non accende niente, e spegne anche le note
+    // implicite del suo gruppo: e' quello che si vede nella tabella.
+    {
+        const auto j = nlohmann::json::parse(
+            R"({ "triggers": { "mod.flanger": { "kind": "pc", "num": 2,
+                                                "channel": 9, "led": -1 } } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        CHECK(namzero::select_led_note(c, 2) == -1);
+        CHECK(namzero::select_led_note(c, 3) == -1);
+    }
+
     // Lettura da file: il wrapper deve riportare l'errore di parsing.
     {
         const char* path = "/tmp/namzero_midi_config_test.json";

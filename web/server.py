@@ -1105,6 +1105,12 @@ def _validate_midi(data):
             if azione not in _MIDI_ACTIONS and azione not in _MIDI_SELECT_KEYS:
                 _midi_error("triggers: chiave sconosciuta \"%s\" (ammesse: %s)"
                             % (azione, ", ".join(_MIDI_ACTIONS + _MIDI_SELECT_KEYS)))
+            # null = "togli questa mappatura": la chiave sparisce dal file al
+            # salvataggio. Senza questo, una riga svuotata nella UI restava nel
+            # file (il salvataggio fonde i blocchi) e continuava a comandare.
+            if regola is None:
+                trg[azione] = None
+                continue
             if not isinstance(regola, dict):
                 _midi_error("triggers.%s deve essere un oggetto" % azione)
             kind = regola.get("kind")
@@ -1124,6 +1130,22 @@ def _validate_midi(data):
                                 "(la G-Board ha 8 LED)" % azione)
                 regola_out["led"] = led
             trg[azione] = regola_out
+        # Due righe identiche (stesso tipo, numero e canale) farebbero scattare
+        # due azioni con una sola pressione: il motore prenderebbe la prima e
+        # l'altra resterebbe invisibile. Meglio fermarsi qui, dicendo quali.
+        mappate = [(a, r) for a, r in trg.items() if r is not None]
+        for i, (azione, regola) in enumerate(mappate):
+            for altra, altra_regola in mappate[:i]:
+                if (regola["kind"] != altra_regola["kind"] or
+                        regola["num"] != altra_regola["num"]):
+                    continue
+                if regola["channel"] != altra_regola["channel"]:
+                    continue
+                _midi_error("triggers: \"%s\" e \"%s\" usano lo stesso %s %d "
+                            "sul canale %d: una sola azione per messaggio"
+                            % (altra, azione,
+                               "PC" if regola["kind"] == "pc" else "CC",
+                               regola["num"], regola["channel"]))
         out["triggers"] = trg
 
     if "gboard" in data:
@@ -1183,11 +1205,26 @@ def _write_midi(patch):
     Si fonde e non si sostituisce: la UI puo' mandare solo le sezioni che ha
     toccato senza cancellare il resto del file (cheservirebbe a chi edita a
     mano altre chiavi).
+
+    Un valore null toglie la chiave invece di scriverla: e' cosi' che una riga
+    svuotata nella UI smette davvero di comandare (una fusione a sola aggiunta
+    lasciava in vita la mappatura tolta).
     """
     raw = midi_config()
     for k, v in patch.items():
-        if isinstance(v, dict) and isinstance(raw.get(k), dict):
-            raw[k] = {**raw[k], **v}
+        if v is None:
+            raw.pop(k, None)
+            continue
+        if isinstance(v, dict):
+            dst = raw.get(k)
+            if not isinstance(dst, dict):
+                dst = {}
+            for kk, vv in v.items():
+                if vv is None:
+                    dst.pop(kk, None)
+                else:
+                    dst[kk] = vv
+            raw[k] = dst
         else:
             raw[k] = v
     tmp = MIDI_CFG + ".tmp"

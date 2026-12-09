@@ -117,23 +117,28 @@ via PC `preset_pc: false` e `pc_effects: true`.
 
 ### Uscita (motore -> LED)
 
-- **Note On**, canale 1, con le note configurate in `gboard.mod_led`,
-  `gboard.drive_led`, `gboard.boost_led` (default 4-7 / 0-2 / 3), velocity
-  **127 = acceso / 0 = spento**.
+- **Note On**, canale 1, con la nota della **riga mappata** (`led`) se c'e',
+  altrimenti nessun LED, velocity **127 = acceso / 0 = spento**. Un tipo non
+  mappato non prende in prestito il LED di un altro: se il flanger non ha una
+  riga, accendere il flanger non accende niente. Fanno eccezione i file che per
+  un gruppo (mod, drive, boost) non hanno *nessun* trigger: li' valgono
+  `gboard.mod_led`, `gboard.drive_led`, `gboard.boost_led` (default 4-7 /
+  0-2 / 3), come prima di `triggers`.
 - Le note dei LED sono **indipendenti** dai CC/PC: si puo' cambiare il CC di un
   pulsante senza toccare il LED, e viceversa.
+- Il motore tiene lo stato **per nota**: se due sorgenti puntano lo stesso LED,
+  resta acceso finche' almeno una delle due lo vuole acceso, e si manda un
+  messaggio solo quando lo stato cambia davvero.
 - Il motore rimanda lo stato completo degli 8 LED:
-  - a ogni caricamento di preset;
-  - a ogni cambio di mod/drive/boost (CC o PC del G-Board, tastiera);
-  - al cambio preset: prima manda `90 <slot> 7F` per `flash_ms` (150 ms), poi
-    il nuovo processo aggiorna tutti i LED allo stato del preset.
-- I tasti mod/drive/boost usano `gboard.mod_led` / `drive_led` / `boost_led`
-  (i LED dei tasti fisici). Per dare un LED a un'altra azione — il delay, per
-  esempio — si scrive la nota nel suo trigger: `"delay": {"kind": "pc", "num":
-  3, "channel": 9, "led": 3}`. Con 8 LED e più di 8 funzioni, condividere un LED
-  è una scelta: il motore non la indovina, perché derivare la nota dal numero
-  del comando produceva note fuori intervallo (20, 10, 23: buio) e collisioni
-  silenziose (un delay sul PC 3 prendeva il LED del phaser).
+  - all'avvio (tutte le note spente, poi lo stato del preset: cosi' non restano
+    accesi LED di un processo precedente);
+  - a ogni cambio di mod/drive/boost (CC o PC del G-Board, tastiera, UI).
+- I tasti mod/drive/boost usano la nota della **loro riga** se c'e'
+  (`"mod.phaser": {"led": 2}`), altrimenti non ne accendono nessuna. Il LED di
+  un tipo di mod non e' l'indice del tipo: chi mappa il phaser sulla nota 2
+  accende la 2, e la 3 resta libera per il delay. Per dare un LED a un'altra
+  azione — il delay, per esempio — si scrive la nota nel suo trigger:
+  `"delay": {"kind": "pc", "num": 3, "channel": 9, "led": 3}`.
 - Le note fuori da 0..7 non vengono inviate: la pedaliera non ha quel LED e il
   messaggio non accende niente. Per scoprire quale nota corrisponde a quale
   tasto: `./scripts/led-sweep`.

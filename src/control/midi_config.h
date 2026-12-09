@@ -225,8 +225,23 @@ int effective_trigger_num(const MidiConfig& cfg, MidiAction action);
 constexpr int kGboardLedMax = 7;
 
 // Nota del LED della G-Board per un'azione-slot: quella scritta a mano se
-// c'e', altrimenti derivata dal Program Change, altrimenti -1 (nessun LED).
+// c'e', altrimenti -1 (nessun LED).
 int led_note_for(const MidiConfig& cfg, MidiAction action);
+
+// Nota del LED per una selezione di tipo (indice di select_triggers: mod.*,
+// drive.*, delay.*, boost). Accende un LED **solo** la riga che ha un `led`:
+// un tipo non mappato non ne prende uno in prestito (con 8 LED e piu'
+// funzioni, prendere il primo libero vuol dire accenderne uno sbagliato).
+//
+// Eccezione: un file che per quel gruppo di tasti (mod, drive, boost) non ha
+// NESSUN trigger usa la tabella storica gboard.mod_led / drive_led / boost_led,
+// che era l'unico modo di avere i LED prima di "triggers". Appena una riga del
+// gruppo viene mappata, il gruppo passa al modo esplicito.
+//
+// Perche' serve: il LED dei quattro mod era legato all'indice del tipo
+// (tremolo=0, univibe=1, flanger=2, phaser=3) e ignorava la mappatura. Chi
+// sposta il phaser su un altro LED non poteva: si accendeva sempre il quarto.
+int select_led_note(const MidiConfig& cfg, std::size_t select_index);
 
 // Solo la parte effetti legacy (mod_pc/drive_pc/boost_pc), ignorando i preset.
 // Si usa per il canale dedicato agli effetti, cosi' i due canali sono separati.

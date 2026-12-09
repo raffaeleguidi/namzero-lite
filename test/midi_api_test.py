@@ -118,6 +118,16 @@ def main():
              True, "trigger con LED"),
             ({"triggers": {"delay": {"kind": "pc", "num": 11, "channel": 9, "led": 9}}},
              False, "LED fuori range (0-7)"),
+            # null = togli la mappatura (la UI manda cosi' una riga svuotata).
+            ({"triggers": {"mod.phaser": None}}, True, "trigger null (togli)"),
+            # Due righe sullo stesso PC e canale: una sola azione per messaggio.
+            ({"triggers": {"mod.flanger": {"kind": "pc", "num": 2, "channel": 9},
+                            "mod.phaser": {"kind": "pc", "num": 2, "channel": 9}}},
+             False, "doppio PC fra selezioni"),
+            # ...ma su canali diversi restano due comandi distinti.
+            ({"triggers": {"mod.flanger": {"kind": "pc", "num": 2, "channel": 9},
+                            "mod.phaser": {"kind": "pc", "num": 2, "channel": 1}}},
+             True, "stesso PC su canali diversi"),
         ]
         for dati, deve_passare, etichetta in casi:
             try:
@@ -155,6 +165,25 @@ def main():
             su_disco = json.load(fh)
         check("salvato su disco", su_disco["gboard"]["device"] == "iCON G_Boar")
         check("file leggibile come JSON valido", isinstance(su_disco, dict))
+
+        print("\nrimozione di una mappatura")
+        # Due righe sul phaser/flanger come nel file che aveva il bug: PC 2 sul
+        # canale 9 va al flanger, il phaser sta sul canale 1.
+        m._write_midi(m._validate_midi({"triggers": {
+            "mod.flanger": {"kind": "pc", "num": 2, "channel": 9},
+            "mod.phaser": {"kind": "pc", "num": 2, "channel": 1}}}))
+        config = {"triggers": {
+            "mod.flanger": None,
+            "mod.phaser": {"kind": "pc", "num": 2, "channel": 1}}}
+        dopo = m._write_midi(m._validate_midi(config))
+        check("la riga tolta sparisce dal file", "mod.flanger" not in dopo["triggers"],
+              str(sorted(dopo["triggers"])))
+        check("la riga tenuta resta", dopo["triggers"].get("mod.phaser", {}).get("num") == 2,
+              str(dopo["triggers"]))
+        with open(copia) as fh:
+            su_disco = json.load(fh)
+        check("rimozione scritta su disco", "mod.flanger" not in su_disco["triggers"],
+              str(sorted(su_disco.get("triggers", {}))))
 
         print("\n%s: %d verifiche, %d fallite" %
               ("FALLITO" if falliti else "PASSATO", verifiche, len(falliti)))

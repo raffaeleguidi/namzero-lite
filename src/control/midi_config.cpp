@@ -178,6 +178,49 @@ int led_note_for(const MidiConfig& cfg, MidiAction action) {
     return -1;
 }
 
+int select_led_note(const MidiConfig& cfg, std::size_t idx) {
+    if (idx >= kSelectTriggerCount) return -1;
+    const MidiTrigger& t = cfg.select_triggers[idx];
+
+    // La nota viene SOLO dalla riga mappata: se c'e' il trigger, vale il suo
+    // "led" (e senza "led" la riga non accende niente). Un tipo che nessuno
+    // ha mappato non prende un LED in prestito: con 8 LED e piu' funzioni,
+    // pescarne uno "libero" vuol dire accenderne uno sbagliato (il flanger
+    // non mappato prendeva la nota 2 del phaser). Chi lo vuole in pedaliera lo
+    // mappa, come dice la UI.
+    if (t.set) return t.led >= 0 ? t.led : -1;
+
+    // Eccezione di compatibilita': un file senza NESSUN trigger per questo
+    // gruppo di tasti usa la tabella storica gboard.*_led, che e' l'unica cosa
+    // che aveva prima di "triggers". Appena una riga del gruppo viene
+    // mappata, il gruppo passa al modo esplicito e le note implicite spariscono:
+    // e' il comportamento che ci si aspetta guardando la tabella.
+    std::size_t start = 0;
+    std::size_t count = kModTypeCount;
+    if (idx >= kModTypeCount + kDriveTypeCount + kDelayModeCount) {
+        start = idx;   // boost: gruppo di uno
+        count = 1;
+    } else if (idx >= kModTypeCount + kDriveTypeCount) {
+        start = kModTypeCount + kDriveTypeCount;
+        count = kDelayModeCount;
+    } else if (idx >= kModTypeCount) {
+        start = kModTypeCount;
+        count = kDriveTypeCount;
+    }
+    for (std::size_t i = start; i < start + count; ++i) {
+        if (cfg.select_triggers[i].set) return -1;
+    }
+
+    if (idx < kModTypeCount) return cfg.gboard_mod_led[idx];
+    if (idx < kModTypeCount + kDriveTypeCount) {
+        return cfg.gboard_drive_led[idx - kModTypeCount];
+    }
+    if (idx < kModTypeCount + kDriveTypeCount + kDelayModeCount) {
+        return -1;  // i modi del delay non hanno un LED fisso
+    }
+    return cfg.gboard_boost_led;
+}
+
 bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& err) {
     if (!j.is_object()) {
         err = "midi.json: la radice deve essere un oggetto";
@@ -708,20 +751,52 @@ bool parse_midi_config(const nlohmann::json& j, MidiConfig& cfg, std::string& er
         }
     }
 
-    // Due trigger PC identici farebbero scattare due azioni insieme. I doppioni
-    // dei CC sono gia' coperti dal giro qui sopra (usa il CC effettivo).
-    for (std::size_t i = 0; i < kMidiActionCount; ++i) {
-        const MidiTrigger& ti = cfg.triggers[i];
-        if (!ti.set || !ti.is_pc) continue;
-        for (std::size_t k = 0; k < i; ++k) {
-            const MidiTrigger& tk = cfg.triggers[k];
-            if (!tk.set || !tk.is_pc || tk.num != ti.num) continue;
-            // Canale assente = qualunque canale: collide con tutto.
-            if (tk.channel != 0 && ti.channel != 0 && tk.channel != ti.channel) continue;
-            err = std::string("midi.json: ") + midi_action_name(static_cast<MidiAction>(k)) +
-                  " e " + midi_action_name(static_cast<MidiAction>(i)) +
-                  " hanno lo stesso Program Change " + std::to_string(ti.num);
-            return false;
+    // Due trigger identici farebbero scattare due azioni insieme, e il motore
+    // ne eseguirebbe una sola (la prima in ordine di tabella: il flanger prima
+    // del phaser). I doppioni dei CC dello slot sono gia' coperti dal giro qui
+    // sopra; qui si guardano i trigger fra loro, comprese le selezioni di tipo
+    // (mod, drive, delay, boost), che prima non venivano confrontate.
+    // Lo stesso numero su canali diversi e' lecito: sono due comandi distinti.
+    {
+        struct Binding {
+            bool is_pc;
+            int num;
+            int channel;
+            std::string name;
+        };
+        std::vector<Binding> bindings;
+        for (std::size_t i = 0; i < kMidiActionCount; ++i) {
+            const MidiTrigger& t = cfg.triggers[i];
+            if (!t.set) continue;
+            bindings.push_back({t.is_pc, t.num, t.channel,
+                                midi_action_name(static_cast<MidiAction>(i))});
+        }
+        for (std::size_t i = 0; i < kSelectTriggerCount; ++i) {
+            const MidiTrigger& t = cfg.select_triggers[i];
+            if (!t.set) continue;
+            bindings.push_back({t.is_pc, t.num, t.channel, select_key(i)});
+        }
+        for (std::size_t i = 0; i < bindings.size(); ++i) {
+            for (std::size_t k = 0; k < i; ++k) {
+                if (bindings[k].is_pc != bindings[i].is_pc ||
+                    bindings[k].num != bindings[i].num) {
+                    continue;
+                }
+                // Canale assente = qualunque canale: collide con tutto.
+                if (bindings[k].channel != 0 && bindings[i].channel != 0 &&
+                    bindings[k].channel != bindings[i].channel) {
+                    continue;
+                }
+                err = "midi.json: \"" + bindings[k].name + "\" e \"" +
+                      bindings[i].name + "\" hanno lo stesso " +
+                      (bindings[i].is_pc ? "Program Change " : "CC ") +
+                      std::to_string(bindings[i].num) + " (canale " +
+                      (bindings[i].channel != 0
+                           ? std::to_string(bindings[i].channel)
+                           : std::string("qualsiasi")) +
+                      "): un solo comando per messaggio";
+                return false;
+            }
         }
     }
 

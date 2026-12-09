@@ -2769,6 +2769,9 @@ int main(int argc, char** argv) {
     // kMidiActionCount-1) uscirebbe da un array di 8. Questo array non finisce
     // in /api/state: la UI mostra i LED della pedaliera, che restano 8.
     std::array<GboardLed, namzero::kMidiActionCount> extra_led_state{};
+    // Ultimo stato MANDATO per nota 0..7 (il tasto fisico). E' separato dai due
+    // array sopra, che dicono cosa vorrebbe ciascuna sorgente.
+    std::array<GboardLed, 8> gboard_note_state{};
     std::mutex led_mtx;  // serializza apply_leds (chiamato da piu' thread)
     // Il cambio preset ri-esegue il processo (switch_slot -> execv): la nuova
     // immagine parte con gboard_led_state tutto a "spento", quindi la
@@ -2794,46 +2797,48 @@ int main(int argc, char** argv) {
         // Le note fuori da 0..7 non si mandano: la pedaliera non ha quel LED e
         // il messaggio non accende niente (era il difetto: si spediva 20, 10,
         // 23 e restava tutto buio).
-        std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
-        // Aggiorna lo stato di un LED e accoda il messaggio se e' cambiato
-        // qualcosa. `st` e' il posto dove si ricorda l'ultimo valore: uno dei
-        // tasti fisici oppure uno slot dell'array degli slot.
-        auto send_led = [&](GboardLed& st, int note, bool on) {
-            if (note < 0 || note > namzero::kGboardLedMax) return;
-            if (!led_primed) {
-                st.note = note;
-                st.on = on;
-                pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
-                return;
-            }
-            if (note != st.note) {
-                if (st.on) pending.emplace_back(static_cast<uint8_t>(st.note), 0);
-                st.note = note;
-            }
-            if (on != st.on) {
-                st.on = on;
-                pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
-            }
-        };
+        // Lo stato "ultimo mandato" si tiene PER NOTA (tasto fisico), non per
+        // posto nella tabella: due sorgenti possono puntare la stessa nota
+        // (un tipo di mod mappato su una nota gia' usata da uno slot, oppure una
+        // nota non mappata che ricade sul default). Con lo stato per posto,
+        // l'ultima scritta poteva spegnere un LED che un'altra stava
+        // accendendo; lo stato voluto e' l'OR di tutte le sorgenti.
         auto note_on = [&](std::size_t idx, int note, bool on) {
             if (idx >= gboard_led_state.size()) return;
-            send_led(gboard_led_state[idx], note, on);
+            GboardLed& st = gboard_led_state[idx];
+            st.note = note;
+            // Le note fuori da 0..7 restano registrate (la UI le mostra) ma non
+            // accendono niente: la pedaliera non ha quel LED.
+            st.on = on && note >= 0 && note <= namzero::kGboardLedMax;
+        };
+        auto extra_on = [&](std::size_t idx, int note, bool on) {
+            if (idx >= extra_led_state.size()) return;
+            GboardLed& st = extra_led_state[idx];
+            st.note = note;
+            st.on = on && note >= 0 && note <= namzero::kGboardLedMax;
         };
 
         static const int mod_led_type[4] = {0, 1, 2, 3};  // tremolo/univibe/flanger/phaser
         const int mt = namzero::mod_type_index(cfg.mod_type);
+        // La nota viene dalla mappatura (triggers.mod.*.led) e solo in
+        // mancanza di quella da gboard.mod_led: prima era sempre l'indice del
+        // tipo, quindi il phaser accendeva il quarto LED anche se mappato
+        // altrove.
         for (int i = 0; i < 4; ++i) {
             note_on(static_cast<std::size_t>(i),
-                    midi_cfg.gboard_mod_led[static_cast<std::size_t>(i)],
+                    namzero::select_led_note(midi_cfg, static_cast<std::size_t>(i)),
                     cfg.mod_on && mt == mod_led_type[i]);
         }
         const int dt = namzero::drive_type_index(cfg.drive_type);
         for (int i = 0; i < 3; ++i) {
             note_on(static_cast<std::size_t>(4 + i),
-                    midi_cfg.gboard_drive_led[static_cast<std::size_t>(i)],
+                    namzero::select_led_note(
+                        midi_cfg, namzero::kModTypeCount + static_cast<std::size_t>(i)),
                     cfg.drive_on && dt == i);
         }
-        note_on(7, midi_cfg.gboard_boost_led, g_boost_on);
+        note_on(7,
+                namzero::select_led_note(midi_cfg, namzero::kSelectTriggerCount - 1),
+                g_boost_on);
 
         // LED extra: uno per le azioni che ne hanno uno assegnato e che non
         // sono gia' coperte dai tasti mod/drive/boost qui sopra. Lo stato e'
@@ -2843,7 +2848,30 @@ int main(int argc, char** argv) {
             if (act == namzero::MidiAction::kMod || act == namzero::MidiAction::kDrive) continue;
             const int note = namzero::led_note_for(midi_cfg, act);
             if (note < 0) continue;
-            send_led(extra_led_state[i], note, *slot_flag[i]);
+            extra_on(i, note, *slot_flag[i]);
+        }
+
+        // Stato voluto per nota: OR di tutte le sorgenti. Si manda solo quello
+        // che e' cambiato rispetto all'ultimo invio (al primo giro si manda
+        // tutto, acceso e spento, per spegnere quello che un processo
+        // precedente aveva lasciato acceso).
+        std::array<bool, 8> voluto{};
+        auto raccogli = [&](const GboardLed& st) {
+            if (st.on && st.note >= 0 && st.note <= namzero::kGboardLedMax) {
+                voluto[static_cast<std::size_t>(st.note)] = true;
+            }
+        };
+        for (const auto& st : gboard_led_state) raccogli(st);
+        for (const auto& st : extra_led_state) raccogli(st);
+
+        std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
+        for (std::size_t n = 0; n < gboard_note_state.size(); ++n) {
+            const bool on = voluto[n];
+            if (!led_primed || on != gboard_note_state[n].on) {
+                pending.emplace_back(static_cast<uint8_t>(n), on ? 127 : 0);
+            }
+            gboard_note_state[n].note = static_cast<int>(n);
+            gboard_note_state[n].on = on;
         }
 
         led_primed = true;

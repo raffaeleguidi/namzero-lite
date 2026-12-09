@@ -178,6 +178,7 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 .midi-map .midi-col-kind { width:64px; }
 .midi-map .midi-col-ch { width:64px; }
 .midi-map .midi-col-btn { width:70px; }
+.midi-map .midi-col-del { width:34px; }
 .midi-map .midi-col-st { width:120px; }
 .midi-map tr.midi-group th { padding-top:14px; font-size:11px; color:#4fd1c5;
   text-transform:uppercase; letter-spacing:1px; border-bottom:none; }
@@ -391,14 +392,19 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   <p class="hint">Un comando per riga: <strong>canale</strong> MIDI (1…16),
   <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>, più la
   <strong>Note send</strong> (0…7): la nota MIDI da mandare alla pedaliera
-  perché accenda il suo LED. Serve solo per le azioni senza tasto dedicato: i
-  tasti mod/drive/boost hanno già i loro otto LED. Canale, tipo e numero
-  valgono insieme: lo stesso numero su un altro canale non conta, e un PC non è
-  un CC. «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e
-  compila i tre campi. Numero vuoto = non mappato.</p>
+  perché accenda il suo LED. Canale, tipo e numero valgono insieme: lo stesso
+  numero su un altro canale non conta, e un PC non è un CC. «Learn» prende il
+  prossimo evento (CC o PC, attesa massima 10 s) e compila canale, tipo e numero.
+  Numero vuoto = non mappato.</p>
+  <p class="hint">Il LED lo accende <strong>solo</strong> una riga mappata con una
+  nota: un effetto senza numero o senza nota non ne prende uno in prestito (con
+  8 LED e più di 8 funzioni finirebbe su un LED già usato). Vuoto = nessun LED.
+  Con tremolo 0, univibe 1, phaser 2 e delay 3, il flanger non mappato non
+  accende niente: per averlo in pedaliera, mappalo con la sua nota.</p>
   <p class="hint">La riga <strong>Filter (wah)</strong> è facoltativa: un tasto
   lì acceso/spento il wah come gli altri slot, mentre l'auto-engage continua a
   comandarlo quando muovi il pedale di espressione.</p>
+  <p class="hint" id="midi-gboard-legacy"></p>
   <div id="midi-map"></div>
 </section>
 <section>
@@ -1427,7 +1433,7 @@ function midiBuildMap() {
   const hrow = document.createElement("tr");
   [["", ""], ["Canale", "midi-col-ch"], ["Tipo", "midi-col-kind"],
    ["Numero", "midi-col-num"], ["Note send", "midi-col-led"], ["", "midi-col-btn"],
-   ["", "midi-col-st"]]
+   ["", "midi-col-st"], ["", "midi-col-del"]]
     .forEach(([testo, cls]) => {
       const th = document.createElement("th");
       th.textContent = testo;
@@ -1443,7 +1449,7 @@ function midiBuildMap() {
     const g = document.createElement("tr");
     g.className = "midi-group";
     const gth = document.createElement("th");
-    gth.colSpan = 7;
+    gth.colSpan = 8;
     gth.textContent = title;
     g.append(gth);
     tbody.append(g);
@@ -1491,7 +1497,10 @@ function midiBuildMap() {
       const led = document.createElement("input");
       led.type = "number"; led.min = "-1"; led.max = "7"; led.step = "1";
       led.id = "midi-led-" + id;
-      led.title = "Nota del LED da accendere con questo comando (0…7, vuoto = nessuno)";
+      // La nota vale per ogni riga: il motore la legge dal trigger
+      // (select_led_note) e senza nota la riga non accende nessun LED.
+      led.title = "Nota del LED da accendere con questa riga (0…7). " +
+        "Vuoto = nessun LED: un effetto non mappato non ne prende uno in prestito";
       tdLed.append(led);
 
       const tdBtn = document.createElement("td");
@@ -1509,7 +1518,20 @@ function midiBuildMap() {
       st.id = "midi-learn-" + id + "-st";
       tdSt.append(st);
 
-      tr.append(tdLab, tdCh, tdKind, tdNum, tdLed, tdBtn, tdSt);
+      // Una X per riga: svuota numero e LED (la mappatura) senza dover
+      // azzerare i campi a mano, e al salvataggio la riga sparisce davvero dal
+      // file invece di restare a comandare.
+      const tdDel = document.createElement("td");
+      tdDel.className = "midi-col-del";
+      const del = document.createElement("button");
+      del.className = "btn"; del.type = "button";
+      del.id = "midi-del-" + id;
+      del.textContent = "✕";
+      del.title = "Togli la mappatura di " + label;
+      del.setAttribute("aria-label", "togli la mappatura di " + label);
+      tdDel.append(del);
+
+      tr.append(tdLab, tdCh, tdKind, tdNum, tdLed, tdBtn, tdSt, tdDel);
       tbody.append(tr);
     });
   };
@@ -1547,6 +1569,34 @@ function midiValidNum(n) {
   return Number.isInteger(n) && n >= 0 && n <= 127;
 }
 
+// Nota LED implicita di un file vecchio (senza "triggers"): la tabella
+// gboard.mod_led / drive_led / boost_led. Serve a MOSTRARLA nel campo, cosi'
+// chi salva da un file vecchio non perde i LED: appena salva, la nota diventa
+// esplicita nel trigger. Gli slot e i modi del delay non ne hanno una.
+function midiLegacyLed(key) {
+  const gb = midiConfig.gboard || {};
+  // L'indice e' quello del tipo nell'ordine di kModTypeNames/kDriveTypeNames,
+  // non la posizione nella tabella della pagina: cosi' riordinare le righe non
+  // sposta le note.
+  const posto = (prefisso, nomi) => {
+    if (key.indexOf(prefisso + ".") !== 0) return -1;
+    return nomi.indexOf(key.slice(prefisso.length + 1));
+  };
+  const daTabella = (i, note) =>
+    (i >= 0 && Array.isArray(note) && Number.isInteger(note[i]) && note[i] >= 0)
+      ? note[i] : null;
+  const mod = daTabella(posto("mod", ["tremolo", "univibe", "flanger", "phaser"]),
+                        gb.mod_led);
+  if (mod !== null) return mod;
+  const drive = daTabella(posto("drive", ["fuzz", "klon", "tubescreamer"]),
+                          gb.drive_led);
+  if (drive !== null) return drive;
+  if (key === "boost" && Number.isInteger(gb.boost_led) && gb.boost_led >= 0) {
+    return gb.boost_led;
+  }
+  return null;
+}
+
 function fillMidiForm(cfg) {
   cfg = cfg || {};
   midiConfig = cfg;
@@ -1558,18 +1608,50 @@ function fillMidiForm(cfg) {
                  .some(src => midiSourceMatches(n, src))).join(", "));
 
   const triggers = cfg.triggers || {};
+  const gbLegacy = midiLegacyPcRoutes(cfg.gboard || {});
+  const gbCh = (cfg.gboard && Number.isInteger(cfg.gboard.pc_effects_channel))
+    ? cfg.gboard.pc_effects_channel : 9;
   [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key]) => {
+    const id = midiId(key);
     const t = triggers[key];
     const d = t || midiLegacyDefault(key);
     const num = (d && Number.isFinite(Number(d.num))) ? Number(d.num) : -1;
-    midiSetValue("midi-kind-" + midiId(key), (d && d.kind === "pc") ? "pc" : "cc");
-    midiSetValue("midi-ch-" + midiId(key), (d && d.channel) ? d.channel : 1);
+    midiSetValue("midi-kind-" + id, (d && d.kind === "pc") ? "pc" : "cc");
+    midiSetValue("midi-ch-" + id, (d && d.channel) ? d.channel : 1);
     // un numero negativo (legacy -1) equivale a "non mappato"
-    midiSetValue("midi-num-" + midiId(key), num >= 0 ? num : "");
-    // Il LED non si eredita dalla vecchia config (li' non c'era): vuoto =
-    // nessun LED, che e' il default sicuro.
-    midiSetValue("midi-led-" + midiId(key),
-                 (t && Number.isInteger(t.led) && t.led >= 0) ? t.led : "");
+    midiSetValue("midi-num-" + id, num >= 0 ? num : "");
+    // Il LED viene solo dalla riga mappata. Per i file vecchi (senza trigger)
+    // si mostra la nota implicita di gboard.*_led sulla riga che ha gia' un
+    // numero: e' quella che il motore manda oggi, e salvando diventa esplicita.
+    // Su una riga non mappata il campo resta vuoto: un tipo senza numero non
+    // deve accendere niente (prima il flanger non mappato prendeva la nota del
+    // phaser).
+    let led = (t && Number.isInteger(t.led) && t.led >= 0) ? t.led : "";
+    if (t === undefined && num >= 0) {
+      const implicita = midiLegacyLed(key);
+      if (implicita !== null) led = implicita;
+    }
+    midiSetValue("midi-led-" + id, led);
+    // Riga che non puo' partire: PC mappato su un canale diverso da quello su
+    // cui la pedaliera lo manda, mentre la tabella storica se lo prende su
+    // quell'altro canale. Prima il sintomo era "ho assegnato PC 2 al phaser e
+    // si accende il flanger", senza una riga che lo dicesse.
+    if (d && d.kind === "pc" && num >= 0 && cfg.gboard && cfg.gboard.pc_effects &&
+        Number(d.channel) !== gbCh) {
+      const rubata = gbLegacy.find(r => r.pc === num);
+      // Solo se il messaggio farebbe un'altra cosa: con drive.fuzz sul PC 4 la
+      // tabella storica accende lo stesso fuzz, quindi non c'e' niente da dire.
+      const mia = key.indexOf(".") >= 0 ? key.split(".").pop() : key;
+      // Il nome legacy puo' avere lo spazio che la chiave non ha
+      // ("tube screamer" / "tubescreamer"): sono lo stesso effetto.
+      const normalizza = (s) => String(s).replace(/\s+/g, "").toLowerCase();
+      const st = $("midi-learn-" + id + "-st");
+      if (rubata && normalizza(rubata.nome) !== normalizza(mia) && st) {
+        st.textContent = "non parte: PC " + num + " su ch " + gbCh +
+                         " è " + rubata.nome;
+        st.className = "hint warn";
+      }
+    }
   });
 
   // Espressione, auto-engage, looper, BLE.
@@ -1597,7 +1679,61 @@ function fillMidiForm(cfg) {
   const ble = cfg.ble || {};
   midiSetValue("midi-ble-socket", ble.socket || "");
 
+  midiRenderLegacyPc(cfg.gboard || {});
+
   $("midi-save").disabled = false;
+}
+
+// Percorso PC storico della G-Board: quali numeri sono cablati e su quale
+// azione, nell'ordine che usa il motore (mod, boost, drive).
+function midiLegacyPcRoutes(gb) {
+  const fuori = [];
+  const aggiungi = (nomi, pcs) => {
+    if (!Array.isArray(pcs)) return;
+    nomi.forEach((n, i) => {
+      if (Number.isInteger(pcs[i]) && pcs[i] >= 0) fuori.push({ pc: pcs[i], nome: n });
+    });
+  };
+  aggiungi(["tremolo", "univibe", "flanger", "phaser"], gb.mod_pc);
+  if (Number.isInteger(gb.boost_pc) && gb.boost_pc >= 0 &&
+      !fuori.some(r => r.pc === gb.boost_pc)) {
+    fuori.push({ pc: gb.boost_pc, nome: "boost" });
+  }
+  aggiungi(["fuzz", "klon", "tube screamer"], gb.drive_pc);
+  return fuori;
+}
+
+// La G-Board ha anche un percorso Program Change "storico" (gboard.pc_effects),
+// che non si vedeva da nessuna parte nella UI: con quel flag acceso PC 0-3 sul
+// canale 9 scelgono i quattro tipi di mod e PC 4-6 i drive, anche se qui sopra
+// non c'e' nessuna riga. Era il motivo per cui un PC "assegnato" al phaser
+// continuava ad accendere il flanger: il messaggio arrivava a quella tabella.
+// Qui si scrive nero su bianco quali PC sono cablati e su quale canale, cosi'
+// si sa cosa sovrascrivere (una riga con lo stesso PC e canale ha la precedenza).
+function midiRenderLegacyPc(gb) {
+  const el = $("midi-gboard-legacy");
+  if (!el) return;
+  const modNomi = ["tremolo", "univibe", "flanger", "phaser"];
+  const driveNomi = ["fuzz", "klon", "tube screamer"];
+  const lista = (nomi, pcs) => nomi.map((n, i) => {
+    const pc = Array.isArray(pcs) && Number.isInteger(pcs[i]) ? pcs[i] : null;
+    return (pc === null || pc < 0) ? null : pc + " " + n;
+  }).filter(Boolean).join(" · ");
+  const pezzi = [lista(modNomi, gb.mod_pc), lista(driveNomi, gb.drive_pc),
+                 (Number.isInteger(gb.boost_pc) && gb.boost_pc >= 0)
+                   ? gb.boost_pc + " boost" : ""].filter(Boolean);
+  if (!gb.pc_effects || !pezzi.length) {
+    el.textContent = "";
+    el.className = "hint hidden";
+    return;
+  }
+  const ch = Number.isInteger(gb.pc_effects_channel) ? gb.pc_effects_channel : 9;
+  el.textContent = "Program Change cablati nella G-Board (gboard.pc_effects, " +
+    "canale " + ch + "): " + pezzi.join(" · ") + ". Valgono solo per i PC che " +
+    "nessuna riga qui sopra prende sullo stesso canale: se un tasto deve fare " +
+    "un'altra cosa, mappalo su questo canale (o impara il tasto con Learn) e " +
+    "togli con ✕ la riga che lo ruba.";
+  el.className = "hint warn";
 }
 
 function midiReadInt(id, lo, hi, etichetta) {
@@ -1630,7 +1766,10 @@ function readMidiForm() {
     const id = midiId(key);
     const raw = ($("midi-num-" + id) || {}).value;
     const rawStr = (raw === undefined || raw === null) ? "" : String(raw).trim();
-    if (rawStr === "") return;      // non mappato: la riga non entra in triggers
+    // Numero vuoto = non mappato. La riga entra comunque in "triggers" con
+    // null, che al salvataggio toglie la chiave dal file: dire "questa riga non
+    // c'e'" e' l'unico modo per cancellare una mappatura che esisteva.
+    if (rawStr === "") { triggers[key] = null; return; }
     const num = midiReadInt("midi-num-" + id, 0, 127, label + " · numero");
     const ch = midiReadInt("midi-ch-" + id, 1, 16, label + " · canale");
     const kind = ($("midi-kind-" + id) || {}).value === "pc" ? "pc" : "cc";
@@ -1823,6 +1962,19 @@ function midiLearnTick(key, id) {
   });
 }
 
+function midiClearRow(key, label) {
+  const id = midiId(key);
+  if (midiLearn && midiLearn.key === key) midiLearnStop("", "");
+  midiSetValue("midi-num-" + id, "");
+  midiSetValue("midi-led-" + id, "");
+  const st = $("midi-learn-" + id + "-st");
+  if (st) {
+    st.textContent = "tolta · Salva per applicare";
+    st.className = "hint warn";
+  }
+  midiMsg("Riga \"" + label + "\" tolta: premi Salva MIDI per applicarla.", "warn");
+}
+
 function midiLearnStart(key) {
   const id = midiId(key);
   const btn = $("midi-learn-" + id);
@@ -1838,7 +1990,7 @@ function midiLearnStart(key) {
 
 function initMidi() {
   midiBuildMap();
-  [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key]) => {
+  [...MIDI_SLOT_ROWS, ...MIDI_SELECT_ROWS].forEach(([key, label]) => {
     const id = midiId(key);
     const btn = $("midi-learn-" + id);
     if (!btn) return;
@@ -1846,6 +1998,8 @@ function initMidi() {
       if (midiLearn && midiLearn.key === key) midiLearnStop("Learn annullato", "");
       else { if (midiLearn) midiLearnStop("", ""); midiLearnStart(key); }
     });
+    const del = $("midi-del-" + id);
+    if (del) del.addEventListener("click", () => midiClearRow(key, label));
   });
   const save = $("midi-save");
   if (save) save.addEventListener("click", saveMidi);

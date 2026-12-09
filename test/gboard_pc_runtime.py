@@ -45,6 +45,55 @@ BLE = "/tmp/namzero-lite-ble.sock"
 MOD_TYPES = ["tremolo", "univibe", "flanger", "phaser"]
 DRIVE_TYPES = ["fuzz", "klon", "tubescreamer"]
 
+# Note dei LED effettive: quelle dei trigger se ci sono, altrimenti quelle fisse
+# di gboard.*_led (regola di select_led_note nel motore). Si leggono dal repo in
+# main(), cosi' il test segue una mappa che sposta un mod su un'altra nota.
+EFF_MOD_LED = [0, 1, 2, 3]
+EFF_DRIVE_LED = [4, 5, 6]
+EFF_BOOST_LED = 7
+
+
+def load_effective_leds(repo):
+    """Note LED attese, con la regola del motore (select_led_note).
+
+    Accende solo la riga mappata con una nota; un gruppo senza nessun trigger
+    usa la tabella storica gboard.*_led.
+    """
+    global EFF_MOD_LED, EFF_DRIVE_LED, EFF_BOOST_LED
+    try:
+        with open(os.path.join(repo, "config", "midi.json")) as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        return
+    trg = cfg.get("triggers") or {}
+    gb = cfg.get("gboard") or {}
+    gruppi = [
+        (["mod." + t for t in MOD_TYPES], list(EFF_MOD_LED), [0, 1, 2, 3]),
+        (["drive." + t for t in DRIVE_TYPES], list(EFF_DRIVE_LED), [4, 5, 6]),
+        (["boost"], [EFF_BOOST_LED], [7]),
+    ]
+    if isinstance(gb.get("mod_led"), list) and len(gb["mod_led"]) == len(MOD_TYPES):
+        gruppi[0] = (gruppi[0][0], gb["mod_led"], [0, 1, 2, 3])
+    if isinstance(gb.get("drive_led"), list) and len(gb["drive_led"]) == len(DRIVE_TYPES):
+        gruppi[1] = (gruppi[1][0], gb["drive_led"], [4, 5, 6])
+    if isinstance(gb.get("boost_led"), int) and not isinstance(gb["boost_led"], bool):
+        gruppi[2] = (gruppi[2][0], [gb["boost_led"]], [7])
+
+    note = []
+    for chiavi, tabella, base in gruppi:
+        mappato = any(isinstance(trg.get(k), dict) for k in chiavi)
+        for i, k in enumerate(chiavi):
+            r = trg.get(k)
+            led = r.get("led") if isinstance(r, dict) else None
+            if isinstance(led, int) and not isinstance(led, bool) and led >= 0:
+                note.append(led)
+            elif mappato:
+                note.append(-1)
+            else:
+                v = tabella[i] if i < len(tabella) else base[i]
+                note.append(v if isinstance(v, int) and v >= 0 else base[i])
+    EFF_MOD_LED, EFF_DRIVE_LED, EFF_BOOST_LED = note[:4], note[4:7], note[7]
+
 ok_count = 0
 fail_count = 0
 failures = []
@@ -321,11 +370,11 @@ def leds_expected(st):
     drive_on = bool(st["slots"]["drive"]["on"])
     drive_type = st["slots"]["drive"]["type"]
     out = []
-    for i, note in enumerate(gb.get("mod_led", [])):
+    for i, note in enumerate(EFF_MOD_LED):
         out.append({"note": note, "on": mod_on and mod_type == MOD_TYPES[i]})
-    for i, note in enumerate(gb.get("drive_led", [])):
+    for i, note in enumerate(EFF_DRIVE_LED):
         out.append({"note": note, "on": drive_on and drive_type == DRIVE_TYPES[i]})
-    out.append({"note": gb.get("boost_led"), "on": bool(st["boost"])})
+    out.append({"note": EFF_BOOST_LED, "on": bool(st["boost"])})
     return out
 
 
@@ -716,6 +765,7 @@ def main():
                     default="auto")
     args = ap.parse_args()
     repo = os.path.abspath(os.path.expanduser(args.repo))
+    load_effective_leds(repo)
     midi_path = os.path.join(repo, "config/midi.json")
     presets_path = os.path.join(repo, "config/presets.json")
     last_slot_path = os.path.join(repo, "config/.last_slot")

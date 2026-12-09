@@ -120,6 +120,19 @@ permette di legare un'azione a un CC **o** a un PC, specificando il canale:
 `cc` come prima. Se un'azione compare in `triggers`, quella regola prevale
 sulla sua voce in `cc`.
 
+Due righe che prendono lo **stesso messaggio** (stesso `kind`, `num` e
+`channel`) sono un errore: con una sola pressione partirebbero due azioni e il
+motore ne eseguirebbe una sola, la prima in ordine di tabella (il flanger prima
+del phaser), lasciando l'altra muta. Il file viene rifiutato al caricamento e il
+salvataggio dalla UI lo blocca dicendo quali due righe si contendono il
+messaggio. Lo stesso numero su **canali diversi** resta lecito: sono due comandi
+distinti.
+
+Per **togliere** una mappatura c'è la ✕ a fine riga in Impostazioni → MIDI:
+svuota numero e LED, e al salvataggio la riga sparisce da `triggers` (la UI
+manda `null`, che toglie la chiave invece di lasciarla com'era). Svuotare solo
+il numero a mano e premere Salva ha lo stesso effetto.
+
 Perché il canale è esplicito: due pedaliere diverse possono mandare lo stesso
 numero su canali diversi, e senza il canale una pressione sul canale sbagliato
 farebbe scattare l'azione. Con `kind: "cc"` il canale viene rispettato anche
@@ -130,16 +143,21 @@ per i Control Change.
 Con `triggers` la pedaliera non ha più bisogno di una sezione sua, perché tutto
 quello che serviva era già implicito nella mappatura:
 
-- **i LED** sono uno per slot e la loro nota si ricava dal **Program Change**
-  del tasto: la pedaliera ha un LED per tasto e la nota coincide con il PC che
-  quel tasto manda. Se il delay sta sul `PC 3`, il suo LED è la nota 3. Per uno
-  slot comandato da un CC non c'è nessun PC da cui derivarla, quindi non si
-  manda niente: meglio nessun LED che uno sbagliato (prima si spediva il numero
-  del CC, es. 20, e la pedaliera accendeva un tasto a caso).
-  Se la nota derivata non è quella giusta si scrive a mano:
-  `"triggers": {"delay": {"kind": "pc", "num": 3, "channel": 9, "led": 11}}`.
-  Per scoprire quale nota corrisponde a quale tasto:
-  `./scripts/led-sweep` le accende in sequenza.
+- **i LED** li accende **solo una riga mappata con una nota**: la nota del
+  trigger se c'è (`"mod.phaser": {"led": 2}`), altrimenti nessun LED. Un
+  effetto che non hai mappato non prende in prestito il LED di un altro: con 8
+  LED e più di 8 funzioni, "il primo libero" vuol dire accenderne uno sbagliato
+  (il flanger non mappato accendeva la nota 2 del phaser). Se lo vuoi in
+  pedaliera, mappalo con la sua nota:
+  `"triggers": {"delay": {"kind": "pc", "num": 3, "channel": 9, "led": 3}}`.
+  Le note 0..7 corrispondono ai tasti (pulsante 1 = nota 0). Per scoprire quale
+  nota corrisponde a quale tasto: `./scripts/led-sweep`.
+  **Eccezione**: un file che per un gruppo di tasti (mod, drive, boost) non ha
+  *nessun* trigger usa ancora `gboard.mod_led` / `drive_led` / `boost_led`; è
+  il comportamento dei file scritti prima di `triggers`. Appena una riga del
+  gruppo viene mappata, il gruppo passa al modo esplicito. La pagina mostra la
+  nota implicita nel campo **Note send** delle righe già mappate, così salvando
+  da un file vecchio non si perdono i LED.
 - **lo stato dei LED** è quello dello slot, letto dallo stato del motore e non
   dalla strada che l'ha cambiato: MIDI, UI e caricamento preset passano tutti
   da `apply_leds()`, quindi accendere il delay dall'interfaccia accende anche il
@@ -155,7 +173,23 @@ quello che serviva era già implicito nella mappatura:
 **Learn** accanto a ogni azione. Si preme Learn, si preme il tasto fisico, e la
 pagina scrive tipo, numero e canale dell'evento ricevuto (`PC 11 · ch 9`).
 Funziona sia con i CC sia con i PC perché il motore registra l'ultimo evento
-**prima** di qualsiasi filtro.
+**prima** di qualsiasi filtro. La colonna **Note send** scrive la nota del LED:
+per le azioni senza tasto dedicato è l'unico modo di accenderne uno, per mod e
+drive sostituisce la nota fissa di `gboard.mod_led/drive_led` (lasciandola vuota
+resta quella).
+
+### Il percorso PC "storico" della G-Board (`gboard.pc_effects`)
+
+Se `midi.json` ha `gboard.pc_effects: true`, i PC 0-3 sul canale
+`gboard.pc_effects_channel` (default 9) scelgono **sempre** tremolo, univibe,
+flanger e phaser, e i PC 4-6 i drive: è la mappa cablata nata prima di
+`triggers`, e non passa dalla tabella. Una riga di `triggers` con lo **stesso PC
+e canale** ha la precedenza; su un **altro canale** no, e il messaggio arriva
+alla tabella storica. Per questo un PC assegnato al phaser sul canale 1
+continuava ad accendere il flanger: la pedaliera manda sul canale 9. Quando
+`pc_effects` è acceso la pagina lo scrive sopra la tabella (`Program Change
+cablati…`); per usare un PC con un'altra azione, mappala su quel canale (o
+impara il tasto con Learn) e togli la riga che lo ruba con ✕.
 
 ### XTONE: i tre gruppi (A verde, B blu, C rosso)
 
