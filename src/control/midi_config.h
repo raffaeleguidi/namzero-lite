@@ -18,6 +18,7 @@ namespace namzero {
 enum class MidiAction {
     kGate = 0,
     kComp,
+    kFilter,
     kDrive,
     kMod,
     kAmp,
@@ -33,6 +34,7 @@ inline const char* midi_action_name(MidiAction a) {
     switch (a) {
         case MidiAction::kGate: return "gate";
         case MidiAction::kComp: return "comp";
+        case MidiAction::kFilter: return "filter";
         case MidiAction::kDrive: return "drive";
         case MidiAction::kMod: return "mod";
         case MidiAction::kAmp: return "amp";
@@ -101,8 +103,10 @@ struct MidiConfig {
     bool wah_invert = false;
 
     // Un CC per azione; -1 = nessun binding. Di default restano legati solo i
-    // tre storici, cosi' senza file il comportamento non cambia.
-    std::array<int, kMidiActionCount> slot_cc = {-1, -1, 20, 10, -1, -1, 11, -1};
+    // tre storici, cosi' senza file il comportamento non cambia. Il filter
+    // (wah) e' mappabile come gli altri slot: senza CC resta comandato dal
+    // solo auto-engage dell'espressione, che e' il comportamento storico.
+    std::array<int, kMidiActionCount> slot_cc = {-1, -1, -1, 20, 10, -1, -1, 11, -1};
 
     // Trigger espliciti (blocco "triggers"): stessa azione, ma con tipo di
     // messaggio e canale scelti. set=false = si usa solo slot_cc.

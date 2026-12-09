@@ -45,6 +45,9 @@
     "autostart_threshold_db": -42.0,
     "max_seconds": 60
   },
+  "nam": {
+    "full": false
+  },
   "start_slot": -1,
   "tuner": {
     "reference_hz": 415.3,

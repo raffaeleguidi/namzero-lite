@@ -78,49 +78,6 @@ unsigned channel_count(AudioDeviceID dev, AudioObjectPropertyScope scope) {
 
 }  // namespace
 
-// ── anello ────────────────────────────────────────────────────────────────
-
-void CoreAudioDuplex::FrameRing::reset(std::size_t frames) {
-    capacity = frames;
-    // Un frame in piu': serve a distinguere "pieno" da "vuoto" senza un
-    // contatore aggiuntivo.
-    buf.assign((frames + 1) * kChannels, 0);
-    write.store(0, std::memory_order_relaxed);
-    read.store(0, std::memory_order_relaxed);
-}
-
-std::size_t CoreAudioDuplex::FrameRing::used() const {
-    const std::size_t w = write.load(std::memory_order_acquire);
-    const std::size_t r = read.load(std::memory_order_acquire);
-    return (w >= r) ? (w - r) : (capacity + 1 - r + w);
-}
-
-std::size_t CoreAudioDuplex::FrameRing::push(const int32_t* src, std::size_t frames) {
-    std::size_t w = write.load(std::memory_order_relaxed);
-    const std::size_t r = read.load(std::memory_order_acquire);
-    const std::size_t freef = ((w >= r) ? (capacity + 1 - w + r) : (r - w)) - 1;
-    const std::size_t n = std::min(frames, freef);
-    for (std::size_t i = 0; i < n; ++i) {
-        std::memcpy(&buf[w * kChannels], src + i * kChannels, kChannels * sizeof(int32_t));
-        w = (w + 1 > capacity) ? 0 : w + 1;
-    }
-    write.store(w, std::memory_order_release);
-    return n;
-}
-
-std::size_t CoreAudioDuplex::FrameRing::pop(int32_t* dst, std::size_t frames) {
-    std::size_t r = read.load(std::memory_order_relaxed);
-    const std::size_t w = write.load(std::memory_order_acquire);
-    const std::size_t avail = (w >= r) ? (w - r) : (capacity + 1 - r + w);
-    const std::size_t n = std::min(frames, avail);
-    for (std::size_t i = 0; i < n; ++i) {
-        std::memcpy(dst + i * kChannels, &buf[r * kChannels], kChannels * sizeof(int32_t));
-        r = (r + 1 > capacity) ? 0 : r + 1;
-    }
-    read.store(r, std::memory_order_release);
-    return n;
-}
-
 // ── elenco device ─────────────────────────────────────────────────────────
 
 std::string list_devices_json() {
@@ -189,6 +146,7 @@ void CoreAudioDuplex::clear() {
         out_sem_ = MACH_PORT_NULL;
     }
     dev_id_ = kAudioObjectUnknown;
+    frames_seen_ = 0;   // il prossimo open riparte col warmup
     in_ring_.reset(0);
     out_ring_.reset(0);
     in_scratch_.clear();
@@ -502,6 +460,17 @@ OSStatus CoreAudioDuplex::on_io(const AudioBufferList* input, AudioBufferList* o
     const std::size_t ch = device_channels_;
     const std::size_t chunk = scratch_frames_;   // mai allocare qui dentro
 
+    // Warmup: i primi blocchi servono a riempire gli anelli (il device chiede
+    // audio prima che il motore abbia prodotto qualcosa), quindi contano come
+    // "buchi" mille volte e non sono glitch: sono l'avvio. Si contano solo
+    // dopo ~1 s di device in moto, cosi' il contatore in UI parte da zero e
+    // segnala soltanto quello che succede mentre si suona.
+    const bool warm = frames_seen_ < static_cast<unsigned long long>(rate_);
+    if (input != nullptr && input->mNumberBuffers > 0 && input->mBuffers[0].mData != nullptr &&
+        bytes_per_frame_ != 0) {
+        frames_seen_ += input->mBuffers[0].mDataByteSize / bytes_per_frame_;
+    }
+
     // ── capture: float32 del device -> int32 nell'anello ──────────────────
     if (input != nullptr && input->mNumberBuffers > 0 && input->mBuffers[0].mData != nullptr &&
         bytes_per_frame_ != 0) {
@@ -521,7 +490,7 @@ OSStatus CoreAudioDuplex::on_io(const AudioBufferList* input, AudioBufferList* o
                 }
             }
             const std::size_t pushed = in_ring_.push(in_scratch_.data(), n);
-            if (pushed < n) overruns_.fetch_add(1, std::memory_order_relaxed);
+            if (pushed < n && !warm) overruns_.fetch_add(1, std::memory_order_relaxed);
             if (pushed > 0) semaphore_signal(in_sem_);
         }
     }
@@ -534,7 +503,7 @@ OSStatus CoreAudioDuplex::on_io(const AudioBufferList* input, AudioBufferList* o
         for (std::size_t off = 0; off < frames; off += chunk) {
             const std::size_t n = std::min(chunk, frames - off);
             const std::size_t got = out_ring_.pop(out_scratch_.data(), n);
-            if (got < n) underruns_.fetch_add(1, std::memory_order_relaxed);
+            if (got < n && !warm) underruns_.fetch_add(1, std::memory_order_relaxed);
             if (got > 0) semaphore_signal(out_sem_);
             for (std::size_t i = 0; i < n; ++i) {
                 for (std::size_t c = 0; c < kChannels; ++c) {

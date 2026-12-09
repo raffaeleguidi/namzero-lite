@@ -65,10 +65,11 @@ inline std::vector<std::string> audio_device_candidates(const std::string& confi
     };
     add(configured);
     add("default");
-#if !defined(__APPLE__)
-    // "hw:XTONE" e' un nome ALSA: su macOS non esiste e tentarlo significa
-    // solo una riga d'errore in piu' nel log. Il device predefinito di
-    // sistema ("default") e' l'equivalente giusto.
+#if !defined(__APPLE__) && !defined(_WIN32)
+    // "hw:XTONE" e' un nome ALSA: su macOS e Windows non esiste e tentarlo
+    // significa solo una riga d'errore in piu' nel log. Il device predefinito
+    // di sistema ("default") e' l'equivalente giusto: su Windows e' l'endpoint
+    // WASAPI con quel ruolo, non un nome da sapere.
     add("hw:XTONE");
 #endif
     return out;

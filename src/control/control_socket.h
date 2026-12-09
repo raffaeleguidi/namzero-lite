@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "control/socket_util.h"
+
 namespace namzero {
 
 // Riga completa arrivata da un client, con l'id della connessione.
@@ -30,7 +32,7 @@ public:
 
     bool listen(const std::string& path, std::string& err);
     void close();
-    bool is_open() const { return fd_ >= 0; }
+    bool is_open() const { return fd_ != socket_util::kInvalidSocket; }
     bool connected() const { return !clients_.empty(); }
     std::size_t client_count() const { return clients_.size(); }
     // Connessioni accettate da sempre: il thread ctl la usa per accorgersi
@@ -46,7 +48,8 @@ public:
 
 private:
     struct Client {
-        int fd = -1;
+        // SOCKET su Windows, int altrove: vedi control/socket_util.h.
+        socket_util::socket_t fd = socket_util::kInvalidSocket;
         int id = -1;
         std::string in;
         std::string out;
@@ -60,7 +63,7 @@ private:
     bool flush(Client& c);
     bool queue(Client& c, const std::string& line);
 
-    int fd_ = -1;
+    socket_util::socket_t fd_ = socket_util::kInvalidSocket;
     int next_id_ = 1;
     std::uint64_t accepted_total_ = 0;
     std::string path_;

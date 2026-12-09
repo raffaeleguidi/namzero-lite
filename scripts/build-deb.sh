@@ -9,7 +9,7 @@
 #   /lib/systemd/system/    unit riscritte per /opt/namzero-lite
 #   /usr/local/sbin/        namzero-ctl
 #   /usr/bin/               namzero-lite-gui (launcher WebKitGTK)
-#   /usr/share/applications/ + icons/hicolor/scalable/apps/
+#   /usr/share/applications/ + icons/hicolor/<N>x<N>/apps/
 #   /etc/default/namzero    conffile con l'utente autorizzato a namzero-ctl
 #   DEBIAN/templates+config debconf: modalita' desktop o service
 #
@@ -228,7 +228,7 @@ mkdir -p \
   "$STAGE/usr/local/sbin" \
   "$STAGE/usr/bin" \
   "$STAGE/usr/share/applications" \
-  "$STAGE/usr/share/icons/hicolor/scalable/apps" \
+  "$STAGE/usr/share/icons/hicolor" \
   "$STAGE/etc/default" \
   "$STAGE/lib/systemd/system"
 
@@ -263,11 +263,19 @@ if [ -f packaging/desktop/namzero-lite.desktop ]; then
 else
   echo "ATTENZIONE: packaging/desktop/namzero-lite.desktop assente" >&2
 fi
-if [ -f packaging/desktop/namzero-lite.svg ]; then
-  install -m 0644 packaging/desktop/namzero-lite.svg \
-    "$STAGE/usr/share/icons/hicolor/scalable/apps/namzero-lite.svg"
-else
-  echo "ATTENZIONE: packaging/desktop/namzero-lite.svg assente" >&2
+# Icona: PNG per ogni taglia in hicolor (l'icona del .desktop si chiama
+# namzero-lite, e il tema la cerca in hicolor/<N>x<N>/apps/). Gli asset si
+# generano da assets/ con scripts/make-icons.py e sono gia' nel repo.
+icon_count=0
+for icon in packaging/desktop/icons/hicolor/*/apps/namzero-lite.png; do
+  [ -f "$icon" ] || continue
+  rel="${icon#packaging/desktop/icons/hicolor/}"
+  mkdir -p "$STAGE/usr/share/icons/hicolor/$(dirname "$rel")"
+  install -m 0644 "$icon" "$STAGE/usr/share/icons/hicolor/$rel"
+  icon_count=$((icon_count + 1))
+done
+if [ "$icon_count" -eq 0 ]; then
+  echo "ATTENZIONE: nessuna icona in packaging/desktop/icons/hicolor/: il menu usera' quella di default" >&2
 fi
 
 # Modelli NAM di fabbrica: si prendono quelli presenti nel checkout locale

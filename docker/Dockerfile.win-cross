@@ -1,0 +1,54 @@
+# Cross-compilazione e test di namzero-lite per Windows x64, senza Windows.
+#
+# L'immagine contiene il compilatore mingw-w64 (che non sostituisce MSVC: lo
+# affianca) e wine64, usato solo come *esecutore* dei test: l'audio vero non
+# c'e' (Docker non fa passthrough di /dev/snd ne' di USB), quindi i test che
+# aprono un device restano impossibili qui. Vedi WIN_PLAN.md §11.
+#
+# Uso (scripts/build-win.sh lo fa da solo):
+#   docker build -f docker/Dockerfile.win-cross -t namzero-win-cross docker/
+#   docker run --rm -v "$PWD":/src -w /src namzero-win-cross \
+#       ./scripts/build-win.sh --in-container
+#
+# La piattaforma e' fissata a linux/amd64: wine64 e' un emulatore di processi
+# Windows su kernel Linux, non un emulatore di CPU. Su un host arm64 servirebbe
+# qemu e il ciclo diventerebbe lentissimo.
+FROM --platform=linux/amd64 debian:bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update -qq \
+ && apt-get install -y --no-install-recommends \
+      g++-mingw-w64-x86-64 \
+      gcc-mingw-w64-x86-64 \
+      binutils-mingw-w64-x86-64 \
+      cmake \
+      ninja-build \
+      make \
+      pkg-config \
+      ca-certificates \
+      wine64 \
+      wine \
+      file \
+ && rm -rf /var/lib/apt/lists/*
+
+# Debian installa due varianti di g++ mingw: la default e' "win32", che non
+# espone std::thread/std::mutex (il motore ne fa uso ovunque). Serve la
+# variante "posix", che usa winpthreads.
+RUN update-alternatives --set x86_64-w64-mingw32-g++ \
+      /usr/bin/x86_64-w64-mingw32-g++-posix \
+ && update-alternatives --set x86_64-w64-mingw32-gcc \
+      /usr/bin/x86_64-w64-mingw32-gcc-posix
+
+# Prefix Wine creato al primo uso. WINEDEBUG=-all evita che ogni test stampi
+# centinaia di righe di fixme/err che non interessano.
+ENV WINEPREFIX=/wineprefix \
+    WINEDEBUG=-all \
+    WINEDLLOVERRIDES="mscoree,mshtml="
+
+# Il prefix va inizializzato UNA volta nell'immagine, altrimenti ogni test
+# paga l'avvio da zero (~2 s l'uno).
+RUN wineboot --init >/dev/null 2>&1 || true
+
+WORKDIR /src

@@ -42,6 +42,7 @@ from AppKit import (  # noqa: E402
     NSApplication,
     NSApplicationActivationPolicyRegular,
     NSBackingStoreBuffered,
+    NSImage,
     NSMakeRect,
     NSMenu,
     NSMenuItem,
@@ -233,9 +234,38 @@ class MacLauncher(gui.Launcher):
 
     # ── avvio ─────────────────────────────────────────────────────────────
 
+    def _apply_bundle_icon(self, app) -> None:
+        """Icona del processo, presa dalla .icns del bundle.
+
+        Il Finder mostra gia' l'icona giusta perche' legge il bundle. Il
+        processo pero' non e' l'eseguibile del bundle: Contents/MacOS/
+        namzero-lite e' uno script che fa exec del python del venv, che sta in
+        ~/Library/Application Support. Dopo l'exec LaunchServices non ha piu'
+        l'app bundle sotto il binario in esecuzione e per Dock, Cmd-Tab e
+        finestre usa l'icona che trova associata al processo (capita quella
+        vecchia, rimasta in cache da un'installazione precedente). Impostarla
+        qui la rende indipendente da come il processo e' stato avviato.
+        """
+        resources = os.path.dirname(_HERE)          # Contents/Resources
+        icns = os.path.join(resources, "namzero-lite.icns")
+        img = None
+        if os.path.exists(icns):
+            img = NSImage.alloc().initWithContentsOfFile_(icns)
+        if img is None:
+            # Ultima risorsa: il nome registrato nel bundle (NSImage cerca
+            # anche nelle Resources dell'app).
+            img = NSImage.imageNamed_("namzero-lite")
+        if img is None:
+            self._note("icona: nessuna .icns nel bundle")
+            return
+        app.setApplicationIconImage_(img)
+
     def run(self) -> None:
         app = NSApplication.sharedApplication()
         app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
+        # Prima di far comparire qualunque finestra: da qui in poi Dock e
+        # Cmd-Tab leggono questa immagine.
+        self._apply_bundle_icon(app)
         # Senza NSApplicationMain (qui non c'e': siamo uno script Python)
         # finishLaunching va chiamato a mano, altrimenti le finestre create
         # prima di run() possono non comparire sullo schermo.

@@ -133,8 +133,9 @@ Il Chocolate configurato con l'app M-Vave manda, di default, **CC 32/33/34/35**
 ```
 
 Tutti i gruppi `*_select` sono radio button: spento + tasto → accende con quella
-scelta; altro tasto → cambia; stesso tasto → spegne. Il **wah** non e' mappabile:
-lo comanda solo il pedale di espressione (auto-engage). Dettagli in
+scelta; altro tasto → cambia; stesso tasto → spegne. Il **wah** ha una riga sua
+(`filter`) ma nel file di esempio è senza CC: lo comanda il pedale di
+espressione (auto-engage), a meno di assegnargli un CC o un PC. Dettagli in
 [midi.md](midi.md).
 
 ## Se non funziona

@@ -32,12 +32,46 @@ import urllib.request
 APP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.environ.get("NAMZERO_ROOT") or APP
 WEB = os.path.join(APP, "web")
-# Socket di controllo del motore. Nome per-utente: in /tmp c'e' lo sticky
-# bit, quindi un residuo di un'altra esecuzione di un ALTRO utente (tipico: la
-# GUI lanciata una volta con sudo) non e' cancellabile e il motore non riusciva
-# a fare il bind. Il nome deve combaciare con quello di src/main.cpp.
-CTL = (os.environ.get("NAMZERO_CTL_SOCKET")
-       or "/tmp/namzero-lite-ctl.%d.sock" % os.getuid())
+_IS_WIN = sys.platform == "win32"
+_IS_MAC = sys.platform == "darwin"
+
+
+def _default_ctl_path():
+    """Percorso del socket di controllo, identico a quello di src/main.cpp.
+
+    Su POSIX il nome e' per-utente perche' in /tmp c'e' lo sticky bit: un
+    residuo di un'altra esecuzione di un ALTRO utente (tipico: la GUI lanciata
+    una volta con sudo) non e' cancellabile e il motore non riusciva a fare il
+    bind.
+
+    Su Windows /tmp non esiste: il motore usa %TEMP% e un nome per-utente
+    (main.cpp, ramo _WIN32), con gli stessi caratteri sostituiti. Il nome deve
+    combaciare carattere per carattere, altrimenti la UI non trova il motore e
+    sembra spento.
+    """
+    if _IS_WIN:
+        import tempfile
+        user = os.environ.get("USERNAME") or "utente"
+        user = "".join("_" if ch in "\\/:" or ch.isspace() else ch for ch in user)
+        return os.path.join(tempfile.gettempdir(),
+                            "namzero-lite-ctl-%s.sock" % user)
+    return "/tmp/namzero-lite-ctl.%d.sock" % os.getuid()
+
+
+CTL = os.environ.get("NAMZERO_CTL_SOCKET") or _default_ctl_path()
+
+
+def _ctl_socket():
+    """Socket AF_UNIX verso il motore.
+
+    AF_UNIX non c'e' ovunque: serve Windows 10 1803+ (e Wine non lo
+    implementa). Senza, il motore gira lo stesso ma la UI non puo'
+    comandarlo: meglio un errore chiaro che un AttributeError illeggibile.
+    """
+    if not hasattr(socket, "AF_UNIX"):
+        raise OSError("AF_UNIX non disponibile su questo sistema: il motore "
+                      "non e' comandabile da qui (serve Windows 10 1803+)")
+    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 # Config viva delle opzioni globali (slot, gate, eq, tuner, audio). L'override
 # da ambiente serve solo ai test: in produzione resta config/presets.json.
 PRESETS_CFG = (os.environ.get("NAMZERO_PRESETS_CONFIG")
@@ -79,7 +113,7 @@ _RETRYABLE = {"state", "slot", "reload", "param", "set", "file", "save",
 
 
 def _ctl_once(payload):
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s = _ctl_socket()
     s.settimeout(2.5)
     try:
         s.connect(CTL)
@@ -176,9 +210,11 @@ def detect_mode():
     "service": e' il comportamento storico, e non nascondere nulla e' l'errore
     meno dannoso.
     """
-    # Su macOS non esiste un'installazione "servizio": niente systemd, niente
-    # access point. Il pannello WiFi della UI non ha senso e va nascosto.
-    if sys.platform == "darwin":
+    # Ne' macOS ne' Windows hanno un'installazione "servizio": niente systemd,
+    # niente access point. Il pannello WiFi della UI non ha senso e va
+    # nascosto. Su Windows il launcher e' l'unico modo previsto di avviare
+    # l'app (niente servizio, per scelta di WIN_PLAN.md).
+    if _IS_MAC or _IS_WIN:
         return "desktop"
     try:
         with open("/var/lib/namzero/install-mode") as f:
@@ -633,7 +669,7 @@ def _validate_audio(data, current):
         # Su macOS il device e' il nome del dispositivo ("Scarlett Solo USB"),
         # dove lo spazio e' la norma: qui la regola non si applica.
         bad = any(ord(ch) < 32 for ch in device)
-        if not bad and sys.platform != "darwin" and any(ch.isspace() for ch in device):
+        if not bad and not (_IS_MAC or _IS_WIN) and any(ch.isspace() for ch in device):
             bad = True
         if bad:
             raise ValueError("device non puo' contenere spazi o caratteri di controllo")
@@ -660,6 +696,11 @@ def _write_audio(cfg):
                     "periods": cfg["periods"],
                     "input": cfg["input"],
                     "output": cfg["output"]}
+    _write_presets_cfg(raw)
+
+
+def _write_presets_cfg(raw):
+    """Scrittura atomica di config/presets.json, con backup del precedente."""
     tmp = PRESETS_CFG + ".tmp"
     try:
         parent = os.path.dirname(PRESETS_CFG)
@@ -681,6 +722,107 @@ def _write_audio(cfg):
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+def nam_config():
+    """Opzione globale "Run A2 Full" (presets.json -> nam.full)."""
+    raw = _read_presets()
+    block = raw.get("nam")
+    full = False
+    if isinstance(block, dict) and isinstance(block.get("full"), bool):
+        full = block["full"]
+    return {"full": full}
+
+
+def _write_nam(full):
+    """Scrive nam.full conservando il resto del blocco e del file."""
+    raw = _read_presets()
+    block = raw.get("nam")
+    if not isinstance(block, dict):
+        block = {}
+    block["full"] = bool(full)
+    raw["nam"] = block
+    _write_presets_cfg(raw)
+
+
+def _files_dir(kind):
+    """Directory dei modelli o delle IR; ValueError per un kind sconosciuto."""
+    if kind not in ("models", "irs"):
+        raise ValueError("kind deve essere models o irs")
+    return os.path.join(ROOT, "models" if kind == "models" else "irs")
+
+
+def _files_ext(kind):
+    return ".nam" if kind == "models" else ".wav"
+
+
+def presets_using_file(kind, name):
+    """Nomi (senza .json) dei preset che citano questo modello o questa IR.
+
+    Serve prima di cancellare: togliere un file non ferma il motore (lo slot
+    va in bypass) ma quei preset smettono di suonare come l'utente si aspetta,
+    quindi la UI deve poterlo dire invece di scoprirlo a orecchio.
+    """
+    slot_name = "amp" if kind == "models" else "ir"
+    prefix = "models/" if kind == "models" else "irs/"
+    hits = []
+    try:
+        files = sorted(os.listdir(PRESET_DIR))
+    except OSError:
+        return hits
+    for fn in files:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PRESET_DIR, fn)) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        slots = data.get("slots")
+        slot = (slots.get(slot_name) if isinstance(slots, dict) else None) or {}
+        ref = slot.get("file") if isinstance(slot, dict) else None
+        if not isinstance(ref, str) or not ref:
+            continue
+        # I preset scrivono "models/x.nam"; l'upload salva il basename.
+        if ref == prefix + name or os.path.basename(ref) == name:
+            hits.append(fn[:-5])
+    return hits
+
+
+def delete_file(kind, name, force=False):
+    """Cancella un modello o una IR. Ritorna (payload, codice HTTP).
+
+    Il controllo del percorso e' lo stesso dell'upload: solo basename con
+    l'estensione giusta, niente "..", niente sottodirectory. Se il file e'
+    citato da qualche preset e force e' falso si risponde 409 con l'elenco:
+    la UI chiede conferma e ripete con force.
+    """
+    try:
+        d = _files_dir(kind)
+    except ValueError as exc:
+        return {"error": str(exc)}, 400
+    ext = _files_ext(kind)
+    name = os.path.basename(str(name or "")).strip()
+    if (not name or name.startswith(".") or ".." in name
+            or not name.lower().endswith(ext)):
+        return {"error": "serve un file %s" % ext}, 400
+    base = os.path.realpath(d)
+    path = os.path.realpath(os.path.join(base, name))
+    if os.path.dirname(path) != base:
+        return {"error": "percorso non valido"}, 400
+    if not os.path.isfile(path):
+        return {"error": "file non trovato: %s" % name}, 404
+    used = presets_using_file(kind, name)
+    if used and not force:
+        return ({"error": "%s e' usato da %d preset" % (name, len(used)),
+                 "used_by": used}, 409)
+    try:
+        os.unlink(path)
+    except OSError as exc:
+        return {"error": "cancellazione fallita: %s" % exc}, 500
+    return {"ok": True, "name": name, "used_by": used}, 200
 
 
 _APLAY_RE = re.compile(
@@ -762,7 +904,8 @@ def midi_devices():
 
 # Le azioni comandabili da MIDI: gli stessi nomi di namzero::MidiAction nel
 # motore. Servono a validare il blocco "triggers".
-_MIDI_ACTIONS = ("gate", "comp", "drive", "mod", "amp", "ir", "delay", "reverb")
+_MIDI_ACTIONS = ("gate", "comp", "filter", "drive", "mod",
+                 "amp", "ir", "delay", "reverb")
 # Chiavi dei trigger per le selezioni di tipo e il boost: stesse di
 # namzero::select_key() nel motore. "mod.tremolo" sceglie la variante, non
 # accende lo slot mod.
@@ -1088,17 +1231,23 @@ def _midi_reload():
     return {"reloaded": True}
 
 
-def audio_devices_macos():
-    """Elenco device chiesto al motore: su macOS non c'e' `aplay -l`.
+def audio_devices_from_engine():
+    """Elenco device chiesto al motore, per le piattaforme senza `aplay -l`.
 
-    Il backend CoreAudio e' l'unico che sa quali device possono fare duplex
+    Su macOS (CoreAudio) e su Windows (WASAPI) l'elenco non si puo' dedurre da
+    un comando di sistema: solo il backend sa quali device possono fare duplex
     su un solo device (ingresso e uscita insieme), che e' il vincolo vero del
-    motore. Elencarli qui con un comando di sistema diverso vorrebbe dire
-    mostrare nella UI device che poi non si aprono.
+    motore. Elencarli qui in altro modo vorrebbe dire mostrare nella UI device
+    che poi non si aprono.
+
+    Su Windows l'eseguibile si chiama namzero-lite.exe: `os.path.join` senza
+    estensione non basta, perche' CreateProcess non la aggiunge da solo quando
+    il percorso e' assoluto con estensione implicita.
     """
     devices = []
     error = ""
-    engine = os.path.join(APP, "namzero-lite")
+    engine = os.path.join(APP, "namzero-lite.exe" if _IS_WIN else "namzero-lite")
+    os_label = "Windows" if _IS_WIN else "macOS"
     try:
         proc = subprocess.run([engine, "--list-audio-devices"],
                               capture_output=True, text=True, timeout=5)
@@ -1113,7 +1262,7 @@ def audio_devices_macos():
             devices.append({
                 "card": None,
                 "device": None,
-                # Su macOS il "nome" E' l'identificativo con cui si apre il
+                # Qui il "nome" E' l'identificativo con cui si apre il
                 # device: niente varianti hw/plughw, non esistono.
                 "name": name,
                 "id": name,
@@ -1129,17 +1278,17 @@ def audio_devices_macos():
         error = str(exc)
     devices.insert(0, {
         "card": None, "device": None,
-        "name": "Device di sistema (predefinito di macOS)",
+        "name": "Device di sistema (predefinito di %s)" % os_label,
         "id": "default", "pcm": "default", "plughw": None, "native": True,
-        "label": "default — device predefinito di macOS",
+        "label": "default — device predefinito di %s" % os_label,
     })
     return {"devices": devices, "error": error}
 
 
 def audio_devices():
     """Elenco device da `aplay -l`, con `default` in testa."""
-    if sys.platform == "darwin":
-        return audio_devices_macos()
+    if _IS_MAC or _IS_WIN:
+        return audio_devices_from_engine()
     devices = []
     error = ""
     try:
@@ -1360,13 +1509,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Pragma", "no-cache")
         super().end_headers()
 
+    def _write_body(self, body):
+        """Scrive il corpo ignorando il client sparito.
+
+        Capita spesso e non e' un errore del server: il browser cambia pagina
+        mentre la risposta e' in volo, oppure un probe chiude appena letta
+        l'intestazione. Senza questa guardia ogni caso lascia una traceback
+        nei log e sembra un guasto.
+        """
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+
     def _json(self, obj, code=200):
         body = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_body(body)
 
     def _html(self, markup, code=200):
         body = markup.encode("utf-8")
@@ -1374,7 +1536,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self._write_body(body)
 
     def _t3k_config_page(self, problem, cfg):
         """Pagina mostrata al posto del redirect quando il client_id non va.
@@ -1447,7 +1609,7 @@ a{color:#4fd1c5}
             while True:
                 if sock is None:
                     try:
-                        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                        sock = _ctl_socket()
                         sock.settimeout(2.5)
                         sock.connect(CTL)
                         buf = b""
@@ -1539,6 +1701,12 @@ a{color:#4fd1c5}
                 self._json({"ok": True, **cfg, "rate": AUDIO_RATE,
                             "inputs": AUDIO_INPUTS, "outputs": AUDIO_OUTPUTS,
                             "status": status})
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+            return
+        if path == "/api/nam":
+            try:
+                self._json({"ok": True, **nam_config()})
             except Exception as exc:
                 self._json({"error": str(exc)}, 500)
             return
@@ -1783,6 +1951,40 @@ a{color:#4fd1c5}
                 result = _audio_reload(cfg)
                 self._json({"ok": True, "audio": cfg, "rate": AUDIO_RATE,
                             **result})
+                return
+            if self.path.split("?", 1)[0] == "/api/nam":
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    self._json({"error": "JSON non valido"}, 400)
+                    return
+                full = data.get("full") if isinstance(data, dict) else None
+                if not isinstance(full, bool):
+                    self._json({"error": "full deve essere true o false"}, 400)
+                    return
+                try:
+                    _write_nam(full)
+                except Exception as exc:
+                    self._json({"error": "salvataggio presets.json: %s" % exc}, 500)
+                    return
+                # Il valore si legge all'avvio: senza reload il motore
+                # continua a suonare col modello che ha gia' in memoria.
+                ok, warn = _reload_engine()
+                self._json({"ok": True, "full": full, "reloaded": ok,
+                            "warning": "" if ok else warn})
+                return
+            if self.path.split("?", 1)[0] == "/api/files/delete":
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    self._json({"error": "JSON non valido"}, 400)
+                    return
+                if not isinstance(data, dict):
+                    self._json({"error": "JSON non valido"}, 400)
+                    return
+                payload, code = delete_file(data.get("kind"), data.get("name"),
+                                            bool(data.get("force")))
+                self._json(payload, code)
                 return
             if self.path.split("?", 1)[0] == "/api/midi":
                 try:
@@ -2084,5 +2286,11 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    print("namzero-web su http://0.0.0.0:%d" % PORT, flush=True)
-    Server(("0.0.0.0", PORT), Handler).serve_forever()
+    # Su Windows l'app e' desktop: nessuno deve raggiungerla dalla rete, e un
+    # bind su 0.0.0.0 fa comparire il firewall di Windows al primo avvio. Su
+    # Linux/macOS il pacchetto e' un servizio e la UI si apre anche da un
+    # altro dispositivo, quindi resta 0.0.0.0 come prima. NAMZERO_WEB_BIND
+    # permette di forzare l'uno o l'altro.
+    bind = os.environ.get("NAMZERO_WEB_BIND") or ("127.0.0.1" if _IS_WIN else "0.0.0.0")
+    print("namzero-web su http://%s:%d" % (bind, PORT), flush=True)
+    Server((bind, PORT), Handler).serve_forever()

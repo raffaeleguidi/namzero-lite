@@ -8,6 +8,15 @@ codice e gli stessi file.
 ## Cosa c'è
 
 - Finestra nativa con **WKWebView** (non un browser esterno)
+- Icona di namzero-lite nel Dock, nel Finder e in Cmd-Tab: la `.icns` sta nel
+  bundle e l'app la imposta **esplicitamente** come icona del processo
+  (`NSApplication.setApplicationIconImage`). Serve perché `Contents/MacOS/
+  namzero-lite` è uno script che fa `exec` del Python del venv, che vive in
+  `~/Library/Application Support`: dopo l'`exec` il processo non è più
+  l'eseguibile del bundle e macOS andava a prendere l'icona associata al
+  processo (quella vecchia, rimasta in cache). Se dopo un aggiornamento compare
+  ancora l'icona precedente, è la cache di LaunchServices:
+  `touch /Applications/namzero-lite.app && killall Dock`.
 - Audio **CoreAudio** su una sola interfaccia full-duplex, con periodo
   configurabile dalla UI (16..2048 frame; 64 frame = 1,33 ms)
 - **MIDI** via CoreMIDI: footswitch, expression, LED del G-Board
@@ -142,11 +151,17 @@ calcolo e scadenza derivati dal periodo audio reale.
 
 Su Mac Intel (x86_64), macOS 14.8.2, Scarlett Solo USB:
 
-- `ctest`: **14/14** (gli stessi test del Pi e di Ubuntu)
+- `ctest`: **15/15** (gli stessi test del Pi e di Ubuntu)
 - Motore: **48000 Hz, periodo 64 frame, 0 xrun** su ~4000 blocchi,
   max blocco 0,14 ms su un periodo di 1,33 ms
 - MIDI: verificato con una sorgente CoreMIDI virtuale che invia CC 20 (drive),
   CC 44 (boost), CC 10 (mod) - il motore reagisce come su Linux
+- `build-mac.sh`: bundle completo (motore, web UI, `config/`, modelli, IR,
+  `.icns`), firma ad-hoc, `check-web-js.sh` a posto
+- Icona: la `.icns` del bundle hash-a uguale a quella del repo, e NSImage la
+  legge con 10 rappresentazioni (16…1024 px) prima di impostarla come icona
+  del processo; l'aspetto in Dock e Cmd-Tab non è verificabile visivamente da
+  una sessione senza desktop
 - Finestra: WKWebView carica la UI (processi WebKit e connessioni al web server
   osservati), non verificabile a schermo da una sessione senza desktop
 

@@ -54,6 +54,12 @@ public:
     unsigned period_frames() const { return period_frames_; }
     unsigned periods() const { return periods_; }
     unsigned buffer_frames() const { return buffer_frames_; }
+
+    // Su ALSA gli xrun arrivano come errore di read/write (-EPIPE) e il motore
+    // li conta gia' in Stats: qui non c'e' un contatore interno da leggere.
+    // I metodi esistono perche' lo stato della UI e' comune ai due backend.
+    unsigned long overruns() const { return 0; }
+    unsigned long underruns() const { return 0; }
     unsigned input_channel() const { return input_; }
     unsigned output_channel() const { return output_; }
     const std::string& device() const { return device_; }

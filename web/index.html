@@ -40,6 +40,13 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
    singolo numero non cambia da un valore all'altro. */
 #meter-db { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums;
   flex:0 0 auto; width:56px; text-align:right; white-space:nowrap; }
+/* Badge dei glitch: compare solo quando ce ne sono. Un click e' quasi sempre
+   un frame perso in cattura o un buco in uscita, e questi contatori fino a
+   ieri esistevano nel backend ma nessuno li leggeva. */
+#glitch { flex:0 0 auto; font-size:11px; font-variant-numeric:tabular-nums;
+  color:#ffd9a8; background:#4a3418; border:1px solid #8a5f22;
+  border-radius:9px; padding:1px 7px; white-space:nowrap; cursor:help; }
+#glitch.hidden { display:none; }
 @media (max-width: 720px) { #meter-bar { width:70px; } #meter-db { display:none; } }
 
 /* Nota sul modello ampli: dice se la cassa e' gia' inclusa nel .nam. */
@@ -63,8 +70,12 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 #aubar b { color:#fff; }
 #aubar code { background:rgba(0,0,0,.35); padding:1px 5px; border-radius:4px; font-size:12px; overflow-wrap:anywhere; }
 #aubar a { color:#fff; text-decoration:underline; white-space:nowrap; margin-left:auto; }
-main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-width:100%; align-items:flex-start; justify-content:center; justify-content: safe center; }
-.pedal { background:var(--card); border:1px solid rgba(0,0,0,.18); border-radius:12px; padding:10px; width:190px; flex:0 0 auto; color:#16181d; box-shadow:0 2px 10px rgba(0,0,0,.35); }
+main { display:flex; gap:12px; padding:16px; overflow-x:auto; min-width:0; max-width:100%; align-items:stretch; justify-content:center; justify-content: safe center; }
+/* Tutti i pedali alla stessa altezza: quella del più alto. Con align-items:
+   stretch la scheda si allunga da sola, e il contenuto si distribuisce in
+   colonna (le manopole restano in cima, il piede va in fondo). Prima ogni
+   pedale finiva dove finivano i suoi parametri e la fila sembrava sbilenca. */
+.pedal { display:flex; flex-direction:column; background:var(--card); border:1px solid rgba(0,0,0,.18); border-radius:12px; padding:10px; width:190px; flex:0 0 auto; color:#16181d; box-shadow:0 2px 10px rgba(0,0,0,.35); }
 .pedal h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; margin:0 0 8px; color:#16181d; display:flex; justify-content:space-between; align-items:center; }
 .pedal h2 .fstate { font-size:10px; text-transform:lowercase; letter-spacing:0; color:rgba(0,0,0,.55); border:1px solid rgba(0,0,0,.25); border-radius:8px; padding:0 6px; }
 .pedal h2 .fstate.on { background:#2563eb; border-color:#2563eb; color:#fff; box-shadow:0 0 8px rgba(37,99,235,.45); }
@@ -98,13 +109,32 @@ select { -webkit-appearance: none; appearance: none;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
   padding-right: 22px; }
-.pedal .knob { display:grid; grid-template-columns:1fr auto; gap:2px 6px; margin-top:6px; font-size:11px; color:rgba(0,0,0,.62); }
-.pedal .knob output { color:#16181d; font-variant-numeric:tabular-nums; }
-.pedal .knob input { grid-column:1 / -1; width:100%; -webkit-appearance:none; appearance:none; height:18px; background:transparent; }
-.pedal .knob input::-webkit-slider-runnable-track { height:4px; background:#9a9a9a; border-radius:2px; }
-.pedal .knob input::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:#fff; border:1px solid rgba(0,0,0,.3); }
-.pedal .knob input::-moz-range-track { height:4px; background:#9a9a9a; border-radius:2px; }
-.pedal .knob input::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff; border:1px solid rgba(0,0,0,.3); }
+/* ── Potenziometro (web/knob.js) ─────────────────────────────────────────
+   Un componente solo per tutti gli slider: pedal board, gate, boost, EQ,
+   volume. La manopola e' disegnata in SVG; l'<input type="range"> che porta
+   il valore resta nel DOM, invisibile, perche' e' quello che da' la tastiera
+   (frecce, Home/End) e che l'eco di stato del motore continua a scrivere. */
+.pot-row { display:grid; grid-template-columns:repeat(auto-fill,minmax(52px,1fr)); gap:4px 0; margin-top:6px; justify-items:center; }
+.knob.pot { display:flex; flex-direction:column; align-items:center; gap:0; margin:0; padding:0; position:relative; font-size:10px; line-height:1.15; }
+.knob.pot .dial { display:block; touch-action:none; cursor:grab; overflow:visible; user-select:none; -webkit-user-select:none; }
+.knob.pot .dial:active { cursor:grabbing; }
+body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
+.knob.pot .knob-input { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; border:0; padding:0; margin:0; }
+.knob.pot.focus .dial { filter:drop-shadow(0 0 3px #4fd1c5); }
+/* Corpo nero lucido con bordo chiaro: sta bene sia sul fondo pastello delle
+   schede sia sul rack scuro, come un pomello vero. */
+.knob.pot .body { fill:#14171d; stroke:rgba(255,255,255,.30); stroke-width:1.1; }
+.knob.pot .face { fill:#2e3540; }
+.knob.pot .ribs { fill:none; stroke:rgba(255,255,255,.16); stroke-width:1.5; }
+.knob.pot .cap { fill:#0e1116; }
+.knob.pot .ptr { stroke:#f4f6fa; stroke-width:3.4; }
+.knob.pot .track { fill:none; stroke-width:3; }
+.knob.pot .arc { fill:none; stroke-width:4; stroke-linecap:round; }
+.knob.pot .lab { text-transform:uppercase; letter-spacing:.4px; opacity:.75; white-space:nowrap; }
+.knob.pot output { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pedal .knob.pot { color:rgba(0,0,0,.62); }
+.pedal .knob.pot output { color:#16181d; }
+.pedal .knob.pot .track { stroke:rgba(0,0,0,.18); }
 /* Toggle compatto condiviso dai comandi on/off del rack (autostart looper). */
 .toggle-btn { flex:0 0 auto; margin-bottom:1px; padding:3px 7px; border-radius:9px;
   border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.45); color:#16181d;
@@ -113,26 +143,25 @@ select { -webkit-appearance: none; appearance: none;
 .toggle-btn.on { background:#2563eb; border-color:#2563eb; color:#fff;
   box-shadow:0 0 8px rgba(37,99,235,.45); }
 .toggle-btn:focus-visible { outline:2px solid #2563eb; outline-offset:1px; }
-.pedal .foot { display:flex; justify-content:flex-start; margin-top:8px; }
+.pedal .foot { display:flex; justify-content:flex-start; margin-top:auto; padding-top:8px; }
 #rack { margin:0 16px 16px; background:linear-gradient(#2b303b,#22262f); border:1px solid #3a4150; border-radius:10px; padding:10px 16px 14px; box-shadow:inset 0 1px 0 rgba(255,255,255,.06); }
 .rack-title { display:flex; align-items:center; font-size:11px; letter-spacing:2px; color:#8b93a7; text-transform:uppercase; margin-bottom:8px; }
 #rack-units { display:flex; gap:32px; flex-wrap:wrap; align-items:flex-start; }
 .unit { min-width:230px; padding:0 0 0 16px; border-left:1px solid #3a4150; }
 .unit:first-child { border-left:none; padding-left:0; }
 .unit h3 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:#cfd6e4; margin:0 0 6px; display:flex; gap:6px; align-items:center; }
-.unit .knob { display:grid; grid-template-columns:1fr auto; gap:2px 6px; margin-top:6px; font-size:11px; color:#8b93a7; }
-.unit .knob output { color:#e6e9ef; font-variant-numeric:tabular-nums; }
-.unit .knob input { grid-column:1 / -1; width:100%; -webkit-appearance:none; appearance:none; height:18px; background:transparent; }
-.unit .knob input::-webkit-slider-runnable-track { height:4px; background:#9a9a9a; border-radius:2px; }
-.unit .knob input::-webkit-slider-thumb { -webkit-appearance:none; width:14px; height:14px; margin-top:-5px; border-radius:50%; background:#fff; border:1px solid rgba(0,0,0,.3); }
-.unit .knob input::-moz-range-track { height:4px; background:#9a9a9a; border-radius:2px; }
-.unit .knob input::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff; border:1px solid rgba(0,0,0,.3); }
+.unit .knob.pot { color:var(--dim); }
+.unit .knob.pot output { color:var(--txt); }
+.unit .knob.pot .track { stroke:rgba(255,255,255,.16); }
 .unit .foot { display:flex; margin-top:8px; }
 .ae-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:6px; font-size:12px; color:#8b93a7; }
 .ae-row input { width:74px; background:#12151b; color:#e6e9ef; border:1px solid #3a4150; border-radius:4px; padding:2px 6px; font-size:12px; }
-/* EQ globale: 5 slider verticali compatti. Lo slider resta orizzontale e viene
-   ruotato di -90 gradi dentro un contenitore alto: funziona su tutti i browser
-   (writing-mode verticale non e' affidabile sui WebKit vecchi del Pi). */
+/* EQ globale: 5 slider verticali compatti, un'eccezione voluta alle manopole.
+   Un EQ si legge come una curva: con i cursori allineati in verticale le cinque
+   bande si confrontano a colpo d'occhio, con cinque manopole no. Lo slider
+   resta orizzontale e viene ruotato di -90 gradi dentro un contenitore alto:
+   funziona su tutti i browser (writing-mode verticale non e' affidabile sui
+   WebKit vecchi del Pi). */
 .eq-bands { display:flex; gap:4px; align-items:flex-start; margin-top:4px; }
 .eq-band { display:flex; flex-direction:column; align-items:center; width:30px; font-size:10px; color:#8b93a7; }
 .eq-band output { color:#e6e9ef; font-variant-numeric:tabular-nums; height:13px; }
@@ -147,6 +176,12 @@ select { -webkit-appearance: none; appearance: none;
 .eq-band .eq-slider input::-moz-range-thumb { width:14px; height:14px; border-radius:50%; background:#fff;
   border:1px solid rgba(0,0,0,.3); }
 .eq-band span { margin-top:2px; }
+/* Il volume globale chiude la fila, staccato da un divisore: e' un livello, non
+   una banda. Sta sulla stessa riga per non pagare una riga in piu' in altezza,
+   ed e' un po' piu' largo perche' mostra "+6.0" con il segno. */
+.eq-band.vol { width:40px; margin-left:12px; padding-left:10px; border-left:1px solid #3a4150; }
+.eq-band.vol .eq-slider { width:40px; }
+.eq-band.vol span { color:#a9c7e8; font-weight:600; }
 #looper { min-width:320px; }
 #looper.active #loop-bar { border-color:#4fd1c5; box-shadow:0 0 8px rgba(79,209,197,.35); }
 /* Autostart in attesa della prima nota: colore ambra, distinto da rec/play. */
@@ -155,9 +190,17 @@ select { -webkit-appearance: none; appearance: none;
 #loop-bar { height:12px; background:#262b35; border:1px solid transparent; border-radius:6px; overflow:hidden; margin-top:6px; }
 #loop-fill { height:100%; width:0%; background:#4a5568; transition:width .1s linear, background .2s; }
 #looper.active #loop-fill { background:#4fd1c5; }
-#loop-row { display:flex; align-items:center; gap:6px; margin-top:6px; }
-#loop-state { color:#8b93a7; font-size:11px; min-width:130px; font-variant-numeric:tabular-nums; }
-#loop-row .act { padding:2px 8px; font-size:12px; }
+#loop-row { display:flex; align-items:center; gap:8px; margin-top:6px; flex-wrap:wrap; }
+#loop-state { color:#8b93a7; font-size:11px; min-width:130px; flex:1 1 auto; font-variant-numeric:tabular-nums; }
+/* Trasporto del looper: 44x36 fissi. Prima erano 29x22 con etichette di
+   larghezza variabile (■ -> ■ stop -> ▶ play): il bersaglio era piccolo e
+   cambiava larghezza a ogni aggiornamento di stato, quindi il click cadeva
+   spesso sul bordo o sul div della riga. Ora la misura e' fissa (cambia solo
+   il glifo) e c'e' un riscontro visivo su hover/press. */
+#loop-row .act { width:44px; height:36px; padding:0; font-size:15px; line-height:1;
+  touch-action:manipulation; }
+#loop-row .act:hover:not(:disabled) { border-color:var(--acc); color:var(--acc); }
+#loop-row .act:active:not(:disabled) { background:var(--acc); border-color:var(--acc); color:#16181d; }
 /* Autostart compatto + soglia in dBFS. */
 #loop-opts { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px; }
 #loop-opts .toggle-btn { min-height:32px; padding:4px 10px; }
@@ -256,6 +299,8 @@ select { -webkit-appearance: none; appearance: none;
   .eq-band .eq-slider input { width:104px; height:30px; }
   .eq-band .eq-slider input::-webkit-slider-thumb { width:20px; height:20px; margin-top:-8px; }
   .eq-band .eq-slider input::-moz-range-thumb { width:20px; height:20px; }
+  .eq-band.vol { width:56px; margin-left:16px; padding-left:12px; }
+  .eq-band.vol .eq-slider { width:56px; }
   /* iOS fa zoom al focus se il campo e' sotto i 16px. */
   input:not([type=range]), select { font-size:16px; }
   .ae-row input { width:90px; min-height:36px; }
@@ -276,6 +321,7 @@ select { -webkit-appearance: none; appearance: none;
     <div id="meter-bar"><div id="meter-fill"></div><div id="meter-peak"></div></div>
     <span id="meter-db" title="picco degli ultimi secondi">−∞</span>
   </div>
+  <span id="glitch" class="hidden" role="status" aria-live="polite"></span>
   <div id="right">
     <button class="act" id="menu" type="button" aria-label="menu" aria-expanded="false" aria-controls="actions">☰</button>
     <div id="actions">
@@ -319,12 +365,14 @@ select { -webkit-appearance: none; appearance: none;
 </section>
 
 
+<script src="scroll.js"></script>
+<script src="knob.js"></script>
 <script>
 const SLOTS = [
  {id:"comp", name:"Comp", color:"#a3c9a8", knobs:[["threshold","Threshold",-60,0,1,"dB"],["ratio","Ratio",1,10,0.1,""],["attack","Attack",0,50,1,"ms"],["release","Release",20,1000,10,"ms"],["makeup","Makeup",0,12,0.5,"dB"]]},
  {id:"filter", name:"Filter", color:"#e6c39a", knobs:[["rate","Rate",0.05,10,0.05,"Hz"],["depth","Depth",0,1,0.01,""],["q","Q",0.5,8,0.1,""],["mix","Mix",0,1,0.01,""],["low_hz","Low",100,1000,10,"Hz"],["high_hz","High",500,5000,50,"Hz"],["position","Pos",0,1,0.01,""]]},
  {id:"drive", name:"Drive", color:"#e8b39b", types:["fuzz","klon","tubescreamer"], knobs:[["amount","Amount",0,1,0.01,""],["tone","Tone",0,1,0.01,""],["blend","Blend",0,1,0.01,""],["level","Level",-24,24,0.5,"dB"],["mid","Mid",-12,12,0.5,"dB"],["low","Low",-12,12,0.5,"dB"]]},
- {id:"mod", name:"Mod", color:"#c5b3e6", types:["tremolo","univibe","flanger","phaser"], modPosition:true, knobs:[["rate","Rate",0.05,10,0.05,"Hz"],["depth","Depth",0,1,0.01,""],["feedback","Fdbk",0,0.95,0.01,""],["fx_mix","FX mix",0,1,0.01,""]]},
+ {id:"mod", name:"Mod", color:"#c5b3e6", types:["tremolo","univibe","flanger","phaser"], modPosition:true, knobs:[["rate","Rate",0.05,10,0.05,"Hz"],["depth","Depth",0,1,0.01,""],["feedback","Fdbk",0,0.95,0.01,""],["fx_mix","FX mix",0,1,0.01,""],["level","Level",-24,24,0.5,"dB"]]},
  {id:"amp", name:"Amp", color:"#f2d5a8", knobs:[["input_db","In",-24,24,0.5,"dB"],["trim","Out",-24,24,0.5,"dB"]]},
  {id:"ir", name:"IR", color:"#b8d8d0",
   knobs:[["output_db","Out",-24,24,0.5,"dB"],["taps","Tap",64,8192,64,"",true]]},
@@ -334,6 +382,15 @@ const SLOTS = [
 const el = (t, a={}, ...c) => { const n = document.createElement(t); Object.assign(n, a); c.forEach(x => n.append(x)); return n; };
 const board = document.getElementById("board");
 const knobs = [];
+// Totale dei glitch alla prima lettura dello stato: serve a mostrare solo i
+// nuovi (il warmup degli anelli non e' un click). null = non ancora letto.
+let glitchBase = null;
+
+// La rotella scorre la fila di pedali in orizzontale. Va installata qui e non
+// nelle singole manopole: cosi' passare sopra un potenziometro mentre si
+// scorre non cambia nessun parametro (era il comportamento di prima, e su un
+// mouse normale e' un incidente che si scopre solo dopo).
+nzWheelToHorizontal(board);
 
 // ── "il controllo e' in mano all'utente" ────────────────────────────────────
 // Serve a non sovrascrivere un cursore mentre lo si sta muovendo: il motore
@@ -348,13 +405,17 @@ const knobs = [];
 const HELD_GRACE_MS = 600;
 const heldInputs = new WeakMap();
 
-function markHeld(inp) {
+function markHeld(inp, grabEl) {
   if (!inp || heldInputs.has(inp)) return inp;
   heldInputs.set(inp, 0);          // 0 = non in mano
   const grab = () => heldInputs.set(inp, Infinity);
   const release = () => heldInputs.set(inp, performance.now() + HELD_GRACE_MS);
-  inp.addEventListener("pointerdown", grab);
-  inp.addEventListener("touchstart", grab, {passive: true});
+  // I pointer* li riceve l'elemento che cattura il dito: per uno slider e' lui
+  // stesso, per una manopola e' l'SVG (l'input che porta il valore e' 1x1 e
+  // invisibile, quindi non riceve niente). La tastiera resta sull'input.
+  const target = grabEl || inp;
+  target.addEventListener("pointerdown", grab);
+  target.addEventListener("touchstart", grab, {passive: true});
   inp.addEventListener("keydown", grab);
   ["pointerup", "pointercancel", "touchend", "touchcancel", "keyup", "blur", "change"]
     .forEach(ev => inp.addEventListener(ev, release));
@@ -382,18 +443,37 @@ function isHeld(inp) {
   return inp.type !== "range" && document.activeElement === inp;
 }
 
+// Manopola (web/knob.js) agganciata alla logica "in mano all'utente": il
+// pointer arriva all'SVG, quindi markHeld riceve anche l'elemento che cattura
+// il dito. Da qui in poi la manopola e' indistinguibile da uno slider per
+// tutto il resto della pagina (sync dello stato compreso).
+function heldKnob(opts) {
+  const k = makeKnob(opts);
+  markHeld(k.input, k.dial);
+  return k;
+}
+
+// Taper: frequenze e tempi si regolano come li sente l'orecchio, non a passi
+// uguali. In dB la scala lineare e' gia' quella giusta, quindi li' resta lin.
+const LOG_KNOBS = new Set(["rate", "time", "low_hz", "high_hz", "taps"]);
+const taperFor = key => LOG_KNOBS.has(key) ? "log" : "lin";
+
 SLOTS.forEach(s => {
   const card = el("div", {className:"pedal"});
   card.style.background = s.color;
   card._color = s.color;
   const head = el("h2"); head.append(s.name);
-  const reset = el("button", {className:"power", textContent:"↺", title:"ripristina default dello slot"});
+  const reset = el("button", {className:"power", textContent:"↺",
+    title: (s.types || s.modes)
+      ? "ripristina i default della variante attiva (gli altri set non cambiano)"
+      : "ripristina default dello slot"});
   reset.onclick = () => send({cmd:"defaults", slot:s.id});
   let power = null;
   let filterState = null;
   if (s.id === "filter") {
-    // Il filter non ha on/off: si accende solo con l'espressione. Si mostra
-    // "auto" quando l'auto-engage lo tiene acceso, "off" altrimenti.
+    // Il filter non ha un pulsante on/off nella UI: lo accende l'auto-engage
+    // dell'espressione o un trigger MIDI assegnato (azione "filter"). Si
+    // mostra lo stato effettivo, non la strada che l'ha cambiato.
     filterState = el("span", {className:"fstate", textContent:"off"});
     head.append(filterState);
   } else {
@@ -420,28 +500,34 @@ SLOTS.forEach(s => {
     position.onchange = () => send({cmd:"set", slot:s.id, position:position.value});
     card.append(position);
   }
+  const potRow = el("div", {className:"pot-row"});
   s.knobs.forEach(([key,label,min,max,step,unit,onlyRelease]) => {
-    const wrap = el("div", {className:"knob"});
-    const lab = el("span", {textContent:label});
-    const out = el("output");
-    const inp = markHeld(el("input", {type:"range", min, max, step}));
-    const fmt = v => (+v).toFixed(step < 0.1 ? 2 : 1) + unit;
+    const k = heldKnob({
+      label, min, max, step, unit, value:min,
+      taper: taperFor(key),
+      accent: "#1f6f68",
+      size: 46,
+    });
     if (onlyRelease) {
       // Parametri che ricostruiscono uno slot (i tap della IR): il motore
       // salva e si ri-esegue, ~300 ms. Mandarli durante il trascinamento
       // sarebbe un re-exec ogni 60 ms, quindi si invia solo al rilascio.
       // Il numero si aggiorna comunque subito, cosi' il controllo resta vivo.
-      inp.oninput = () => { out.textContent = fmt(inp.value); };
-      inp.onchange = () => send({cmd:"param", slot:s.id, key, value:+inp.value});
+      k.onCommit = () => send({cmd:"param", slot:s.id, key, value:+k.input.value});
     } else {
       let t = null;
-      inp.oninput = () => { out.textContent = fmt(inp.value);
-        clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:s.id, key, value:+inp.value}), 60); };
+      k.onInput = () => {
+        clearTimeout(t);
+        t = setTimeout(() => send({cmd:"param", slot:s.id, key, value:+k.input.value}), 60);
+      };
+      // Al rilascio si manda subito l'ultimo valore senza aspettare il
+      // debounce: e' il numero che l'utente ha scelto, non uno intermedio.
+      k.onCommit = () => { clearTimeout(t); send({cmd:"param", slot:s.id, key, value:+k.input.value}); };
     }
-    wrap.append(lab, out, inp); card.append(wrap);
-    (card._knobs || (card._knobs = [])).push(wrap);
-    knobs.push({slot:s.id, key, inp, out, step, unit});
+    potRow.append(k.root);
+    knobs.push({slot:s.id, key, inp:k.input, out:k.output, step, unit});
   });
+  card.append(potRow);
   const foot = el("div", {className:"foot"}); foot.append(reset); card.append(foot);
   if (s.id === "amp" || s.id === "ir") {
     const fsel = el("select");
@@ -468,12 +554,14 @@ const breset = el("button", {className:"power", textContent:"↺", title:"ripris
 breset.onclick = () => send({cmd:"defaults", slot:"boost"});
 bh.append(bpower);
 boostCard.append(bh);
-const bw = el("div", {className:"knob"}); bw.append(el("span", {textContent:"Boost"}));
-const bout = el("output"), binp = markHeld(el("input", {type:"range", min:0, max:24, step:0.5}));
-let bt = null; binp.oninput = () => { bout.textContent = (+binp.value).toFixed(1) + "dB"; clearTimeout(bt); bt = setTimeout(() => send({cmd:"param", slot:"boost", key:"db", value:+binp.value}), 60); };
-bw.append(bout, binp); boostCard.append(bw);
+const bw = el("div", {className:"pot-row"});
+const bknob = heldKnob({label:"Boost", min:0, max:24, step:0.5, unit:"dB", value:0, size:46});
+let bt = null;
+bknob.onInput = () => { clearTimeout(bt); bt = setTimeout(() => send({cmd:"param", slot:"boost", key:"db", value:+bknob.input.value}), 60); };
+bknob.onCommit = () => { clearTimeout(bt); send({cmd:"param", slot:"boost", key:"db", value:+bknob.input.value}); };
+bw.append(bknob.root); boostCard.append(bw);
 const bfoot = el("div", {className:"foot"}); bfoot.append(breset); boostCard.append(bfoot);
-boostCard._power = bpower; boostCard._id = "boost"; boostCard._knob = binp; boostCard._out = bout;
+boostCard._power = bpower; boostCard._id = "boost"; boostCard._knob = bknob.input; boostCard._out = bknob.output;
 const rackUnits = document.getElementById("rack-units");
 // Gate: rack unit (globale), fuori dalla fila dei pedali.
 const gateUnit = el("div", {className:"unit"});
@@ -483,14 +571,16 @@ gpower.onclick = () => send({cmd:"set", slot:"gate", on:!last?.slots?.gate?.on})
 const greset = el("button", {className:"power", textContent:"\u21ba", title:"ripristina default"});
 greset.onclick = () => send({cmd:"defaults", slot:"gate"});
 gh.append(gpower, greset); gateUnit.append(gh);
+const gateRow = el("div", {className:"pot-row"});
 [["threshold","Threshold",-90,0,1,"dB"],["attack","Attack",0,50,1,"ms"],["release","Release",20,2000,10,"ms"]].forEach(([key,label,min,max,step,unit]) => {
-  const wrap = el("div", {className:"knob"});
-  const out = el("output"); const inp = markHeld(el("input", {type:"range", min, max, step}));
+  const k = heldKnob({label, min, max, step, unit, value:min, size:46});
   let t = null;
-  inp.oninput = () => { out.textContent = (+inp.value).toFixed(step < 0.1 ? 2 : 1) + unit; clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:"gate", key, value:+inp.value}), 60); };
-  wrap.append(el("span", {textContent:label}), out, inp); gateUnit.append(wrap);
-  knobs.push({slot:"gate", key, inp, out, step, unit});
+  k.onInput = () => { clearTimeout(t); t = setTimeout(() => send({cmd:"param", slot:"gate", key, value:+k.input.value}), 60); };
+  k.onCommit = () => { clearTimeout(t); send({cmd:"param", slot:"gate", key, value:+k.input.value}); };
+  gateRow.append(k.root);
+  knobs.push({slot:"gate", key, inp:k.input, out:k.output, step, unit});
 });
+gateUnit.append(gateRow);
 gateUnit._power = gpower; gateUnit._id = "gate";
 rackUnits.append(gateUnit);
 rackUnits.append(boostCard);
@@ -505,42 +595,59 @@ const eqReset = el("button", {className:"power", textContent:"\u21ba", title:"ri
 eqReset.onclick = () => send({cmd:"defaults", slot:"eq"});
 eqh.append(eqPower, eqReset); eqUnit.append(eqh);
 const eqBands = el("div", {className:"eq-bands"});
-const eqSliders = [];
-["80","250","800","2.5k","8k"].forEach((label, i) => {
-  const band = el("div", {className:"eq-band"});
-  const out = el("output", {textContent:"0.0"});
-  const slider = el("div", {className:"eq-slider"});
-  const inp = markHeld(el("input", {type:"range", min:-12, max:12, step:0.5}));
-  inp.value = "0";
+
+// Meccanica di un cursore verticale del rack, una volta sola: contenitore
+// ruotato, numero, etichetta. La usano le cinque bande e il volume.
+const fmtDb = v => (v > 0 ? "+" : "") + (+v).toFixed(1);
+
+function eqSlider({label, min, max, step, value, title, decimals = 1, extraClass = "", fmt, onInput, onCommit}) {
+  const format = fmt || (v => (+v).toFixed(decimals));
+  const band = el("div", {className:"eq-band" + (extraClass ? " " + extraClass : "")});
+  const out = el("output", {textContent:format(value)});
+  const box = el("div", {className:"eq-slider"});
+  const inp = markHeld(el("input", {type:"range", min, max, step, title}));
+  inp.value = String(value);
   let t = null;
   inp.oninput = () => {
-    out.textContent = (+inp.value).toFixed(1);
+    out.textContent = format(+inp.value);
     clearTimeout(t);
-    t = setTimeout(() => send({cmd:"eq", band:i, gain:+inp.value}), 60);
+    t = setTimeout(() => onInput(+inp.value), 60);
   };
-  slider.append(inp);
-  band.append(out, slider, el("span", {textContent:label}));
-  eqBands.append(band);
-  eqSliders.push({inp, out});
+  // Al rilascio si manda subito l'ultimo valore senza aspettare il debounce,
+  // come fanno le manopole (k.onCommit).
+  inp.onchange = () => { clearTimeout(t); onCommit(+inp.value); };
+  box.append(inp);
+  band.append(out, box, el("span", {textContent:label}));
+  return {band, inp, out};
+}
+
+const eqSliders = [];
+["80","250","800","2.5k","8k"].forEach((label, i) => {
+  const s = eqSlider({
+    label, min:-12, max:12, step:0.5, value:0,
+    title:"guadagno della banda (dB)",
+    onInput: v => send({cmd:"eq", band:i, gain:v}),
+    onCommit: v => send({cmd:"eq", band:i, gain:v}),
+  });
+  eqBands.append(s.band);
+  eqSliders.push({inp:s.inp, out:s.out});
 });
-eqUnit.append(eqBands);
+
 // Volume globale: vive in presets.json (eq.volume_db) ma si applica sempre,
-// anche a EQ spento. Stesso debounce delle altre manopole.
-const eqVolWrap = el("div", {className:"knob"});
-const eqVolOut = el("output", {textContent:"6.0 dB"});
-const eqVolInp = markHeld(el("input", {type:"range", min:-24, max:24, step:0.5, title:"volume globale (dB)"}));
-eqVolInp.value = "6";
-let eqVolTimer = null;
-eqVolInp.oninput = () => {
-  eqVolOut.textContent = (+eqVolInp.value).toFixed(1) + " dB";
-  clearTimeout(eqVolTimer);
-  eqVolTimer = setTimeout(() => send({cmd:"eq", volume:+eqVolInp.value}), 60);
-};
-eqVolWrap.append(el("span", {textContent:"Volume"}), eqVolOut, eqVolInp);
-eqUnit.append(eqVolWrap);
+// anche a EQ spento. Sta nella STESSA fila delle bande, staccato a destra: e'
+// un livello, non una banda, e il distacco lo dice senza una riga in piu'.
+// Cosi' l'unita' e' alta quanto i cursori, non quanto cursori + una manopola.
+const eqVol = eqSlider({
+  label:"Vol", min:-24, max:24, step:0.5, value:6, fmt:fmtDb,
+  title:"volume globale (dB)", extraClass:"vol",
+  onInput: v => send({cmd:"eq", volume:v}),
+  onCommit: v => send({cmd:"eq", volume:v}),
+});
+eqBands.append(eqVol.band);
+eqUnit.append(eqBands);
 rackUnits.append(eqUnit);
 eqUnit._power = eqPower; eqUnit._id = "eq";
-eqUnit._volume = eqVolInp; eqUnit._volumeOut = eqVolOut;
+eqUnit._volume = eqVol.inp; eqUnit._volumeOut = eqVol.out;
 
 // Auto-engage (opzioni generali, salvate in presets.json): numeri editabili.
 const aeUnit = el("div", {className:"unit"});
@@ -756,6 +863,34 @@ function render(st, fromPoll = false) {
   // scala e' 0 dBFS perche' oltre c'e' il soft clip (che interviene prima di
   // questo punto della catena, quindi non si vede).
   const meter = st.meter;
+  // Badge dei glitch: un click e' quasi sempre un blocco perso in cattura o un
+  // buco in uscita. Conta i NUOVI dall'apertura di questa pagina, non il totale
+  // dall'avvio del motore: i primi secondi sono il warmup degli anelli (il
+  // device chiede audio prima che il motore abbia prodotto qualcosa) e non
+  // sono click. Il totale resta nel tooltip.
+  {
+    const gl = document.getElementById("glitch");
+    const a = st.audio || {};
+    const over = Number(a.overruns || 0);
+    const under = Number(a.underruns || 0);
+    const xr = Number(a.xruns || 0);
+    const total = over + under + xr;
+    if (glitchBase === null || total < glitchBase) glitchBase = total;  // reload del motore
+    const fresh = total - glitchBase;
+    if (gl) {
+      if (fresh > 0) {
+        gl.textContent = "⚠ +" + fresh;
+        gl.title = fresh + " glitch da quando hai aperto la pagina · totale " + total +
+          " (" + over + " blocchi persi in cattura, " + under +
+          " buchi in uscita, " + xr + " xrun)" +
+          (a.worst_block_ms ? "; blocco peggiore " + a.worst_block_ms.toFixed(2) + " ms" : "") +
+          ". Se crescono mentre suoni, alza i periodi in Impostazioni > Interfaccia audio.";
+        gl.classList.remove("hidden");
+      } else {
+        gl.classList.add("hidden");
+      }
+    }
+  }
   if (meter) {
     const FLOOR = -60;
     const WARN = -9;    // da qui in su il segnale e' "caldo": giallo
@@ -810,9 +945,10 @@ function render(st, fromPoll = false) {
     if (!s) return;
     if (card._power) card._power.classList.toggle("on", !!s.on);
     if (card._filterState) {
-      card._filterState.textContent = s.on ? "auto" : "off";
+      card._filterState.textContent = s.on ? "on" : "off";
       card._filterState.classList.toggle("on", !!s.on);
-      card._filterState.title = s.on ? "acceso dall'espressione" : "spento: si accende col pedale";
+      card._filterState.title = s.on ? "acceso (pedale o MIDI)"
+                                    : "spento: si accende col pedale o da un tasto MIDI";
     }
     if (card._select && s.type) card._select.value = s.type;
     if (card._select && s.mode) card._select.value = s.mode;
@@ -849,7 +985,7 @@ function render(st, fromPoll = false) {
     }
     if (typeof st.eq?.volume === "number") {
       if (!isHeld(eqUnit._volume)) eqUnit._volume.value = st.eq.volume;
-      eqUnit._volumeOut.textContent = (+st.eq.volume).toFixed(1) + " dB";
+      eqUnit._volumeOut.textContent = fmtDb(st.eq.volume);
     }
   }
   if (modCard && st.slots && st.slots.mod) {
@@ -878,7 +1014,15 @@ function render(st, fromPoll = false) {
     loopStateEl.textContent = `${label}${armed} · ${(+L.len).toFixed(1)} s / ${(+L.max).toFixed(0)} s`;
     const stopBtn = document.getElementById("loop-stop");
     if (stopBtn) {
-      stopBtn.textContent = waiting ? "■ cancel" : ((L.state === "idle") ? "▶ play" : "■ stop");
+      // Il tasto ha larghezza fissa: cambia il glifo, non la geometria. Il testo
+      // che spiega l'azione (ferma / riproduci / annulla attesa) va nel title.
+      const stopped = L.state === "idle" && L.len > 0 && !waiting;
+      stopBtn.textContent = stopped ? "▶" : "■";
+      const stopLabel = waiting ? "annulla l'attesa (torna fermo)"
+        : (L.state === "idle" ? (stopped ? "avvia la riproduzione" : "nessun loop da riprodurre")
+        : "ferma il looper");
+      stopBtn.title = stopLabel;
+      stopBtn.setAttribute("aria-label", stopLabel);
     }
     lrec.title = waiting ? "annulla l'attesa (torna fermo)" : "registra / ferma / overdub";
     loopFillEl.style.width = (L.max > 0 ? Math.min(100, 100 * L.len / L.max) : 0) + "%";

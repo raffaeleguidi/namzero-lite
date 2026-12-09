@@ -33,6 +33,22 @@ section { background:#1e222b; border:1px solid #2c3240; border-radius:12px; padd
 h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:#8b93a7; margin:0 0 8px; }
 input[type=file] { color:#e6e9ef; max-width:100%; }
 li { color:#4fd1c5; font-family:ui-monospace,monospace; font-size:12px; }
+/* Liste di modelli e IR: cresce il numero di file, non la pagina. Lo scroll
+   sta nel riquadro e la lista resta confrontabile a colpo d'occhio. */
+.file-list { list-style:none; margin:6px 0 0; padding:0; max-height:180px;
+  overflow-y:auto; border:1px solid #2c3240; border-radius:8px; background:#12151b; }
+.file-list li { display:flex; align-items:center; gap:8px; padding:3px 6px 3px 9px;
+  border-bottom:1px solid #202531; font-size:12px; }
+.file-list li:last-child { border-bottom:none; }
+.file-list li span { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+.file-list li.file-empty { color:#8b93a7; font-style:italic; }
+.file-del { flex:0 0 auto; width:22px; height:22px; padding:0; border-radius:50%;
+  border:1px solid #3a4150; background:#1e222b; color:#c9cfdb; cursor:pointer;
+  font:inherit; font-size:11px; line-height:1; }
+.file-del:hover { border-color:#b03a3a; color:#ff9d9d; }
+.file-del:focus-visible { outline:2px solid #4fd1c5; outline-offset:1px; }
+.field.check { justify-content:flex-start; gap:8px; }
+.field.check input { width:auto; }
 .hint { color:#8b93a7; font-size:12px; margin:8px 0 0; }
 .field { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:6px 0; }
 .field input { width:92px; padding:4px 6px; background:#12151b; color:#e6e9ef;
@@ -115,29 +131,60 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
    flessibile si risolve in modo diverso in ciascuna e le intestazioni finiscono
    sopra la colonna sbagliata - "Canale" sopra il tipo, e cosi' via. Una tabella
    allinea le colonne per costruzione e non c'e' niente da tenere sincronizzato. */
-.midi-map-card { flex:1 1 100%; max-width:none; min-width:0; }
-.midi-map { width:100%; max-width:860px; border-collapse:collapse; margin-top:6px; }
-/* Oltre gli 860px la colonna del nome diventerebbe uno spazio vuoto enorme:
-   la tabella non ha bisogno di tutta la larghezza della card. */
+/* Tab MIDI: due colonne, tabella a sinistra e i blocchi di configurazione
+   impilati a destra. Prima la card della mappatura era flex:1 1 100% e si
+   prendeva tutta la riga: nessun altro blocco poteva starle accanto e il resto
+   finiva sempre sotto. La tabella ha bisogno di ~650px per stare in una riga
+   (7 colonne + Learn), quindi la colonna destra e' stretta: quello che avanza
+   va alla tabella, non a un blocco che si allarga senza motivo. */
+#panel-midi {
+  display:grid;
+  /* La prima colonna si ferma a 860px: oltre, la colonna dei nomi diventerebbe
+     uno spazio vuoto enorme e il resto scivolerebbe a destra senza motivo. */
+  grid-template-columns:minmax(0, 860px) minmax(290px, 360px);
+  justify-content:start;
+  gap:24px;
+  align-items:start;
+}
+/* #panel-midi vince su .panel[hidden]: senza questa regola il pannello
+   nascosto resterebbe display:grid. */
+#panel-midi[hidden] { display:none; }
+#panel-midi > section { max-width:none; min-width:0; }
+.midi-map-card { grid-column:1; grid-row:1 / span 3; min-width:0; }
+/* Sotto i 1080px la tabella non ha spazio per due colonne: sotto quella
+   soglia la colonna sinistra scenderebbe a ~560px e i campi diventerebbero
+   stretti (Canale/Tipo/Numero sono gia' al minimo). Tutto in fila, con l'ordine
+   del documento (dispositivi, mappatura, espressione, salvataggio). */
+@media (max-width: 1079px) {
+  #panel-midi { grid-template-columns:minmax(0, 1fr); }
+  .midi-map-card { grid-column:1; grid-row:auto; }
+}
+.midi-map { width:100%; max-width:100%; border-collapse:collapse; margin-top:6px; }
+/* Su schermo stretto la tabella si scorre dentro la card invece di allargare
+   la pagina. */
+#midi-map { overflow-x:auto; }
 .midi-map th, .midi-map td { padding:2px 4px; text-align:left; vertical-align:middle; }
 .midi-map thead th { color:#8b93a7; font-size:11px; font-weight:600;
   text-transform:uppercase; letter-spacing:.6px; padding-bottom:4px;
-  border-bottom:1px solid #2c3240; }
+  border-bottom:1px solid #2c3240; white-space:nowrap; }
 /* La colonna del nome prende lo spazio che avanza: e' l'unica che contiene
-   testo lungo ("Drive · Tube Screamer") e prima veniva schiacciata a 46 px. */
-.midi-map th:first-child, .midi-map td:first-child { width:auto; white-space:nowrap; }
-.midi-map .midi-col-num { width:78px; }
-.midi-map .midi-col-led { width:64px; }
-.midi-map .midi-col-kind { width:74px; }
-.midi-map .midi-col-ch { width:72px; }
-.midi-map .midi-col-btn { width:76px; }
-.midi-map .midi-col-st { width:150px; }
+   testo lungo ("Drive · Tube Screamer") e prima veniva schiacciata a 46 px.
+   Puo' andare a capo: con nowrap una sola etichetta lunga allargava la tabella
+   oltre la card (e su schermo stretto oltre la pagina). */
+.midi-map th:first-child, .midi-map td:first-child { width:auto; }
+.midi-map .midi-col-num { width:66px; }
+/* "Note send" e' piu' lungo di "LED": la colonna deve contenerlo su una riga. */
+.midi-map .midi-col-led { width:78px; }
+.midi-map .midi-col-kind { width:64px; }
+.midi-map .midi-col-ch { width:64px; }
+.midi-map .midi-col-btn { width:70px; }
+.midi-map .midi-col-st { width:120px; }
 .midi-map tr.midi-group th { padding-top:14px; font-size:11px; color:#4fd1c5;
   text-transform:uppercase; letter-spacing:1px; border-bottom:none; }
 .midi-map tbody tr + tr td { border-top:1px solid rgba(44,50,64,.6); }
-.midi-map input, .midi-map select { width:100%; padding:3px 4px; background:#12151b;
-  color:#e6e9ef; border:1px solid #2c3240; border-radius:5px; font-size:13px;
-  font-family:inherit; }
+.midi-map input, .midi-map select { width:100%; box-sizing:border-box;
+  padding:3px 4px; background:#12151b; color:#e6e9ef; border:1px solid #2c3240;
+  border-radius:5px; font-size:13px; font-family:inherit; }
 .midi-map .btn { padding:3px 8px; font-size:12px; white-space:nowrap; }
 .midi-map .hint { margin:0; font-size:11px; white-space:nowrap; overflow:hidden;
   text-overflow:ellipsis; }
@@ -193,8 +240,19 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 </nav>
 <main>
 <div class="panel" id="panel-models" role="tabpanel" aria-labelledby="tab-models">
-<section><h2>Modelli NAM (.nam)</h2><input type="file" id="up-models" accept=".nam"><ul id="list-models"></ul></section>
-<section><h2>IR (.wav)</h2><input type="file" id="up-irs" accept=".wav"><ul id="list-irs"></ul></section>
+<section>
+  <h2>Motore NAM</h2>
+  <label class="field check" for="nam-full">
+    <input type="checkbox" id="nam-full">
+    <span>Run A2 Full</span>
+  </label>
+  <p class="hint">Fa girare il modello <b>full</b> invece del <b>lite</b> (slim 1.00
+  invece di quello del preset). Più qualità e più CPU: <b>sconsigliato su Pi Zero 2W
+  e Pi 3B</b>, pensato per laptop e desktop. Cambiarlo ricarica il motore.</p>
+  <p class="hint" id="nam-msg"></p>
+</section>
+<section><h2>Modelli NAM (.nam)</h2><input type="file" id="up-models" accept=".nam"><ul id="list-models" class="file-list"></ul></section>
+<section><h2>IR (.wav)</h2><input type="file" id="up-irs" accept=".wav"><ul id="list-irs" class="file-list"></ul></section>
 <section><h2>TONE3000</h2>
 <p id="t3k-status" class="hint">…</p>
 <!-- Il client_id non si imposta da qui: e' configurazione, presente fin dalla
@@ -331,12 +389,16 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 <section class="midi-map-card">
   <h2>Mappatura</h2>
   <p class="hint">Un comando per riga: <strong>canale</strong> MIDI (1…16),
-  <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>, più
-  la <strong>nota del LED</strong> da accendere (0…7; la pedaliera ha 8 LED e i
-  tasti mod/drive/boost li hanno già, quindi serve solo per le altre azioni). Tutti e
-  tre insieme: lo stesso numero su un altro canale non conta, e un PC non è un
-  CC. «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e
+  <strong>tipo</strong> (CC o Program Change) e <strong>numero</strong>, più la
+  <strong>Note send</strong> (0…7): la nota MIDI da mandare alla pedaliera
+  perché accenda il suo LED. Serve solo per le azioni senza tasto dedicato: i
+  tasti mod/drive/boost hanno già i loro otto LED. Canale, tipo e numero
+  valgono insieme: lo stesso numero su un altro canale non conta, e un PC non è
+  un CC. «Learn» prende il prossimo evento (CC o PC, attesa massima 10 s) e
   compila i tre campi. Numero vuoto = non mappato.</p>
+  <p class="hint">La riga <strong>Filter (wah)</strong> è facoltativa: un tasto
+  lì acceso/spento il wah come gli altri slot, mentre l'auto-engage continua a
+  comandarlo quando muovi il pedale di espressione.</p>
   <div id="midi-map"></div>
 </section>
 <section>
@@ -844,15 +906,91 @@ function upload(kind, inp) {
 }
 function loadFiles() {
   ["models", "irs"].forEach(kind => fetch(`/api/files?kind=${kind}`).then(r => r.json()).then(j => {
-    const ul = $("list-" + kind);
-    ul.innerHTML = "";
-    (j.files || []).forEach(f => {
-      const li = document.createElement("li");
-      li.textContent = f;
-      ul.append(li);
-    });
+    renderFiles(kind, j.files || []);
   }).catch(() => {}));
 }
+
+function renderFiles(kind, files) {
+  const ul = $("list-" + kind);
+  ul.innerHTML = "";
+  if (!files.length) {
+    const li = document.createElement("li");
+    li.className = "file-empty";
+    li.textContent = "nessun file";
+    ul.append(li);
+    return;
+  }
+  files.forEach(name => {
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = name;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "file-del";
+    del.textContent = "✕";
+    del.title = "elimina " + name;
+    del.setAttribute("aria-label", "elimina " + name);
+    del.onclick = () => deleteFile(kind, name, false);
+    li.append(label, del);
+    ul.append(li);
+  });
+}
+
+// Due conferme diverse, di proposito: la prima e' "sei sicuro?", la seconda
+// compare solo se il file e' citato da qualche preset e dice quali. Il motore
+// non si rompe (slot in bypass) ma quei preset cambiano suono, e va detto prima.
+function deleteFile(kind, name, force) {
+  const what = kind === "models" ? "modello" : "IR";
+  if (!force && !confirm(`Eliminare il ${what} "${name}"?`)) return;
+  fetch("/api/files/delete", {method:"POST", headers:{"Content-Type":"application/json"},
+                              body:JSON.stringify({kind, name, force:!!force})})
+    .then(r => r.json().then(j => ({code:r.status, j})))
+    .then(({code, j}) => {
+      if (code === 409 && Array.isArray(j.used_by) && !force) {
+        if (confirm(`"${name}" è usato da: ${j.used_by.join(", ")}.\n\n` +
+                    "Quei preset useranno lo slot in bypass. Eliminare comunque?")) {
+          deleteFile(kind, name, true);
+        }
+        return;
+      }
+      if (j.error) { alert("Eliminazione fallita: " + j.error); return; }
+      loadFiles();
+    })
+    .catch(err => alert("Eliminazione fallita: " + err.message));
+}
+
+// ── Motore NAM: Run A2 Full ────────────────────────────────────────────────
+function namMsg(text, isError) {
+  const el = $("nam-msg");
+  el.textContent = text || "";
+  el.className = "hint" + (isError ? " err" : "");
+}
+function loadNam() {
+  fetch("/api/nam").then(r => r.json()).then(j => {
+    if (j && j.error) throw new Error(j.error);
+    $("nam-full").checked = !!j.full;
+  }).catch(() => {});
+}
+$("nam-full").onchange = () => {
+  const full = $("nam-full").checked;
+  namMsg(full ? "Ricarico con il modello full…" : "Ricarico con il modello lite…", false);
+  fetch("/api/nam", {method:"POST", headers:{"Content-Type":"application/json"},
+                     body:JSON.stringify({full})})
+    .then(r => r.json().then(j => ({ok:r.ok, j})))
+    .then(({ok, j}) => {
+      if (!ok || j.error) throw new Error(j.error || "errore nel salvataggio");
+      if (!j.reloaded) {
+        namMsg("Salvato, ma reload non confermato: " + (j.warning || "riavvia il motore"), true);
+        return;
+      }
+      namMsg(full ? "Applicato: modello full ✓" : "Applicato: modello lite ✓", false);
+      setTimeout(() => { if ($("nam-msg").textContent.startsWith("Applicato")) namMsg("", false); }, 2500);
+    })
+    .catch(err => {
+      namMsg("Errore: " + err.message, true);
+      $("nam-full").checked = !full;   // non far credere che sia passata
+    });
+};
 $("up-models").onchange = e => upload("models", e.target);
 $("up-irs").onchange = e => upload("irs", e.target);
 
@@ -1170,7 +1308,8 @@ $("preset-new").onclick = presetNew;
 // numero. Sono quelle che il motore confronta con l'evento ricevuto, e
 // mostrarle in colonne è l'unico modo per non doverle indovinare.
 const MIDI_SLOT_ROWS = [
-  ["gate", "Gate"], ["comp", "Compressore"], ["drive", "Drive"], ["mod", "Mod"],
+  ["gate", "Gate"], ["comp", "Compressore"], ["filter", "Filter (wah)"],
+  ["drive", "Drive"], ["mod", "Mod"],
   ["amp", "Amp"], ["ir", "IR"], ["delay", "Delay"], ["reverb", "Riverbero"],
 ];
 const MIDI_SELECT_ROWS = [
@@ -1287,7 +1426,7 @@ function midiBuildMap() {
   const thead = document.createElement("thead");
   const hrow = document.createElement("tr");
   [["", ""], ["Canale", "midi-col-ch"], ["Tipo", "midi-col-kind"],
-   ["Numero", "midi-col-num"], ["LED", "midi-col-led"], ["", "midi-col-btn"],
+   ["Numero", "midi-col-num"], ["Note send", "midi-col-led"], ["", "midi-col-btn"],
    ["", "midi-col-st"]]
     .forEach(([testo, cls]) => {
       const th = document.createElement("th");
@@ -1728,6 +1867,7 @@ initTabs();
 loadMode();
 loadAudioForm();
 loadTuner();
+loadNam();
 loadFiles();
 loadWifi();
 loadWifiStatus();

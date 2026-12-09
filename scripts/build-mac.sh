@@ -72,6 +72,14 @@ cp -R web "$APPDIR/web"
 install -m 0644 packaging/launcher/namzero-lite-gui.py "$APPDIR/namzero-lite-gui.py"
 install -m 0644 packaging/macos/namzero-lite-mac.py "$APPDIR/namzero-lite-mac.py"
 
+# Icona del bundle: si genera da assets/ con scripts/make-icons.py (l'ICNS e'
+# gia' nel repo, la build non ha bisogno di Pillow ne' di iconutil).
+if [ -f packaging/macos/namzero-lite.icns ]; then
+  install -m 0644 packaging/macos/namzero-lite.icns "$RES/namzero-lite.icns"
+else
+  echo "ATTENZIONE: packaging/macos/namzero-lite.icns assente: icona generica" >&2
+fi
+
 # config, preset, modelli, IR: la factory che il launcher copia nella home
 cp -R config "$APPDIR/config"
 # Attenzione ai nomi: il launcher cerca i modelli in models/ e le IR di
@@ -141,6 +149,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>namzero-lite</string>
   <key>CFBundleDisplayName</key><string>namzero-lite</string>
+  <key>CFBundleIconFile</key><string>namzero-lite</string>
   <key>CFBundleIdentifier</key><string>net.namzero.lite</string>
   <key>CFBundleExecutable</key><string>namzero-lite</string>
   <key>CFBundlePackageType</key><string>APPL</string>

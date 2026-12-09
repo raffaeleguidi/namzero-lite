@@ -9,7 +9,13 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-add_compile_options(-Wall -Wextra -Wpedantic)
+# MSVC non conosce -Wall/-Wextra/-Wpedantic: /W4 e' l'equivalente pratico
+# (e /utf-8 serve perche' i commenti e qualche stringa sono in UTF-8).
+if(MSVC)
+  add_compile_options(/W4 /utf-8)
+else()
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
 
 find_package(Threads REQUIRED)
 
@@ -30,6 +36,27 @@ if(APPLE)
   set(NAMZERO_AUDIO_INCLUDES "")
   # Apple clang non accetta -flto=1, solo -flto.
   set(NAMZERO_LTO_FLAG "-flto")
+elseif(WIN32)
+  # Windows: WASAPI per l'audio, WinMM per il MIDI. Nessun find_package: le
+  # librerie sono di sistema (Windows SDK con MSVC, mingw-w64 col toolchain).
+  set(NAMZERO_AUDIO_SOURCES src/audio/wasapi_io.cpp)
+  set(NAMZERO_MIDI_SOURCES src/control/winmm_midi.cpp)
+  set(NAMZERO_AUDIO_INCLUDES "")
+  # ws2_32 serve al socket di controllo (AF_UNIX da Win10 1803).
+  set(NAMZERO_PLATFORM_LIBS ole32 oleaut32 uuid mmdevapi winmm ws2_32)
+  # IAudioClient3 (periodo breve in shared) c'e' dal Windows 10 SDK e in
+  # mingw-w64. Se un SDK vecchio non lo espone si compila senza: il backend
+  # usa il periodo dell'engine, che e' il comportamento di ripiego previsto.
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles("
+    #include <windows.h>
+    #include <audioclient.h>
+    int main() { IAudioClient3* p = nullptr; return p == nullptr ? 0 : 1; }
+  " NAMZERO_HAVE_IAUDIOCLIENT3)
+  # MSVC fa LTO con /GL + /LTCG; mingw usa -flto come Linux. Un flag unico
+  # valido sia in compilazione sia in link non esiste per MSVC: si applica
+  # dove serve (vedi nam_core).
+  set(NAMZERO_LTO_FLAG "")
 else()
   find_package(ALSA REQUIRED)
   set(NAMZERO_AUDIO_SOURCES src/audio/alsa_io.cpp)
@@ -59,6 +86,9 @@ add_executable(namzero-lite
 
 target_include_directories(namzero-lite PRIVATE src third_party ${NAMZERO_AUDIO_INCLUDES})
 target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads)
+if(WIN32 AND NAMZERO_HAVE_IAUDIOCLIENT3)
+  target_compile_definitions(namzero-lite PRIVATE NAMZERO_HAVE_IAUDIOCLIENT3=1)
+endif()
 
 if(NAM_DIR)
   file(GLOB NAM_CORE_SOURCES "${NAM_DIR}/NAM/*.cpp" "${NAM_DIR}/NAM/*/*.cpp")
@@ -73,8 +103,14 @@ if(NAM_DIR)
   # Percorso veloce dedicato ai modelli A2 (a2_fast.cpp): senza questa define
   # i modelli A2 passano dal WaveNet generico e costano ~6x di piu'.
   target_compile_definitions(nam_core PRIVATE NAM_ENABLE_A2_FAST)
-  target_compile_options(nam_core PRIVATE -Ofast ${NAMZERO_LTO_FLAG})
-  target_link_options(nam_core PRIVATE ${NAMZERO_LTO_FLAG})
+  if(MSVC)
+    # Stessi obiettivi di -Ofast -flto, con i flag che MSVC capisce.
+    target_compile_options(nam_core PRIVATE /O2 /GL)
+    target_link_options(nam_core PRIVATE /LTCG)
+  else()
+    target_compile_options(nam_core PRIVATE -Ofast ${NAMZERO_LTO_FLAG})
+    target_link_options(nam_core PRIVATE ${NAMZERO_LTO_FLAG})
+  endif()
   # I parser del core si registrano con inizializzatori statici: in una
   # libreria statica gli oggetti non referenziati non vengono estratti e il
   # registro resterebbe vuoto ("No config parser registered"). Serve tenere
@@ -85,6 +121,10 @@ if(NAM_DIR)
     # a nam_slot.cpp.
     target_link_libraries(namzero-lite PRIVATE nam_core)
     target_link_libraries(namzero-lite PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  elseif(MSVC)
+    target_link_libraries(namzero-lite PRIVATE nam_core)
+    # /WHOLEARCHIVE e' il --whole-archive di MSVC.
+    target_link_options(namzero-lite PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
   else()
     target_link_libraries(namzero-lite PRIVATE
       -Wl,--whole-archive nam_core -Wl,--no-whole-archive)
@@ -99,6 +139,9 @@ if(NAM_DIR)
   if(APPLE)
     target_link_libraries(bench_nam_slot PRIVATE nam_core Threads::Threads)
     target_link_libraries(bench_nam_slot PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  elseif(MSVC)
+    target_link_libraries(bench_nam_slot PRIVATE nam_core Threads::Threads)
+    target_link_options(bench_nam_slot PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
   else()
     target_link_libraries(bench_nam_slot PRIVATE
       -Wl,--whole-archive nam_core -Wl,--no-whole-archive Threads::Threads)
@@ -110,7 +153,11 @@ if(NAM_DIR)
 endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-  target_compile_options(namzero-lite PRIVATE -O3)
+  if(MSVC)
+    target_compile_options(namzero-lite PRIVATE /O2)
+  else()
+    target_compile_options(namzero-lite PRIVATE -O3)
+  endif()
 endif()
 
 # Test senza dipendenze audio: girano anche su un host senza ALSA.
@@ -130,6 +177,12 @@ add_test(NAME switch_debounce COMMAND switch_debounce_test)
 add_executable(mod_fx_test test/mod_fx_test.cpp)
 target_include_directories(mod_fx_test PRIVATE src)
 add_test(NAME mod_fx COMMAND mod_fx_test)
+
+# Set di parametri per variante degli slot multi effetto (mod/drive/delay):
+# default distinti, formato nuovo e storico, round-trip di salvataggio.
+add_executable(slot_params_test test/slot_params_test.cpp)
+target_include_directories(slot_params_test PRIVATE src third_party)
+add_test(NAME slot_params COMMAND slot_params_test)
 
 add_executable(wah_tone_test test/wah_tone_test.cpp)
 target_include_directories(wah_tone_test PRIVATE src)
@@ -173,9 +226,13 @@ add_executable(midi_parser_test test/midi_parser_test.cpp)
 target_include_directories(midi_parser_test PRIVATE src)
 add_test(NAME midi_parser COMMAND midi_parser_test)
 
-add_executable(midi_socket_test test/midi_socket_test.cpp src/control/midi_socket.cpp)
-target_include_directories(midi_socket_test PRIVATE src)
-add_test(NAME midi_socket COMMAND midi_socket_test)
+# AF_UNIX e sys/un.h sono POSIX: su Windows il test non compila, e in ogni caso
+# la classe e' uno stub (il bridge BLE e' rimandato, vedi WIN_PLAN.md F7).
+if(NOT WIN32)
+  add_executable(midi_socket_test test/midi_socket_test.cpp src/control/midi_socket.cpp)
+  target_include_directories(midi_socket_test PRIVATE src)
+  add_test(NAME midi_socket COMMAND midi_socket_test)
+endif()
 
 add_executable(midi_config_test test/midi_config_test.cpp src/control/midi_config.cpp)
 target_include_directories(midi_config_test PRIVATE src third_party)
@@ -184,8 +241,29 @@ add_test(NAME midi_config COMMAND midi_config_test)
 # API di configurazione MIDI lato server (web/server.py): validazione dei CC e
 # fusione del patch nel midi.json. Non serve il motore: si importano le
 # funzioni e la config e' puntata a una directory temporanea.
+# I test Python delle API usano percorsi POSIX (/tmp, PATH, nomi di file) e su
+# Windows non sono portabili: la CI li esclude con lo stesso criterio.
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
+if(Python3_Interpreter_FOUND AND NOT WIN32)
   add_test(NAME midi_api
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/midi_api_test.py)
+  # Opzione globale "Run A2 Full" e cancellazione di modelli/IR: validazione
+  # dei percorsi, 409 quando il file e' citato da un preset, merge che non
+  # perde il resto di presets.json.
+  add_test(NAME nam_api
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/nam_api_test.py)
+endif()
+
+# Componente manopola (web/knob.js): geometria (angoli, arco, taper) e contratto
+# con il resto della pagina (k.input.value si legge e si scrive come su un
+# range nativo). Gira in node con un DOM finto: niente browser, niente GUI.
+# Se node non c'e' il test si salta, come fa scripts/check-web-js.sh.
+find_program(NODE_EXECUTABLE node)
+if(NODE_EXECUTABLE)
+  add_test(NAME web_knob
+           COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/knob_test.js)
+  # Rotella -> scorrimento orizzontale della pedaliera, con le eccezioni
+  # (trackpad, modificatori, contenuto che ci sta tutto).
+  add_test(NAME web_scroll
+           COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/scroll_test.js)
 endif()

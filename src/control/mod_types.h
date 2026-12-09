@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <string>
 
@@ -21,5 +22,31 @@ inline int mod_type_index(const std::string& name) {
     }
     return -1;
 }
+
+// Parametri di un tipo di modulazione. Ogni tipo ha il suo set: passando da
+// un tipo all'altro il motore carica questi valori, invece di trascinare
+// quelli del tipo precedente (un flanger con il rate del tremolo suona come
+// un vibrato nervoso, un tremolo con il feedback del flanger non tremola).
+// La posizione nella catena non sta qui: e' una proprieta' dello slot, non
+// dell'effetto, e cambiarla richiede un reload.
+struct ModParams {
+    double rate_hz = 4.5;
+    double depth = 0.6;
+    double fx_mix = 0.5;
+    double feedback = 0.0;
+    double level_db = 0.0;
+};
+
+// Default per tipo, nello stesso ordine di kModTypeNames. Sono scelti perche'
+// il pedale sia riconoscibile appena lo si sceglie: rate e feedback sono quelli
+// del tipo, non quelli del tremolo. level_db +3 dB recupera la perdita misurata
+// di univibe/flanger/phaser a fx_mix 0.5 (vedi docs/presets.md); il tremolo si
+// normalizza da solo e resta a 0.
+inline constexpr std::array<ModParams, kModTypeCount> kModParamsDefaults{{
+    ModParams{4.5, 0.60, 0.50, 0.00, 0.0},   // tremolo: fx_mix/feedback non usati
+    ModParams{1.0, 0.60, 0.50, 0.00, 3.0},   // univibe
+    ModParams{0.5, 0.60, 0.50, 0.35, 3.0},   // flanger
+    ModParams{0.8, 0.60, 0.50, 0.20, 3.0},   // phaser
+}};
 
 }  // namespace namzero

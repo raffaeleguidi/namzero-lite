@@ -1,5 +1,32 @@
 #include "control/midi_socket.h"
 
+#if defined(_WIN32)
+
+// Su Windows il bridge BLE MIDI e' rimandato (WIN_PLAN.md §3 e F7): non esiste
+// un equivalente CoreMIDI per BLE, e il motore non deve comunque smettere di
+// funzionare se midi.json cita una socket. La classe resta compilata con la
+// stessa interfaccia e degrada dicendo di no, come fa un device assente.
+namespace namzero {
+
+MidiSocket::~MidiSocket() {}
+
+bool MidiSocket::listen(const std::string& path, std::string& err) {
+    (void)path;
+    err = "il bridge BLE MIDI non e' supportato su Windows (fase 2): si prosegue senza";
+    return false;
+}
+
+void MidiSocket::close() {}
+
+void MidiSocket::poll(std::vector<MidiEvent>&) {}
+
+void MidiSocket::drop_client() {}
+
+}  // namespace namzero
+
+#else
+
+
 #include <cerrno>
 #include <cstring>
 
@@ -102,3 +129,5 @@ void MidiSocket::poll(std::vector<MidiEvent>& out) {
 }
 
 }  // namespace namzero
+
+#endif  // _WIN32

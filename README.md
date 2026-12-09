@@ -6,12 +6,14 @@ interfaccia audio di default (ora **configurabile dalla web UI**): modelli NAM
 
 Il piano di progetto completo è in [PLAN.md](PLAN.md). Dettagli su
 [preset e parametri](docs/presets.md), [controllo MIDI](docs/midi.md),
-[bridge BLE MIDI](docs/ble.md), [G-Board](docs/g-board.md) e [tuning del sistema](docs/rt-setup.md).
+[bridge BLE MIDI](docs/ble.md), [G-Board](docs/g-board.md), [macOS](docs/macos.md),
+[Windows](docs/windows.md) e [tuning del sistema](docs/rt-setup.md).
 
-**Stato**: catena completa e suonabile sul Pi, preset a slot, XTONE + G-Board
-(CC 50-57 = effetti, LED; i Program Change sono ignorati) + Chocolate via BLE. Il MIDI è su
-mappa fissa in `midi.json` (il learn è in roadmap); la GUI di gestione dei
-preset è il prossimo passo.
+**Stato**: catena completa e suonabile, su Pi e su macOS. Preset a slot
+modificabili dalla web UI (nuovo/rinomina/elimina), MIDI in `midi.json` con
+tabella e **learn** in Impostazioni, XTONE + G-Board (CC 50-57 = effetti e LED;
+i Program Change fanno preset o effetti legacy secondo i due flag `gboard.*`) +
+Chocolate via BLE.
 
 ## Cosa c'è già
 
@@ -31,16 +33,26 @@ preset è il prossimo passo.
 - Gate e comp applicati davvero dai parametri; **gate globale** in `presets.json`
   (soglia bassa e release lungo, per non tagliare le code)
 - Drive: `fuzz`, `klon` (blend col pulito), `tubescreamer`, con amount,
-  tone, blend, level, mid, low.
-- Filter: **wah** fisso **prima del drive**, acceso solo dall'auto-engage del
-  pedale. Il tipo non e' piu' configurabile: i preset vecchi con il whammy
+  tone, blend, level, mid, low. **Ogni tipo ha il suo set di parametri e i
+  suoi default**: cambiando tipo si carica quello, e si ritrova tornando
+  indietro (vedi [docs/presets.md](docs/presets.md)).
+- Filter: **wah** fisso **prima del drive**, acceso dall'auto-engage del pedale
+  o da un tasto MIDI se gli si assegna un CC nella tabella (riga `filter`, con
+  Learn). Il tipo non e' piu' configurabile: i preset vecchi con il whammy
   vengono letti come wah con un avviso.
-- Mod: tremolo, univibe, flanger, phaser, in posizione `pre_amp` o `post_ir`
-- Delay a tre modi (stereo, ping-pong, ping-pong stereo) e riverbero
+- Mod: tremolo, univibe, flanger, phaser, in posizione `pre_amp` o `post_ir`,
+  con un set di parametri e default propri per ogni tipo
+- Delay a tre modi (stereo, ping-pong, ping-pong stereo), con un set di
+  parametri per modo, e riverbero
 - Boost di volume a fine catena in dB assoluti (default +6 dB), da CC 44 o tasto 8 del G-Board
 - **EQ globale a 5 bande** (rack "Opzioni generali"): low shelf 80 Hz, peaking
   250/800/2.5k, high shelf 8k, -12..+12 dB; in fondo alla catena, salvato in
   `presets.json` con **Salva opzioni**
+- **Run A2 Full** (opzione globale in `presets.json → nam.full`, default spento):
+  fa girare il sottomodello **full** dei modelli A2 invece del lite, ignorando
+  lo `slim` del preset. Più qualità e più CPU: **sconsigliato su Pi Zero 2W e
+  Pi 3B**, pensato per laptop e desktop. Si accende da Impostazioni → Modelli & IR
+  e ricarica il motore.
 - **Volume globale** nello stesso rack (-24..+24 dB, default +6 dB): gain master
   sempre applicato, anche a EQ spento, si somma al boost
 - **Looper** a fine catena con **Autostart** opzionale (`looper.autostart` in
@@ -82,15 +94,21 @@ preset è il prossimo passo.
 - XTONE: tre gruppi (A verde, B blu, C rosso) con CC diversi; espressione
   ascoltata su **CC 7/4/1** (tutti i gruppi); navigazione preset su CC 22/24/25
 - **iCON G-Board**: 8 pulsanti e 8 LED in **Control/CC mode**: i pulsanti 1-4
-  sono mod, 5-7 drive, 8 boost (CC 50-57). I Program Change sono ignorati
-  (`preset_pc: false`, `pc_effects: false`). LED aggiornati in tempo reale,
-  note invariate ([mappa completa](docs/g-board.md))
+  sono mod, 5-7 drive, 8 boost (CC 50-57). I Program Change 0-7 fanno i preset
+  con `preset_pc: true`, altrimenti gli effetti legacy con `pc_effects: true`;
+  il `config/midi.json` di esempio ha `preset_pc: false` e `pc_effects: true`.
+  LED aggiornati in tempo reale, note invariate
+  ([mappa completa](docs/g-board.md))
 - Selezioni radio spegnibili per mod, drive e delay (via CC; i PC-effetto
   legacy restano solo con `gboard.pc_effects: true` e `preset_pc: false`)
 - **M-Vave Chocolate via BLE**: bridge Python separato (systemd) che scrive sulla
   socket del motore ([docs/ble.md](docs/ble.md))
 - Ingressi multipli configurabili (`midi.json` → `devices`)
-- Tutta la mappa in `config/midi.json`, modificabile senza ricompilare
+- Tutta la mappa in `config/midi.json`, modificabile senza ricompilare, e dalla
+  tabella in **Impostazioni → MIDI** (canale, tipo CC/PC, numero, LED) con il
+  pulsante **Learn**: preme Learn, preme il tasto fisico, la pagina compila i
+  campi. Vale anche per il **filter/wah**, che oltre all'auto-engage
+  dell'espressione si può accendere da un tasto ([docs/midi.md](docs/midi.md))
 
 **Sistema**
 - **Web UI** locale (porta 8080): pedaliera con manopole live, stato

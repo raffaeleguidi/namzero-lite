@@ -28,12 +28,29 @@ qualcosa non parte c'e' un solo file da leggere, sia per l'utente sia per la
 pagina di errore mostrata nella finestra. Alla chiusura i figli ricevono
 SIGTERM e, dopo ~3 s, SIGKILL: un motore orfano terrebbe il lock
 /tmp/namzero-lite.lock e il launcher successivo non potrebbe avviarne uno.
+
+Windows
+-------
+La stessa logica gira anche su Windows, con il front-end pywebview/WebView2 di
+packaging/windows/namzero-lite-win.py. Cambiano solo le posizioni, perche'
+Windows ha due directory per-utente e non ha XDG:
+
+    %APPDATA%\namzero\           config (copiata dalla factory al primo avvio)
+    %LOCALAPPDATA%\namzero\      root dati = cwd del motore
+        config -> %APPDATA%\namzero     (giunzione NTFS, non symlink)
+        models\  irs\  state\            (log e cookie in state\)
+
+Il pacchetto sta in %LOCALAPPDATA%\Programs\namzero-lite e il motore si chiama
+namzero-lite.exe. Al posto di flock c'e' un byte-range lock su
+%TEMP%\namzero-lite.lock (msvcrt.locking, come LockFileEx nel motore); i figli
+stanno in un Job Object con JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, cosi' se il
+launcher muore male Windows chiude il motore invece di lasciarlo orfano a
+tenere il lock.
 """
 
 from __future__ import annotations
 
 import argparse
-import fcntl
 import html
 import json
 import os
@@ -42,20 +59,49 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - solo Windows
+    fcntl = None
+    import msvcrt
+
 # ── posizioni nel pacchetto ────────────────────────────────────────────────
 
-# Directory dell'applicazione. Nel pacchetto e' /opt/namzero-lite; NAMZERO_APP_DIR
-# permette di puntare a un'installazione diversa (es. una copia di prova nella
-# propria home, avviata senza sudo) senza duplicare il launcher.
-APP_DIR = os.environ.get("NAMZERO_APP_DIR") or "/opt/namzero-lite"
-ENGINE = os.path.join(APP_DIR, "namzero-lite")
+# Vero su Windows: serve a distinguere i rami, non a spargere if nel codice.
+_ON_WINDOWS = os.name == "nt"
+# Costante Win32: CREATE_NO_WINDOW. I figli sono applicazioni console e non
+# devono far comparire una finestra nera accanto a quella dell'app.
+CREATE_NO_WINDOW = 0x08000000
+
+# Directory dell'applicazione. Nel pacchetto Debian e' /opt/namzero-lite, in
+# quello Windows %LOCALAPPDATA%\Programs\namzero-lite; NAMZERO_APP_DIR permette
+# di puntare a un'installazione diversa (es. una copia di prova nella propria
+# home, avviata senza sudo) senza duplicare il launcher.
+_DEFAULT_APP_DIR = (
+    os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"),
+                 "Programs", "namzero-lite")
+    if _ON_WINDOWS else "/opt/namzero-lite"
+)
+APP_DIR = os.environ.get("NAMZERO_APP_DIR") or _DEFAULT_APP_DIR
+# Il motore e' un eseguibile separato (non sta dentro il bundle PyInstaller):
+# su Windows ha l'estensione, altrove no.
+ENGINE = os.path.join(APP_DIR, "namzero-lite.exe" if _ON_WINDOWS else "namzero-lite")
 WEB_SERVER = os.path.join(APP_DIR, "web", "server.py")
-SYSTEM_PYTHON = "/usr/bin/python3"
+# Interprete con cui gira web/server.py. Su Windows non ne esiste uno di
+# sistema: il front-end Windows lancia il proprio eseguibile con --web-server
+# (vedi Launcher._web_command), quindi qui resta vuoto e non viene usato.
+SYSTEM_PYTHON = "" if _ON_WINDOWS else "/usr/bin/python3"
 # Lock esclusivo del motore: se e' preso, un secondo motore uscirebbe subito.
-ENGINE_LOCK = "/tmp/namzero-lite.lock"
+# Su Windows /tmp non esiste (e i file non si possono aprire con quel nome):
+# il ramo WIN32 di src/main.cpp usa %TEMP%\namzero-lite.lock, e questo
+# percorso deve restare identico al suo, altrimenti il controllo non vede il
+# motore gia' avviato.
+ENGINE_LOCK = (os.path.join(tempfile.gettempdir(), "namzero-lite.lock")
+               if _ON_WINDOWS else "/tmp/namzero-lite.lock")
 
 # Client_id pubblico dell'applicazione TONE3000 registrata per namzero-lite.
 # E' una "publishable key": sicura da distribuire, non e' un segreto
@@ -92,7 +138,10 @@ def root_refusal() -> str:
     sbagliato. Per farla partire senza login esiste la modalita' servizio
     (systemd), che ha un utente di servizio dedicato.
     """
-    if os.geteuid() != 0:
+    # Su Windows non esiste root e os.geteuid non c'e': l'installazione e'
+    # per-utente e chi lancia l'app e' gia' l'utente giusto. Su POSIX il
+    # comportamento e' quello di sempre.
+    if _ON_WINDOWS or os.geteuid() != 0:
         return ""
     hint = ""
     user = os.environ.get("SUDO_USER", "").strip()
@@ -194,15 +243,43 @@ def _xdg_dir(var: str, fallback: str) -> str:
     return value
 
 
+def _win_dir(var: str, *fallback: str) -> str:
+    """Directory per-utente di Windows: %APPDATA% o %LOCALAPPDATA%.
+
+    Se la variabile manca (ambiente ridotto, processo avviato da un servizio)
+    si ricade su ~\AppData\...: meglio un percorso strano nel log che un
+    crash all'avvio.
+    """
+    value = os.environ.get(var, "").strip()
+    if value and os.path.isabs(value):
+        return value
+    return os.path.join(os.path.expanduser("~"), *fallback)
+
+
 def config_dir() -> str:
+    """Config utente: %APPDATA%\\namzero su Windows, XDG altrove."""
+    if _ON_WINDOWS:
+        return os.path.join(_win_dir("APPDATA", "AppData", "Roaming"), "namzero")
     return os.path.join(_xdg_dir("XDG_CONFIG_HOME", "~/.config"), "namzero")
 
 
 def data_dir() -> str:
+    """Root dati (cwd del motore): %LOCALAPPDATA%\\namzero su Windows."""
+    if _ON_WINDOWS:
+        return os.path.join(_win_dir("LOCALAPPDATA", "AppData", "Local"), "namzero")
     return os.path.join(_xdg_dir("XDG_DATA_HOME", "~/.local/share"), "namzero")
 
 
 def state_dir() -> str:
+    """Log del launcher, cookie della WebView e stato one-shot.
+
+    Su Windows non c'e' XDG_STATE_HOME: si usa una sottocartella della root
+    dati, cosi' il log resta dentro %LOCALAPPDATA%\namzero (dove lo cerca chi
+    legge la documentazione) senza spargere file nella cwd del motore, che e'
+    la stessa directory.
+    """
+    if _ON_WINDOWS:
+        return os.path.join(data_dir(), "state")
     return os.path.join(_xdg_dir("XDG_STATE_HOME", "~/.local/state"), "namzero")
 
 
@@ -215,7 +292,12 @@ def factory_config_dirs() -> tuple[str, ...]:
     /etc/namzero sono i conffiles del pacchetto; /opt/namzero-lite/config e'
     un symlink alla stessa directory e serve solo ai checkout git, dove /etc
     non e' stato scritto da nessun postinst.
+
+    Su Windows /etc non esiste e non c'e' nessun postinst: la factory e' solo
+    quella installata dall'installer in <app>\config.
     """
+    if _ON_WINDOWS:
+        return (os.path.join(APP_DIR, "config"),)
     return ("/etc/namzero", os.path.join(APP_DIR, "config"))
 
 
@@ -257,6 +339,11 @@ def apply_asset_refresh() -> int:
     c'e' dpkg a fare da rete di sicurezza.
     """
     marker = os.path.join("/var/lib/namzero", "assets-refresh")
+    if _ON_WINDOWS:
+        # Il marker lo scrive il postinst del pacchetto Debian: su Windows non
+        # esiste, e la richiesta di sostituzione arriva dall'installer solo se
+        # un giorno la si implementera' li'. Qui non c'e' niente da applicare.
+        return 0
     if not os.access(marker, os.R_OK):
         return 0
     # Il marker e' di root in /var/lib/namzero: l'utente non puo' cancellarlo,
@@ -365,17 +452,22 @@ def migrate_t3k_client() -> bool:
 
 
 def ensure_data_root(cfg: str) -> tuple[str, bool]:
-    """Prepara la root dati (cwd del motore) e il symlink `config`.
+    """Prepara la root dati (cwd del motore) e il collegamento `config`.
 
-    Il symlink evita di tenere due copie della config: il motore scrive
+    Il collegamento evita di tenere due copie della config: il motore scrive
     .last_slot e i preset salvati in `config/...`, e quei file devono essere
     gli stessi che la web UI mostra. Ritorna (root, config_collegata).
+
+    Su Windows il collegamento e' una giunzione NTFS, non un symlink: vedi
+    _ensure_config_link_win.
     """
     data = data_dir()
     os.makedirs(os.path.join(data, "models"), exist_ok=True)
     os.makedirs(os.path.join(data, "irs"), exist_ok=True)
     link = os.path.join(data, "config")
     target = os.path.realpath(cfg)
+    if _ON_WINDOWS:
+        return data, _ensure_config_link_win(link, cfg)
 
     if os.path.islink(link):
         if os.path.realpath(link) != target:
@@ -396,6 +488,78 @@ def ensure_data_root(cfg: str) -> tuple[str, bool]:
         os.unlink(link)
     os.symlink(cfg, link)
     return data, True
+
+
+def _ensure_config_link_win(link: str, cfg: str) -> bool:
+    """Collega <dati>\\config a %APPDATA%\\namzero su Windows.
+
+    os.symlink esiste da Windows 10 ma richiede il privilegio
+    SeCreateSymbolicLinkPrivilege (amministratore, oppure "Modalita'"
+    sviluppatore attiva): un'applicazione per-utente senza UAC non puo'
+    contare su nessuno dei due. Una giunzione NTFS (mklink /J) non richiede
+    privilegi, funziona su qualunque volume NTFS locale - e %LOCALAPPDATA% lo
+    e' sempre - e per il motore e' indistinguibile da una directory.
+
+    Se anche la giunzione fallisce si resta senza collegamento e lo si dice
+    nel log del launcher: il motore leggerebbe i suoi default e la UI un'altra
+    config. Meglio rumoroso che silenzioso.
+    """
+    if os.path.lexists(link):
+        if _is_reparse_point(link):
+            # Giunzione o symlink: os.rmdir toglie il link, non il contenuto.
+            try:
+                os.rmdir(link)
+            except OSError:
+                return False
+        elif os.path.isdir(link):
+            # Directory vera (install vecchio o esperimento manuale): la
+            # sostituiamo solo se e' vuota. Non cancelliamo mai file
+            # dell'utente per "aggiustare" il layout.
+            try:
+                if os.listdir(link):
+                    return False
+                os.rmdir(link)
+            except OSError:
+                return False
+        else:
+            try:
+                os.unlink(link)
+            except OSError:
+                return False
+    if _create_junction(link, cfg):
+        return True
+    try:
+        os.symlink(cfg, link, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+
+
+def _is_reparse_point(path: str) -> bool:
+    """True se il percorso e' una giunzione o un symlink (Windows).
+
+    os.path.islink non basta: le giunzioni non sono symlink per Python. Lo
+    attributo FILE_ATTRIBUTE_REPARSE_POINT li copre entrambi.
+    """
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return bool(getattr(st, "st_file_attributes", 0) & 0x00000400)
+
+
+def _create_junction(link: str, target: str) -> bool:
+    """Crea una giunzione NTFS con `cmd /c mklink /J` (nessun privilegio)."""
+    if not _ON_WINDOWS:
+        return False
+    try:
+        proc = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", link, target],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )
+    except OSError:
+        return False
+    return proc.returncode == 0 and os.path.isdir(link)
 
 
 def seed_models(data: str) -> int:
@@ -508,25 +672,54 @@ def probe_namzero(port: int):
 
 
 def engine_running() -> bool:
-    """True se un altro motore tiene /tmp/namzero-lite.lock.
+    """True se un altro motore tiene il lock del motore.
 
-    Il motore fa flock(LOCK_EX|LOCK_NB) sul file: proviamo lo stesso lock in
-    modo non bloccante e lo rilasciamo subito (close). Se due launcher partono
-    nello stesso istante la gara la vince un motore solo, e il secondo esce da
-    solo come previsto; qui evitiamo solo il caso normale, cioe' il servizio
-    systemd gia' attivo.
+    Il motore prende un lock esclusivo non bloccante sul file e lo tiene per
+    tutta la sua vita: proviamo lo stesso lock e lo rilasciamo subito (close).
+    Se due launcher partono nello stesso istante la gara la vince un motore
+    solo, e il secondo esce da solo come previsto; qui evitiamo solo il caso
+    normale, cioe' il servizio systemd gia' attivo su Linux o un motore
+    rimasto acceso da un'altra finestra su Windows.
     """
     try:
         fd = os.open(ENGINE_LOCK, os.O_RDWR | os.O_CREAT, 0o666)
+    except PermissionError:
+        # Windows: il ramo WIN32 del motore apre il file senza condivisione
+        # mentre tiene il lock, quindi il nostro open fallisce con EACCES.
+        # Per un file creato da noi in %TEMP% non c'e' altro motivo.
+        return _ON_WINDOWS
     except OSError:
         return False
     try:
+        if _ON_WINDOWS:
+            return not _windows_take_lock(fd)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return True
     finally:
         os.close(fd)  # il lock si libera con la chiusura
     return False
+
+
+def _windows_take_lock(fd: int) -> bool:
+    """Prova un byte-range lock come fara' il motore. True se l'ha preso.
+
+    msvcrt.locking blocca 1 byte dalla posizione corrente; il contenuto del
+    file (il PID) non viene toccato. LockFileEx accetta regioni oltre la fine
+    del file, quindi va bene anche su un file appena creato e vuoto. Il lock
+    viene rilasciato subito: qui interessa solo la risposta.
+    """
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    except OSError:
+        return False
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    return True
 
 
 # ── pagine HTML inline ─────────────────────────────────────────────────────
@@ -564,10 +757,35 @@ def splash_html(port: int) -> str:
     )
 
 
+def _manual_commands(log_path: str) -> tuple[str, str]:
+    """Comandi da copiare nella pagina d'errore: (comando log, avvio manuale).
+
+    Sono l'unica cosa che l'utente puo' fare senza indovinare. Su Windows
+    `tail` e `/usr/bin/python3` non esistono, e il motore si chiama con
+    l'estensione: la pagina mostra i comandi giusti per la piattaforma invece
+    di quelli del pacchetto Debian (che restano identici, carattere per
+    carattere, su Linux e macOS).
+    """
+    if _ON_WINDOWS:
+        log_cmd = ("powershell -NoProfile -Command \"Get-Content -Tail 60 "
+                   "'%s'\"" % log_path)
+        manual = ("cd /d %s\r\n\"%s\"\r\n\r\n"
+                  "in un secondo terminale:\r\n"
+                  "set NAMZERO_ROOT=%s\r\n\"%s\" --web-server"
+                  % (data_dir(), ENGINE, data_dir(), sys.executable))
+        return log_cmd, manual
+    log_cmd = "tail -n 60 %s" % log_path
+    manual = ("cd %s && /opt/namzero-lite/namzero-lite\n"
+              "NAMZERO_ROOT=%s /usr/bin/python3 /opt/namzero-lite/web/server.py"
+              % (data_dir(), data_dir()))
+    return log_cmd, manual
+
+
 def error_html(
     port: int, log_path: str, detail: str, engine_state: str, web_external: bool
 ) -> str:
     log = html.escape(log_path)
+    log_cmd, manual = _manual_commands(log_path)
     server_note = (
         "<p class=\"muted\">La porta era gi&agrave; occupata: la finestra si "
         "&egrave; collegata al web server esistente.</p>"
@@ -583,10 +801,9 @@ def error_html(
         "%s"
         "<p>Log di motore e web server:</p><pre>%s</pre>"
         "<p class=\"muted\">Per capire cosa &egrave; successo:</p>"
-        "<pre>tail -n 60 %s</pre>"
+        "<pre>%s</pre>"
         "<p class=\"muted\">Avvio manuale (per isolare il problema):</p>"
-        "<pre>cd %s && /opt/namzero-lite/namzero-lite\n"
-        "NAMZERO_ROOT=%s /usr/bin/python3 /opt/namzero-lite/web/server.py</pre>"
+        "<pre>%s</pre>"
         % (
             html.escape(detail),
             HOST,
@@ -594,11 +811,137 @@ def error_html(
             html.escape(engine_state),
             server_note,
             log,
-            log,
-            html.escape(data_dir()),
-            html.escape(data_dir()),
+            html.escape(log_cmd),
+            html.escape(manual),
         )
     )
+
+
+# ── Job Object (Windows) ──────────────────────────────────────────────────
+
+# Da winnt.h. Il valore e' scritto qui invece di importarlo: non c'e' un
+# binding stdlib di queste costanti.
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+
+
+class _KillJob:
+    """Job Object Windows con KILL_ON_JOB_CLOSE: la rete sotto i figli.
+
+    Perche' serve: su Windows non c'e' SIGKILL affidabile per un albero di
+    processi. Se il launcher muore male (crash, kill dal Task Manager, chiusura
+    sessione) un motore avviato da lui resta vivo, tiene il lock e il device
+    audio, e il launcher successivo non riesce ad avviarne uno. Con i figli
+    dentro un Job Object con questo flag il kernel li chiude quando l'ultimo
+    handle del job si chiude, cioe' quando il launcher sparisce.
+
+    Il job e' nostro e contiene solo i figli che ci assegniamo: non tocca gli
+    altri processi dell'utente. Su POSIX la classe non viene istanziata.
+    """
+
+    def __init__(self):
+        self._handle = None
+        self._kernel32 = None
+        if not _ON_WINDOWS:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+        except ImportError:  # pragma: no cover - solo piattaforme senza ctypes
+            return
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                "ReadOperationCount", "WriteOperationCount",
+                "OtherOperationCount", "ReadTransferCount",
+                "WriteTransferCount", "OtherTransferCount")]
+
+        class BASIC_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class EXTENDED_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", BASIC_LIMIT),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        except (AttributeError, OSError):
+            # Non-Windows (o kernel32 non caricabile): si resta senza job e la
+            # chiusura torna a dipendere da terminate()/kill().
+            return
+        # argtypes/restype espliciti: senza, un HANDLE a 64 bit verrebbe
+        # troncato a int a 32 bit e AssignProcessToJobObject fallirebbe.
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [
+            wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        handle = kernel32.CreateJobObjectW(None, None)
+        if not handle:
+            return
+        info = EXTENDED_LIMIT()
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(
+                handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                ctypes.byref(info), ctypes.sizeof(info)):
+            kernel32.CloseHandle(handle)
+            return
+        self._kernel32 = kernel32
+        self._handle = handle
+
+    @property
+    def active(self) -> bool:
+        return self._handle is not None
+
+    def assign(self, proc) -> bool:
+        """Mette un processo figlio dentro il job. False se non ci riesce."""
+        if self._handle is None:
+            return False
+        try:
+            handle = int(proc._handle)  # attributo di subprocess.Popen su Windows
+        except (AttributeError, TypeError, ValueError):
+            return False
+        return bool(self._kernel32.AssignProcessToJobObject(self._handle, handle))
+
+    def close(self) -> None:
+        """Chiude il job: i processi rimasti dentro vengono terminati."""
+        if self._handle is None:
+            return
+        handle, self._handle = self._handle, None
+        try:
+            self._kernel32.CloseHandle(handle)
+        except Exception:  # pragma: no cover - non deve mai far cadere l'uscita
+            pass
+
+
+def _open_kill_job():
+    """Job Object di kill-on-close, o None su POSIX (dove non serve)."""
+    if not _ON_WINDOWS:
+        return None
+    job = _KillJob()
+    return job if job.active else None
 
 
 # ── launcher ───────────────────────────────────────────────────────────────
@@ -631,6 +974,9 @@ class Launcher:
         self._shutting_down = False
         self._force_killed = False
         self._warn_dialog = None
+        # Job Object Windows: la vita dei figli e' legata alla nostra. Su
+        # POSIX resta None e la chiusura passa da terminate()/kill().
+        self._job = _open_kill_job()
 
     # ── ciclo di vita ─────────────────────────────────────────────────────
 
@@ -802,7 +1148,7 @@ class Launcher:
         window.set_title("namzero-lite v" + v if v else "namzero-lite")
         window.set_default_size(1100, 800)
         # Nome dell'icona, non un file: l'icona e' installata in hicolor come
-        # namzero-lite.svg, cosi' il tema puo' fornirne una sua.
+        # namzero-lite (PNG a piu' taglie), cosi' il tema puo' fornirne una sua.
         window.set_icon_name("namzero-lite")
         window.set_position(Gtk.WindowPosition.CENTER)
         window.connect("destroy", self._on_destroy)
@@ -848,9 +1194,15 @@ class Launcher:
     def _spawn(self, cmd: list[str], env: dict, cwd: str, label: str):
         """Avvia un figlio con stdout/stderr sullo stesso log in append.
 
-        start_new_session isola il figlio dal nostro process group: un Ctrl-C
-        nel terminale arriva solo al launcher, che chiude i figli in ordine
-        (SIGTERM, poi SIGKILL) invece di lasciarli a meta' inizializzazione.
+        POSIX: start_new_session isola il figlio dal nostro process group, un
+        Ctrl-C nel terminale arriva solo al launcher, che chiude i figli in
+        ordine (SIGTERM, poi SIGKILL) invece di lasciarli a meta'
+        inizializzazione.
+
+        Windows: i figli sono applicazioni console e vengono creati con
+        CREATE_NO_WINDOW (nessuna finestra nera accanto a quella dell'app) e
+        subito assegnati al Job Object, cosi' non possono sopravvivere al
+        launcher.
         """
         with open(self.log_path, "a", encoding="utf-8", buffering=1) as log:
             log.write(
@@ -858,20 +1210,28 @@ class Launcher:
                 % (time.strftime("%Y-%m-%d %H:%M:%S"), label, " ".join(cmd), cwd)
             )
             log.flush()
+            opts = {
+                "cwd": cwd,
+                "env": env,
+                "stdin": subprocess.DEVNULL,
+                "stdout": log,
+                "stderr": subprocess.STDOUT,
+                "close_fds": True,
+            }
+            if _ON_WINDOWS:
+                opts["creationflags"] = CREATE_NO_WINDOW
+            else:
+                opts["start_new_session"] = True
             try:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=cwd,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    close_fds=True,
-                )
+                proc = subprocess.Popen(cmd, **opts)
             except OSError as exc:
                 self._note("avvio di %s fallito: %s" % (label, exc))
                 return None
+        if self._job is not None and not self._job.assign(proc):
+            self._note(
+                "ATTENZIONE: %s non e' entrato nel Job Object: se il launcher "
+                "muore, il figlio resta vivo e tiene il lock" % label
+            )
         self._note("%s avviato (pid %d)" % (label, proc.pid))
         return proc
 
@@ -883,11 +1243,23 @@ class Launcher:
         # percorsi relativi dei preset funzionano solo da li'.
         self.engine = self._spawn([ENGINE], os.environ.copy(), self.data, "motore")
 
+    def _web_command(self) -> list[str]:
+        """Comando che avvia web/server.py.
+
+        Su Linux/macOS e' un interprete di sistema piu' lo script. Su Windows
+        non esiste un python di sistema e PyInstaller non ne produce uno: il
+        front-end Windows lancia il proprio eseguibile con --web-server, che
+        importa web/server.py in un processo figlio (stesso ruolo, stesso log,
+        stessa vita legata al Job Object).
+        """
+        python = (SYSTEM_PYTHON if SYSTEM_PYTHON and os.access(SYSTEM_PYTHON, os.X_OK)
+                  else sys.executable)
+        return [python, WEB_SERVER]
+
     def _start_web(self) -> None:
         if not os.path.isfile(WEB_SERVER):
             self._note("ATTENZIONE: web server assente: %s" % WEB_SERVER)
             return
-        python = SYSTEM_PYTHON if os.access(SYSTEM_PYTHON, os.X_OK) else sys.executable
         env = os.environ.copy()
         # La porta va passata esplicitamente: il server ha un default suo
         # (8080) e deve ascoltare esattamente dove si collega la WebView.
@@ -898,7 +1270,7 @@ class Launcher:
         # Senza questo il log della UI arriverebbe a blocchi da 4 KB: nella
         # pagina di errore si leggerebbe solo roba vecchia.
         env["PYTHONUNBUFFERED"] = "1"
-        self.web = self._spawn([python, WEB_SERVER], env, APP_DIR, "web server")
+        self.web = self._spawn(self._web_command(), env, APP_DIR, "web server")
 
     def _warn_engine_running(self) -> None:
         """Avviso non modale: il launcher non deve restare appeso.
@@ -1017,11 +1389,16 @@ class Launcher:
         for proc in self._children:
             if proc.poll() is None:
                 try:
-                    proc.terminate()  # SIGTERM: il motore salva ed esce pulito
+                    # POSIX: SIGTERM, il motore salva ed esce pulito. Windows:
+                    # TerminateProcess, senza preavviso: lo stato che conta
+                    # (.last_slot, preset) e' gia' su disco e il lock lo
+                    # libera il kernel, quindi non si perde niente.
+                    proc.terminate()
                 except OSError:
                     pass
         self._shutdown_deadline = time.monotonic() + TERM_TIMEOUT_S
         if not self._children:
+            self._release_job()
             self._quit_main_loop()
             return
         self._schedule(100, self._poll_shutdown)
@@ -1029,6 +1406,7 @@ class Launcher:
     def _poll_shutdown(self) -> bool:
         alive = [p for p in self._children if p.poll() is None]
         if not alive:
+            self._release_job()
             self._quit_main_loop()
             return SOURCE_REMOVE
         now = time.monotonic()
@@ -1047,8 +1425,21 @@ class Launcher:
             self._shutdown_deadline = now + KILL_TIMEOUT_S
             return SOURCE_CONTINUE
         # Nemmeno SIGKILL ha liberato i figli in tempo: non si resta appesi.
+        # Su Windows chiudere il job termina comunque quello che e' rimasto.
+        self._release_job()
         self._quit_main_loop()
         return SOURCE_REMOVE
+
+    def _release_job(self) -> None:
+        """Chiude il Job Object Windows: i figli rimasti vengono terminati.
+
+        Si chiama solo quando non c'e' piu' niente da attendere, perche' con
+        KILL_ON_JOB_CLOSE la chiusura dell'handle e' immediata e definitiva.
+        Su POSIX _job e' None e non succede niente.
+        """
+        if self._job is not None:
+            self._job.close()
+            self._job = None
 
     def force_kill(self) -> None:
         """Uscita di emergenza (es. Ctrl-C durante l'avvio, loop non ancora su)."""
@@ -1121,7 +1512,10 @@ def root_refusal() -> str:
     sbagliato. Per farla partire senza login esiste la modalita' servizio
     (systemd), che ha un utente di servizio dedicato.
     """
-    if os.geteuid() != 0:
+    # Su Windows non esiste root e os.geteuid non c'e': l'installazione e'
+    # per-utente e chi lancia l'app e' gia' l'utente giusto. Su POSIX il
+    # comportamento e' quello di sempre.
+    if _ON_WINDOWS or os.geteuid() != 0:
         return ""
     hint = ""
     user = os.environ.get("SUDO_USER", "").strip()

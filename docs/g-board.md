@@ -73,8 +73,10 @@ ai cambi reali proprio per ridurre il rischio di mandarla in quello stato.
 | 7 | 52 | tubescreamer | 6 | `gboard.drive_cc[2]` |
 | 8 | 53 | boost on/off | 7 | `gboard.boost_cc` |
 
-Il **filter (wah)** non ha ne' un CC ne' un LED: si accende solo con
-l'auto-engage dell'espressione. I quattro tasti mod coprono
+Il **filter (wah)** non ha un tasto dedicato ne' un LED in questa mappa (i tasti
+sono otto e gia' tutti assegnati): si accende con l'auto-engage dell'espressione,
+o con un CC/PC se lo assegni alla riga `filter` (il LED, se serve, si scrive in
+`triggers.filter.led`). I quattro tasti mod coprono
 tremolo/univibe/flanger/phaser.
 
 ## PC-effetto legacy (deprecati)

@@ -1,0 +1,40 @@
+name: windows
+
+# F1: il motore compila con MSVC su Windows vero e i test senza audio girano.
+# Non sostituisce il giro mingw+wine (scripts/build-win.sh): quello verifica il
+# ciclo veloce, questo verifica il compilatore che distribuisce.
+#
+# Cosa NON copre: audio (i runner GitHub non hanno un device), MIDI USB, LED.
+# Vedi WIN_PLAN.md §8: "compila" e "i test passano" non sono "si sente".
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Niente -DNAM_DIR: il core NAM non e' nel repo (licenza e dimensioni),
+      # quindi lo slot amp resta in bypass. Il resto del motore e' identico.
+      - name: Configure
+        run: cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-win --config Release --parallel
+
+      # Esclusi i test Python delle API (midi_api, nam_api): usano percorsi
+      # POSIX (/tmp, nomi di file) e non sono portabili. midi_socket non e'
+      # nemmeno registrato su Windows: AF_UNIX e' POSIX e il bridge BLE e'
+      # rimandato (WIN_PLAN.md F7).
+      - name: Test (senza audio)
+        run: ctest --test-dir build-win -C Release --output-on-failure -E "midi_api|nam_api"
+
+      # Il motore vero, sul kernel vero: legge config/ e stampa la config
+      # effettiva di un preset del repo. Se questo passa, l'avvio non dipende
+      # da un device audio (degrada in offline come su macOS).
+      - name: Smoke (--print-config)
+        run: .\build-win\Release\namzero-lite.exe --print-config -p config/presets/plexi.json

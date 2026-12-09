@@ -11,6 +11,9 @@ constexpr double kFs = 48000.0;
 constexpr std::size_t kBlock = 64;
 constexpr std::size_t kTotal = 96000;  // 2 s
 
+// M_PI non e' standard C++: MSVC non lo espone. Valore identico a M_PI.
+constexpr double kPi = 3.14159265358979323846;
+
 int g_fail = 0;
 
 #define CHECK(cond)                                                            \
@@ -47,7 +50,7 @@ Metrics run(namzero::ModSlot::Type type, float depth, double f0) {
     for (std::size_t b = 0; b < kTotal / kBlock; ++b) {
         for (std::size_t i = 0; i < kBlock; ++i) {
             const double k = static_cast<double>(b * kBlock + i);
-            const float v = 0.2f * static_cast<float>(std::sin(2.0 * M_PI * f0 * k / kFs));
+            const float v = 0.2f * static_cast<float>(std::sin(2.0 * kPi * f0 * k / kFs));
             buf[i * 2 + 0] = v;
             buf[i * 2 + 1] = v;
         }
@@ -73,6 +76,48 @@ Metrics run(namzero::ModSlot::Type type, float depth, double f0) {
 
 double ratio(const Metrics& m) { return m.min_rms > 0.0 ? m.max_rms / m.min_rms : 0.0; }
 
+// Energia in uscita / energia in ingresso su tutto il passaggio (transitorio
+// escluso). Il tremolo ha la normalizzazione automatica: accenderlo o muovere
+// Depth non deve cambiare il livello, solo la profondita' dell'oscillazione.
+double energy_ratio(namzero::ModSlot::Type type, float depth, double f0,
+                    float level_db = 0.0f) {
+    namzero::ModSlot slot;
+    slot.set_type(type);
+    slot.set_rate_hz(3.0f);
+    slot.set_depth(depth);
+    slot.set_fx_mix(0.5f);
+    slot.set_level_db(level_db);
+    slot.prepare(kFs, kBlock);
+
+    std::vector<float> buf(kBlock * 2);
+    double in_e = 0.0;
+    double out_e = 0.0;
+
+    for (std::size_t b = 0; b < kTotal / kBlock; ++b) {
+        const bool steady = b * kBlock > kFs / 2;
+        for (std::size_t i = 0; i < kBlock; ++i) {
+            const double k = static_cast<double>(b * kBlock + i);
+            const float v = 0.2f * static_cast<float>(std::sin(2.0 * kPi * f0 * k / kFs));
+            buf[i * 2 + 0] = v;
+            buf[i * 2 + 1] = v;
+        }
+        if (steady) {
+            for (std::size_t i = 0; i < kBlock; ++i) {
+                in_e += static_cast<double>(buf[i * 2]) * buf[i * 2];
+            }
+        }
+
+        slot.process(buf.data(), kBlock);
+
+        if (steady) {
+            for (std::size_t i = 0; i < kBlock; ++i) {
+                out_e += static_cast<double>(buf[i * 2]) * buf[i * 2];
+            }
+        }
+    }
+    return in_e > 0.0 ? out_e / in_e : 0.0;
+}
+
 }  // namespace
 
 int main() {
@@ -97,6 +142,33 @@ int main() {
         const auto still = run(fx.type, 0.0f, 800.0);
         CHECK(still.finite);
         CHECK(ratio(still) < 1.2);
+    }
+
+    // Livello: la normalizzazione del tremolo deve tenere il volume fermo a
+    // ogni profondita' (entro 0.5 dB, l'errore residuo e' dell'analisi a
+    // finestre, non della correzione). A depth 0 deve valere esattamente 1:
+    // chi accende lo slot senza profondita' non deve guadagnare nulla.
+    for (float d : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        const double r = energy_ratio(namzero::ModSlot::Type::kTremolo, d, 800.0);
+        const double db = 10.0 * std::log10(r);
+        if (d == 0.0f) {
+            CHECK(std::fabs(db) < 1e-6);
+        } else {
+            CHECK(std::fabs(db) < 0.5);
+        }
+    }
+
+    // Livello d'uscita: la manopola "Level" del mod deve valere esattamente
+    // quello che promette, su tutti e quattro i tipi. E' la compensazione
+    // manuale delle perdite che il tremolo non ha piu' e gli altri tre hanno
+    // ancora: se il gain fosse applicato prima del mix non sarebbe lineare.
+    for (const auto& fx : effects) {
+        for (float db : {-6.0f, 6.0f}) {
+            const double r = energy_ratio(fx.type, 0.6f, 800.0, db);
+            const double base = energy_ratio(fx.type, 0.6f, 800.0, 0.0f);
+            const double got = 10.0 * std::log10(r / base);
+            CHECK(std::fabs(got - db) < 0.15);
+        }
     }
 
     if (g_fail != 0) {

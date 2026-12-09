@@ -11,6 +11,7 @@
 
 #include "audio/audio_config.h"
 #include "audio/audio_defaults.h"
+#include "audio/frame_ring.h"
 
 namespace namzero {
 
@@ -77,23 +78,7 @@ public:
     unsigned long underruns() const { return underruns_.load(std::memory_order_relaxed); }
 
 private:
-    // Anello di frame int32 interleaved. Un solo produttore e un solo
-    // consumatore per anello, sempre thread diversi: nessun lock.
-    // Si tiene un frame di sentinella per distinguere pieno da vuoto, quindi
-    // la capacita' utile e' `capacity` con buffer di `capacity + 1` frame.
-    struct FrameRing {
-        std::vector<int32_t> buf;
-        std::size_t capacity = 0;
-        std::atomic<std::size_t> write{0};
-        std::atomic<std::size_t> read{0};
-
-        void reset(std::size_t frames);
-        std::size_t used() const;
-        std::size_t free_frames() const { return capacity - used(); }
-        std::size_t push(const int32_t* src, std::size_t frames);
-        std::size_t pop(int32_t* dst, std::size_t frames);
-    };
-
+    // L'anello (audio/frame_ring.h) e' condiviso con il backend WASAPI.
     static OSStatus io_proc(AudioDeviceID device, const AudioTimeStamp* now,
                             const AudioBufferList* input, const AudioTimeStamp* input_time,
                             AudioBufferList* output, const AudioTimeStamp* output_time,
@@ -137,6 +122,10 @@ private:
 
     std::atomic<unsigned long> overruns_{0};
     std::atomic<unsigned long> underruns_{0};
+    // Frame consegnati dal device dall'apertura: serve a distinguere il
+    // warmup (anelli che si riempiono, non glitch) dal resto della sessione.
+    // Scritto solo dall'IOProc, che e' un thread solo.
+    unsigned long long frames_seen_ = 0;
 };
 
 // Elenco dei device utilizzabili (ingresso E uscita: il motore fa duplex su un

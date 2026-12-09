@@ -1,13 +1,16 @@
 #include "control/control_socket.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <utility>
 
+#if !defined(_WIN32)
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include "control/socket_util.h"
 
@@ -25,6 +28,10 @@ ControlSocket::~ControlSocket() { close(); }
 
 bool ControlSocket::listen(const std::string& path, std::string& err) {
     close();
+    if (!socket_util::ensure_winsock()) {
+        err = "socket: Winsock non inizializzato";
+        return false;
+    }
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
     if (path.size() >= sizeof(addr.sun_path)) {
@@ -34,10 +41,31 @@ bool ControlSocket::listen(const std::string& path, std::string& err) {
     std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
 
     fd_ = socket_util::listen_socket();
-    if (fd_ < 0) {
-        err = std::string("socket: ") + std::strerror(errno);
+    if (fd_ == socket_util::kInvalidSocket) {
+        err = "socket: " + socket_util::last_error_text();
         return false;
     }
+#if defined(_WIN32)
+    // Su Windows non ci sono lstat ne' S_ISSOCK: si prova il bind e, se il nome
+    // e' gia' occupato (una socket nostra rimasta da un'esecuzione precedente),
+    // si toglie e si riprova UNA volta. Il path e' per-utente dentro %TEMP%,
+    // quindi il caso che conta e' davvero un residuo nostro.
+    if (::bind(fd_, reinterpret_cast<sockaddr*>(&addr), static_cast<int>(sizeof(addr))) != 0) {
+        if (::WSAGetLastError() == WSAEADDRINUSE) {
+            ::remove(path.c_str());
+            if (::bind(fd_, reinterpret_cast<sockaddr*>(&addr),
+                       static_cast<int>(sizeof(addr))) != 0) {
+                err = "bind " + path + ": " + socket_util::last_error_text();
+                close();
+                return false;
+            }
+        } else {
+            err = "bind " + path + ": " + socket_util::last_error_text();
+            close();
+            return false;
+        }
+    }
+#else
     struct stat st {};
     if (::lstat(path.c_str(), &st) == 0 && S_ISSOCK(st.st_mode)) {
         ::unlink(path.c_str());
@@ -48,8 +76,9 @@ bool ControlSocket::listen(const std::string& path, std::string& err) {
         return false;
     }
     ::chmod(path.c_str(), 0666);
+#endif
     if (::listen(fd_, 64) != 0) {
-        err = "listen " + path + ": " + std::strerror(errno);
+        err = "listen " + path + ": " + socket_util::last_error_text();
         close();
         return false;
     }
@@ -66,32 +95,41 @@ ControlSocket::Client* ControlSocket::find(int id) {
 
 void ControlSocket::drop(std::size_t index) {
     if (index >= clients_.size()) return;
-    if (clients_[index].fd >= 0) ::close(clients_[index].fd);
+    if (clients_[index].fd != socket_util::kInvalidSocket) {
+        socket_util::close_socket(clients_[index].fd);
+    }
     clients_.erase(clients_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
 void ControlSocket::close() {
     for (auto& c : clients_) {
-        if (c.fd >= 0) ::close(c.fd);
+        if (c.fd != socket_util::kInvalidSocket) socket_util::close_socket(c.fd);
     }
     clients_.clear();
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
-        if (!path_.empty()) ::unlink(path_.c_str());
+    if (fd_ != socket_util::kInvalidSocket) {
+        socket_util::close_socket(fd_);
+        fd_ = socket_util::kInvalidSocket;
+        if (!path_.empty()) {
+#if defined(_WIN32)
+            ::remove(path_.c_str());
+#else
+            ::unlink(path_.c_str());
+#endif
+        }
         path_.clear();
     }
 }
 
 bool ControlSocket::flush(Client& c) {
     while (!c.out.empty()) {
-        const ssize_t n = ::send(c.fd, c.out.data(), c.out.size(), MSG_NOSIGNAL);
+        const auto n = ::send(c.fd, c.out.data(), static_cast<int>(c.out.size()),
+                              socket_util::kSendFlags);
         if (n > 0) {
             c.out.erase(0, static_cast<std::size_t>(n));
             continue;
         }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+        if (n < 0 && socket_util::interrupted()) continue;
+        if (n < 0 && socket_util::would_block()) return true;
         return false;
     }
     return true;
@@ -109,19 +147,19 @@ bool ControlSocket::queue(Client& c, const std::string& line) {
 }
 
 void ControlSocket::poll(std::vector<CtlLine>& lines, int idle_ms) {
-    if (fd_ < 0) return;
+    if (fd_ == socket_util::kInvalidSocket) return;
 
     // Tutte le connessioni pendenti: il web ne apre una per richiesta e durante
     // il re-exec si accavallano. Accettarne una sola per poll riempirebbe il
     // backlog (64) e farebbe sembrare il motore irraggiungibile.
     for (;;) {
-        const int cfd = socket_util::accept_client(fd_);
-        if (cfd < 0) {
-            if (errno == EINTR) continue;
+        const socket_util::socket_t cfd = socket_util::accept_client(fd_);
+        if (cfd == socket_util::kInvalidSocket) {
+            if (socket_util::interrupted()) continue;
             break;  // EAGAIN/EWOULDBLOCK: non c'e' altro, oppure errore
         }
         if (clients_.size() >= kMaxClients) {
-            ::close(cfd);
+            socket_util::close_socket(cfd);
             continue;
         }
         Client c;
@@ -139,7 +177,7 @@ void ControlSocket::poll(std::vector<CtlLine>& lines, int idle_ms) {
 
         char tmp[4096];
         while (alive) {
-            const ssize_t n = ::recv(c.fd, tmp, sizeof(tmp), 0);
+            const int n = ::recv(c.fd, tmp, static_cast<int>(sizeof(tmp)), 0);
             if (n > 0) {
                 c.in.append(tmp, static_cast<std::size_t>(n));
                 c.last = now;
@@ -157,8 +195,8 @@ void ControlSocket::poll(std::vector<CtlLine>& lines, int idle_ms) {
                 alive = false;  // EOF: il client ha chiuso
                 break;
             }
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            if (socket_util::interrupted()) continue;
+            if (socket_util::would_block()) break;
             alive = false;
             break;
         }

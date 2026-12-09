@@ -137,7 +137,7 @@ Dettagli utili:
 | `/usr/local/sbin/namzero-ctl` | wrapper `start/stop/restart/is-active` per `lite|web|ble-bridge|wifi` |
 | `/usr/bin/namzero-lite-gui` | launcher desktop (GTK3 + WebKit2GTK) |
 | `/usr/share/applications/namzero-lite.desktop` | voce di menu applicazioni |
-| `/usr/share/icons/hicolor/scalable/apps/namzero-lite.svg` | icona |
+| `/usr/share/icons/hicolor/<N>x<N>/apps/namzero-lite.png` | icona, PNG a 16/24/32/48/64/128/256/512 px |
 | `/etc/sudoers.d/namzero` | regola NOPASSWD per `namzero-ctl` (creata dal postinst) |
 | `/etc/NetworkManager/dnsmasq-shared.d/namzero-lite.conf` | drop-in DNS per il nome dell'AP (creato dal postinst) |
 

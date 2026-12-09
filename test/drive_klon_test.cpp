@@ -12,6 +12,8 @@ constexpr double kFs = 48000.0;
 // Frequenza con un numero intero di cicli nella finestra di misura: niente
 // leakage spettrale che falserebbe il THD.
 constexpr double kF0 = 218.75;
+// M_PI non e' standard C++: MSVC non lo espone. Valore identico a M_PI.
+constexpr double kPi = 3.14159265358979323846;
 constexpr std::size_t kFrames = 8192;
 constexpr std::size_t kSkip = 2048;
 
@@ -29,7 +31,7 @@ int g_fail = 0;
 std::vector<float> sine(double f0, float amp) {
     std::vector<float> x(kFrames * 2);
     for (std::size_t i = 0; i < kFrames; ++i) {
-        const float v = amp * std::sin(2.0 * M_PI * f0 * static_cast<double>(i) / kFs);
+        const float v = amp * std::sin(2.0 * kPi * f0 * static_cast<double>(i) / kFs);
         x[i * 2 + 0] = v;
         x[i * 2 + 1] = v;
     }
@@ -57,7 +59,7 @@ double thd(const std::vector<float>& x) {
         double re = 0.0;
         double im = 0.0;
         for (std::size_t i = kSkip; i < kFrames; ++i) {
-            const double a = 2.0 * M_PI * f * static_cast<double>(i) / kFs;
+            const double a = 2.0 * kPi * f * static_cast<double>(i) / kFs;
             re += x[i * 2] * std::cos(a);
             im -= x[i * 2] * std::sin(a);
         }

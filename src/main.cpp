@@ -19,12 +19,28 @@
 #include <array>
 #include <vector>
 
+#if defined(_WIN32)
+// Shim POSIX minimo (WIN_PLAN.md F4): il motore e' scritto per POSIX e su
+// Windows cambia solo il modo di prendere il lock, aprire il socket di
+// controllo, ri-eseguirsi e leggere la console. Catena DSP, preset e web UI
+// sono identici.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <conio.h>
+#include <io.h>
+#else
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <sys/file.h>
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 // Il motore parla con una sola interfaccia audio: cambia il backend sotto,
 // non il codice che lo usa.
@@ -32,6 +48,8 @@
 #include <mach-o/dyld.h>
 
 #include "audio/coreaudio_io.h"
+#elif defined(_WIN32)
+#include "audio/wasapi_io.h"
 #else
 #include <alsa/asoundlib.h>
 
@@ -51,10 +69,12 @@
 #include "dsp/meter.h"
 #include "dsp/reverb_slot.h"
 #include "dsp/tuner.h"
-// MIDI: rawmidi su Linux, CoreMIDI su macOS. Le classi hanno lo stesso
-// nome e la stessa interfaccia, quindi chi le usa non cambia.
+// MIDI: rawmidi su Linux, CoreMIDI su macOS, WinMM su Windows. Le classi
+// hanno lo stesso nome e la stessa interfaccia, quindi chi le usa non cambia.
 #if defined(__APPLE__)
 #include "control/coremidi.h"
+#elif defined(_WIN32)
+#include "control/winmm_midi.h"
 #else
 #include "control/midi.h"
 #endif
@@ -63,8 +83,9 @@
 #include "control/drive_types.h"
 #include "control/mod_types.h"
 #include "control/presets_config.h"
+#include "control/slot_params.h"
 #include "control/control_socket.h"
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
 #include "control/midi_output.h"
 #endif
 #include "control/midi_socket.h"
@@ -81,6 +102,184 @@ std::atomic<bool> g_running{true};
 constexpr std::size_t kNoSlot = static_cast<std::size_t>(-1);
 
 void on_signal(int /*sig*/) { g_running.store(false); }
+
+#if defined(_WIN32)
+// Su Windows SIGINT arriva solo se un processo la manda (GenerateConsoleCtrlEvent);
+// Ctrl+C su una console e' un evento della console, non un segnale. Il gestore
+// gira su un thread di sistema e deve solo abbassare il flag, come on_signal.
+// CTRL_CLOSE/LOGOFF/SHUTDOWN: dopo aver fermato il motore si restituisce FALSE
+// perche' Windows chiuda comunque la console (TRUE la bloccherebbe).
+BOOL WINAPI on_console_ctrl(DWORD type) {
+    switch (type) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+            g_running.store(false);
+            return TRUE;
+        case CTRL_CLOSE_EVENT:
+        case CTRL_LOGOFF_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            g_running.store(false);
+            return FALSE;
+        default:
+            return FALSE;
+    }
+}
+
+// Cartella temporanea dell'utente (%TEMP%, poi %TMP%): e' il posto dove su
+// Windows stanno lock e socket, che su POSIX stanno in /tmp.
+std::string win_temp_dir() {
+    wchar_t buf[32768] = {0};
+    for (const wchar_t* name : {L"TEMP", L"TMP"}) {
+        const DWORD n = GetEnvironmentVariableW(name, buf, sizeof(buf) / sizeof(buf[0]));
+        if (n > 0 && n < sizeof(buf) / sizeof(buf[0])) {
+            const int need = WideCharToMultiByte(CP_UTF8, 0, buf, -1, nullptr, 0, nullptr, nullptr);
+            if (need > 1) {
+                std::string out(static_cast<std::size_t>(need - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, buf, -1, &out[0], need, nullptr, nullptr);
+                if (!out.empty()) return out;
+            }
+        }
+    }
+    return ".";
+}
+
+std::wstring win_wide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    if (n <= 1) return std::wstring();
+    std::wstring out(static_cast<std::size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &out[0], n);
+    return out;
+}
+
+// Lock di istanza singola su Windows: CreateFileW + LockFileEx sullo stesso
+// file che su POSIX prende flock. Il contenuto (il PID) si legge con ReadFile
+// perche' pread non esiste.
+//
+// Nota che vale per il re-exec: su POSIX execv tiene il processo e il lock
+// CLOEXEC si chiude dentro l'exec; su Windows il padre deve rilasciare il lock
+// PRIMA di CreateProcessW, perche' il PID cambia e il figlio deve poterlo
+// riprendere. Il figlio ritenta per ~2 s se NAMZERO_REEXEC=1 (lo mette il
+// padre): senza, vincerebbe la corsa contro l'uscita del padre e morirebbe con
+// "un'altra istanza e' gia' in esecuzione".
+class EngineLock {
+public:
+    ~EngineLock() { release(); }
+
+    // true se il lock e' nostro (o se il lock non e' proprio apribile, come su
+    // POSIX quando open() fallisce: il motore parte lo stesso). false con
+    // owner pieno = un'altra istanza lo tiene; err pieno = errore di sistema.
+    bool acquire(const std::string& path, std::string& owner, std::string& err) {
+        const std::wstring wpath = win_wide(path);
+        const int attempts = reexec_child() ? 30 : 1;
+        for (int i = 0; i < attempts; ++i) {
+            HANDLE h = CreateFileW(wpath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h == INVALID_HANDLE_VALUE) {
+                err = "lock " + path + ": impossibile aprire il file (codice " +
+                      std::to_string(static_cast<unsigned long>(GetLastError())) + ")";
+                return true;   // come POSIX: senza file si prosegue senza lock
+            }
+            OVERLAPPED ov{};
+            if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0,
+                           &ov)) {
+                handle_ = h;
+                write_pid(path);
+                return true;
+            }
+            const DWORD e = GetLastError();
+            owner = read_pid(path);
+            CloseHandle(h);
+            if (e != ERROR_LOCK_VIOLATION && e != ERROR_IO_PENDING) {
+                err = "lock " + path + ": LockFileEx fallita (codice " +
+                      std::to_string(static_cast<unsigned long>(e)) + ")";
+                return true;
+            }
+            if (i + 1 < attempts) Sleep(100);
+        }
+        return false;
+    }
+
+    void release() {
+        if (handle_ == nullptr) return;
+        HANDLE h = static_cast<HANDLE>(handle_);
+        OVERLAPPED ov{};
+        UnlockFileEx(h, 0, 1, 0, &ov);
+        CloseHandle(h);
+        handle_ = nullptr;
+    }
+
+private:
+    static bool reexec_child() {
+        const char* env = std::getenv("NAMZERO_REEXEC");
+        return env != nullptr && env[0] != '\0';
+    }
+
+    static std::string read_pid(const std::string& path) {
+        HANDLE h = CreateFileW(win_wide(path).c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return "";
+        char buf[32] = {0};
+        DWORD got = 0;
+        ReadFile(h, buf, sizeof(buf) - 1, &got, nullptr);
+        CloseHandle(h);
+        std::string out(buf, got);
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+        return out;
+    }
+
+    void write_pid(const std::string&) {
+        if (handle_ == nullptr) return;
+        HANDLE h = static_cast<HANDLE>(handle_);
+        const std::string pid = std::to_string(GetCurrentProcessId());
+        SetFilePointer(h, 0, nullptr, FILE_BEGIN);
+        SetEndOfFile(h);
+        SetFilePointer(h, 0, nullptr, FILE_BEGIN);
+        DWORD written = 0;
+        WriteFile(h, pid.data(), static_cast<DWORD>(pid.size()), &written, nullptr);
+    }
+
+    void* handle_ = nullptr;   // HANDLE
+};
+
+#else  // POSIX
+
+// Stesso contratto della versione Windows, con flock. E' il codice che c'era
+// prima, spostato in una classe per avere un solo punto di chiamata.
+class EngineLock {
+public:
+    ~EngineLock() { release(); }
+
+    bool acquire(const std::string& path, std::string& owner, std::string& err) {
+        (void)err;
+        fd_ = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0666);
+        if (fd_ < 0) return true;   // come prima: senza file si prosegue
+        if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+            char buf[32] = {0};
+            const ssize_t got = ::pread(fd_, buf, sizeof(buf) - 1, 0);
+            if (got > 0) owner = buf;
+            return false;
+        }
+        const std::string pid = std::to_string(::getpid());
+        ::ftruncate(fd_, 0);
+        ::pwrite(fd_, pid.c_str(), pid.size(), 0);
+        return true;
+    }
+
+    void release() {
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
+    }
+
+private:
+    int fd_ = -1;
+};
+
+#endif  // _WIN32
 
 // Tutta la configurazione del motore in un posto solo: i flag da riga di
 // comando e il file preset sono due modi di riempire questa struttura.
@@ -114,23 +313,40 @@ struct Config {
     double comp_makeup_db = 3.0;
 
     bool drive_on = false;
-    std::string drive_type = "fuzz";  // fuzz | klon
-    double drive_amount = 0.15;
-    double drive_tone = 0.5;
-    double drive_level_db = 0.0;
-    double drive_blend = 0.40;  // solo klon: quota di segnale saturato
-    double drive_mid_db = 4.0;  // solo klon: gobba sulle medie
-    double drive_low_db = 5.0;  // solo fuzz: peso delle basse
+    std::string drive_type = "fuzz";  // fuzz | klon | tubescreamer
+    // Un set per tipo: scegliendo un tipo si carica il suo, e il salvataggio
+    // li scrive tutti. Vedi control/drive_types.h per i default.
+    std::array<namzero::DriveParams, namzero::kDriveTypeCount> drive_params =
+        namzero::kDriveParamsDefaults;
 
     bool mod_on = false;
     std::string mod_type = "tremolo";  // tremolo | univibe | flanger | phaser
-    double mod_rate_hz = 4.5;
-    double mod_depth = 0.6;
-    double mod_fx_mix = 0.5;   // univibe/flanger/phaser: quota di segnale trattato
-    double mod_feedback = 0.35;  // flanger/phaser
+    // Un set per tipo. rate/depth/feedback cambiano molto fra i tipi, quindi
+    // non possono essere un valore solo che si trascina da uno all'altro.
+    std::array<namzero::ModParams, namzero::kModTypeCount> mod_params =
+        namzero::kModParamsDefaults;
     // Dove sta il mod nella catena: prima dell'amplificatore (default, come un
     // pedale vero) oppure dopo la IR. Si applica al caricamento del preset.
+    // E' una proprieta' dello slot, non del tipo attivo.
     std::string mod_position = "pre_amp";  // pre_amp | post_ir
+
+    // Set del tipo attivo. Gli indici vengono da mod_type_index/drive_type_index/
+    // delay_mode_index, gia' validati al caricamento della config.
+    std::size_t mod_cur_index() const {
+        const int i = namzero::mod_type_index(mod_type);
+        return static_cast<std::size_t>(i < 0 ? 0 : i);
+    }
+    namzero::ModParams& mod_cur() { return mod_params[mod_cur_index()]; }
+    const namzero::ModParams& mod_cur() const { return mod_params[mod_cur_index()]; }
+
+    std::size_t drive_cur_index() const {
+        const int i = namzero::drive_type_index(drive_type);
+        return static_cast<std::size_t>(i < 0 ? 0 : i);
+    }
+    namzero::DriveParams& drive_cur() { return drive_params[drive_cur_index()]; }
+    const namzero::DriveParams& drive_cur() const {
+        return drive_params[drive_cur_index()];
+    }
 
     // FILTER (wah) fisso prima del drive. Nei preset e' sempre spento: lo
     // accende solo l'auto-engage dell'espressione. rate/depth non sono usati
@@ -147,6 +363,10 @@ struct Config {
     bool amp_on = false;
     std::string amp_file;
     double amp_slim = 0.49;
+    // Opzione globale (presets.json -> "nam"."full"): usa sempre il
+    // sottomodello piu' grande del modello A2, ignorando lo slim del preset.
+    // Sconsigliata su Pi Zero 2W e 3B: il full costa diverse volte il lite.
+    bool nam_full = false;
     double amp_trim_db = 0.0;    // livello di uscita dell'amp (nome storico)
     double amp_input_db = 0.0;   // gain in ingresso al modello (spinge il gain)
 
@@ -156,11 +376,20 @@ struct Config {
     double ir_output_db = 0.0;   // volume di uscita della IR
 
     bool delay_on = false;
-    double delay_time_ms = 350.0;
-    double delay_feedback = 0.35;
-    double delay_mix = 0.25;
-    double delay_tone = 0.5;
+    // Un set per modo: tempo, retroazione, mix e tono non sono gli stessi per
+    // stereo e ping-pong. Vedi control/delay_modes.h per i default.
+    std::array<namzero::DelayParams, namzero::kDelayModeCount> delay_params =
+        namzero::kDelayParamsDefaults;
     std::string delay_mode = "stereo";  // stereo | ping_pong | ping_pong_stereo
+
+    std::size_t delay_cur_index() const {
+        const int i = namzero::delay_mode_index(delay_mode);
+        return static_cast<std::size_t>(i < 0 ? 0 : i);
+    }
+    namzero::DelayParams& delay_cur() { return delay_params[delay_cur_index()]; }
+    const namzero::DelayParams& delay_cur() const {
+        return delay_params[delay_cur_index()];
+    }
 
     bool reverb_on = false;
     double reverb_mix = 0.25;
@@ -285,10 +514,6 @@ constexpr double kVolumeMaxDb = 24.0;
 // Tipi di mod e drive in ordine di ciclo: la stessa tabella serve a validare
 // il preset, al tasto che li scorre e al ripristino dello stato del mod.
 
-// Rate e feedback suggeriti per tipo: quando si scorre con 'w' i parametri si
-// adeguano, altrimenti un flanger a 4.5 Hz suonerebbe come un vibrato nervoso.
-constexpr float kModDefaultRate[] = {4.5f, 1.0f, 0.5f, 0.8f};
-constexpr float kModDefaultFeedback[] = {0.0f, 0.0f, 0.35f, 0.20f};
 
 
 
@@ -320,8 +545,14 @@ namzero::DriveSlot::Type drive_type_enum(int idx) {
 
 struct Stats {
     std::atomic<uint64_t> blocks{0};
-    std::atomic<uint64_t> xruns{0};
-    std::atomic<uint64_t> max_us{0};
+    std::atomic<uint64_t> xruns{0};      // errori di read/write recuperati (ALSA)
+    std::atomic<uint64_t> max_us{0};     // peggiore elaborazione dell'intervallo
+    // Byte persi/riempiti di silenzio dentro gli anelli dei backend che non
+    // possono segnalare l'errore al chiamante (CoreAudio). Sono i click veri:
+    // un blocco perso in cattura o un buco in uscita e' una discontinuita'.
+    std::atomic<uint64_t> ring_over{0};
+    std::atomic<uint64_t> ring_under{0};
+    std::atomic<uint64_t> worst_us{0};   // peggiore dall'avvio (per lo stato)
 };
 
 void usage() {
@@ -488,12 +719,12 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
     if (!d.empty()) {
         cfg.drive_on = get_bool(d, "on", cfg.drive_on);
         get_str(d, "type", cfg.drive_type);
-        cfg.drive_amount = get_num(d, "amount", cfg.drive_amount);
-        cfg.drive_tone = get_num(d, "tone", cfg.drive_tone);
-        cfg.drive_level_db = get_num(d, "level_db", cfg.drive_level_db);
-        cfg.drive_blend = get_num(d, "blend", cfg.drive_blend);
-        cfg.drive_mid_db = get_num(d, "mid_db", cfg.drive_mid_db);
-        cfg.drive_low_db = get_num(d, "low_db", cfg.drive_low_db);
+        // Un set per tipo. I campi al primo livello (formato storico) valgono
+        // per il tipo attivo; "params" contiene i set di tutti i tipi e vince.
+        namzero::load_drive_params(
+            d,
+            namzero::drive_type_index(cfg.drive_type) >= 0 ? cfg.drive_type : "fuzz",
+            cfg.drive_params);
         // Campi rimossi insieme all'ottava del fuzz: un preset vecchio non deve
         // rompersi, ma lo diciamo invece di ignorarlo in silenzio.
         for (const char* removed : {"octave", "octave_on"}) {
@@ -522,10 +753,10 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
                 cfg.mod_on = false;
             }
         }
-        cfg.mod_rate_hz = get_num(md, "rate_hz", cfg.mod_rate_hz);
-        cfg.mod_depth = get_num(md, "depth", cfg.mod_depth);
-        cfg.mod_fx_mix = get_num(md, "fx_mix", cfg.mod_fx_mix);
-        cfg.mod_feedback = get_num(md, "feedback", cfg.mod_feedback);
+        namzero::load_mod_params(
+            md,
+            namzero::mod_type_index(cfg.mod_type) >= 0 ? cfg.mod_type : "tremolo",
+            cfg.mod_params);
         // mod.position e' la posizione nella catena. I preset vecchi avevano
         // qui un numero (la posizione del pedale wah): si ignora.
         if (md.contains("position") && md["position"].is_string()) {
@@ -587,15 +818,16 @@ bool load_preset(const std::string& path, Config& cfg, std::string& err) {
     auto dl = slot_or_empty(j, "delay");
     if (!dl.empty()) {
         cfg.delay_on = get_bool(dl, "on", cfg.delay_on);
-        cfg.delay_time_ms = get_num(dl, "time_ms", cfg.delay_time_ms);
-        cfg.delay_feedback = get_num(dl, "feedback", cfg.delay_feedback);
-        cfg.delay_mix = get_num(dl, "mix", cfg.delay_mix);
-        cfg.delay_tone = get_num(dl, "tone", cfg.delay_tone);
         if (dl.contains("mode") && dl["mode"].is_string()) {
             cfg.delay_mode = dl["mode"].get<std::string>();
         } else if (get_bool(dl, "ping_pong", false)) {
             cfg.delay_mode = "ping_pong";  // compatibilita' con la prima versione
         }
+        namzero::load_delay_params(
+            dl,
+            namzero::delay_mode_index(cfg.delay_mode) >= 0 ? cfg.delay_mode
+                                                           : "stereo",
+            cfg.delay_params);
     }
 
     auto rv = slot_or_empty(j, "reverb");
@@ -654,23 +886,26 @@ bool save_preset(const std::string& path, const Config& cfg, std::string& err,
     slots["comp"]["makeup_db"] = cfg.comp_makeup_db;
     slots["drive"]["on"] = cfg.drive_on;
     slots["drive"]["type"] = cfg.drive_type;
-    slots["drive"]["blend"] = cfg.drive_blend;
-    slots["drive"]["amount"] = cfg.drive_amount;
-    slots["drive"]["tone"] = cfg.drive_tone;
-    slots["drive"]["level_db"] = cfg.drive_level_db;
-    slots["drive"]["mid_db"] = cfg.drive_mid_db;
-    slots["drive"]["low_db"] = cfg.drive_low_db;
+    // Tutti i set, uno per tipo: e' quello che lo switch dal vivo applica e che
+    // deve sopravvivere al riavvio. I campi storici al primo livello spariscono,
+    // altrimenti sarebbero una seconda copia che puo' divergere da "params".
+    for (const char* legacy : {"amount", "tone", "level_db", "blend", "mid_db",
+                               "low_db"}) {
+        slots["drive"].erase(legacy);
+    }
+    slots["drive"]["params"] = namzero::save_drive_params(cfg.drive_params);
     // Un salvataggio pulisce anche i campi delle feature rimosse, cosi' i
     // preset vecchi non se li trascinano per sempre.
     slots["drive"].erase("octave");
     slots["drive"].erase("octave_on");
     slots["mod"]["on"] = cfg.mod_on;
     slots["mod"]["type"] = cfg.mod_type;
-    slots["mod"]["rate_hz"] = cfg.mod_rate_hz;
-    slots["mod"]["depth"] = cfg.mod_depth;
-    slots["mod"]["fx_mix"] = cfg.mod_fx_mix;
-    slots["mod"]["feedback"] = cfg.mod_feedback;
     slots["mod"]["position"] = cfg.mod_position;
+    for (const char* legacy : {"rate_hz", "depth", "fx_mix", "feedback",
+                               "level_db"}) {
+        slots["mod"].erase(legacy);
+    }
+    slots["mod"]["params"] = namzero::save_mod_params(cfg.mod_params);
     // Il filter si salva sempre spento: si accende solo col pedale.
     slots["filter"]["on"] = false;
     slots["filter"].erase("type");
@@ -702,11 +937,11 @@ bool save_preset(const std::string& path, const Config& cfg, std::string& err,
     // spariva al riavvio successivo.
     slots["ir"]["taps"] = cfg.ir_taps;
     slots["delay"]["on"] = cfg.delay_on;
-    slots["delay"]["time_ms"] = cfg.delay_time_ms;
-    slots["delay"]["feedback"] = cfg.delay_feedback;
-    slots["delay"]["mix"] = cfg.delay_mix;
-    slots["delay"]["tone"] = cfg.delay_tone;
     slots["delay"]["mode"] = cfg.delay_mode;
+    for (const char* legacy : {"time_ms", "feedback", "mix", "tone"}) {
+        slots["delay"].erase(legacy);
+    }
+    slots["delay"]["params"] = namzero::save_delay_params(cfg.delay_params);
     slots["reverb"]["on"] = cfg.reverb_on;
     slots["reverb"]["mix"] = cfg.reverb_mix;
     slots["reverb"]["size"] = cfg.reverb_size;
@@ -898,13 +1133,13 @@ bool parse_args(int argc, char** argv, Config& cfg, MidiCli& mcli, std::string& 
             }
         } else if (a == "--tremolo-rate") {
             const char* v = next("--tremolo-rate");
-            if (v == nullptr || !parse_float(v, cfg.mod_rate_hz)) {
+            if (v == nullptr || !parse_float(v, cfg.mod_cur().rate_hz)) {
                 err = "valore non valido per --tremolo-rate";
                 return false;
             }
         } else if (a == "--tremolo-depth") {
             const char* v = next("--tremolo-depth");
-            if (v == nullptr || !parse_float(v, cfg.mod_depth)) {
+            if (v == nullptr || !parse_float(v, cfg.mod_cur().depth)) {
                 err = "valore non valido per --tremolo-depth";
                 return false;
             }
@@ -938,31 +1173,31 @@ bool parse_args(int argc, char** argv, Config& cfg, MidiCli& mcli, std::string& 
             cfg.drive_type = v;
         } else if (a == "--drive-mid") {
             const char* v = next("--drive-mid");
-            if (v == nullptr || !parse_float(v, cfg.drive_mid_db)) {
+            if (v == nullptr || !parse_float(v, cfg.drive_cur().mid_db)) {
                 err = "valore non valido per --drive-mid";
                 return false;
             }
         } else if (a == "--drive-low") {
             const char* v = next("--drive-low");
-            if (v == nullptr || !parse_float(v, cfg.drive_low_db)) {
+            if (v == nullptr || !parse_float(v, cfg.drive_cur().low_db)) {
                 err = "valore non valido per --drive-low";
                 return false;
             }
         } else if (a == "--drive-blend") {
             const char* v = next("--drive-blend");
-            if (v == nullptr || !parse_float(v, cfg.drive_blend)) {
+            if (v == nullptr || !parse_float(v, cfg.drive_cur().blend)) {
                 err = "valore non valido per --drive-blend";
                 return false;
             }
         } else if (a == "--drive-amount") {
             const char* v = next("--drive-amount");
-            if (v == nullptr || !parse_float(v, cfg.drive_amount)) {
+            if (v == nullptr || !parse_float(v, cfg.drive_cur().amount)) {
                 err = "valore non valido per --drive-amount";
                 return false;
             }
         } else if (a == "--drive-tone") {
             const char* v = next("--drive-tone");
-            if (v == nullptr || !parse_float(v, cfg.drive_tone)) {
+            if (v == nullptr || !parse_float(v, cfg.drive_cur().tone)) {
                 err = "valore non valido per --drive-tone";
                 return false;
             }
@@ -970,19 +1205,19 @@ bool parse_args(int argc, char** argv, Config& cfg, MidiCli& mcli, std::string& 
             cfg.delay_on = true;
         } else if (a == "--delay-time") {
             const char* v = next("--delay-time");
-            if (v == nullptr || !parse_float(v, cfg.delay_time_ms)) {
+            if (v == nullptr || !parse_float(v, cfg.delay_cur().time_ms)) {
                 err = "valore non valido per --delay-time";
                 return false;
             }
         } else if (a == "--delay-feedback") {
             const char* v = next("--delay-feedback");
-            if (v == nullptr || !parse_float(v, cfg.delay_feedback)) {
+            if (v == nullptr || !parse_float(v, cfg.delay_cur().feedback)) {
                 err = "valore non valido per --delay-feedback";
                 return false;
             }
         } else if (a == "--delay-mix") {
             const char* v = next("--delay-mix");
-            if (v == nullptr || !parse_float(v, cfg.delay_mix)) {
+            if (v == nullptr || !parse_float(v, cfg.delay_cur().mix)) {
                 err = "valore non valido per --delay-mix";
                 return false;
             }
@@ -1029,10 +1264,16 @@ inline float soft_clip(float x) {
     return x;
 }
 
-uint64_t elapsed_us(const timespec& a, const timespec& b) {
-    const int64_t s = static_cast<int64_t>(b.tv_sec - a.tv_sec);
-    const int64_t ns = static_cast<int64_t>(b.tv_nsec - a.tv_nsec);
-    return static_cast<uint64_t>(s * 1000000 + ns / 1000);
+// Tempo monotono del blocco audio: std::chrono invece di clock_gettime, che
+// su Windows non esiste (steady_clock e' QueryPerformanceCounter). Su POSIX il
+// valore e' lo stesso di prima, a meno del giro in chrono.
+using MonoTime = std::chrono::steady_clock::time_point;
+
+inline MonoTime mono_now() { return std::chrono::steady_clock::now(); }
+
+uint64_t elapsed_us(const MonoTime& a, const MonoTime& b) {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(b - a).count());
 }
 
 void store_max(std::atomic<uint64_t>& target, uint64_t value) {
@@ -1086,13 +1327,21 @@ namespace {
 
 #if defined(__APPLE__)
 
-// Backend audio della piattaforma. Su macOS il device chiama il motore, su
-// Linux e' il motore a chiamare il device: la differenza resta dentro la
-// classe, il loop qui sotto non la vede.
+// Backend audio della piattaforma. Su macOS e Windows il device chiama il
+// motore, su Linux e' il motore a chiamare il device: la differenza resta
+// dentro la classe, il loop qui sotto non la vede.
 using AudioEngine = namzero::CoreAudioDuplex;
 
 // Gli errori dei backend sono errno negativi, come snd_pcm_*: stessa
 // convenzione, testo diverso.
+const char* audio_error_text(int n) { return std::strerror(n < 0 ? -n : n); }
+
+#elif defined(_WIN32)
+
+// WASAPI shared: due IAudioClient sullo stesso device fisico, due FrameRing e
+// un thread event-driven. Come macOS, il contratto e' "il device chiama".
+using AudioEngine = namzero::WasapiDuplex;
+
 const char* audio_error_text(int n) { return std::strerror(n < 0 ? -n : n); }
 
 #else
@@ -1125,10 +1374,11 @@ int main(int argc, char** argv) {
         }
     }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     // Elenco dei device per la web UI. Su Linux la UI interroga `aplay -l`;
-    // su macOS quel comando non esiste e comunque non direbbe quali device
-    // possono fare duplex, che e' l'unica cosa che conta qui.
+    // su macOS quel comando non esiste e su Windows non esiste affatto, e
+    // comunque nessuno dei due direbbe quali device possono fare duplex, che e'
+    // l'unica cosa che conta qui.
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--list-audio-devices") == 0) {
             std::printf("%s\n", namzero::list_devices_json().c_str());
@@ -1148,7 +1398,9 @@ int main(int argc, char** argv) {
     // l'utente che lo lancia.
     //
     // Il controllo e' prima di tutto il resto, ma dopo --help: chiedere
-    // l'uso non deve richiedere di togliere sudo.
+    // l'uso non deve richiedere di togliere sudo. Su Windows non esiste un
+    // equivalente di geteuid() e la questione non si pone: si compila fuori.
+#if !defined(_WIN32)
     if (::geteuid() == 0) {
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
@@ -1168,8 +1420,9 @@ int main(int argc, char** argv) {
                      "systemd (utente namzero).\n");
         return 1;
     }
+#endif  // !_WIN32
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
     snd_lib_error_set_handler(quiet_alsa);
 #endif
     Config cfg;
@@ -1182,8 +1435,14 @@ int main(int argc, char** argv) {
     // processo ri-eseguito con NAMZERO_SLOT.
     std::atomic<int> current_slot{0};
     std::atomic<int> ae_rev{0};  // cambia quando la UI tocca l'auto-engage
-    // Identifica questa esecuzione attraverso il re-exec (il PID non cambia):
-    // la web UI aspetta un boot_id diverso prima di dire "audio applicato".
+    // Identifica questa esecuzione attraverso il re-exec: la web UI aspetta un
+    // boot_id diverso prima di dire "audio applicato".
+    //
+    // Su POSIX il re-exec e' execv e il PID resta lo stesso, quindi il boot_id
+    // e' l'unico modo per distinguere "stesso motore" da "motore ripartito".
+    // Su Windows il re-exec e' CreateProcessW e cambia ANCHE il PID: il
+    // boot_id resta comunque unico, ma la UI non puo' piu' contare sul PID per
+    // riconoscere il processo (vedi WIN_PLAN.md F4).
     const auto audio_boot_id =
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch())
@@ -1446,6 +1705,26 @@ int main(int argc, char** argv) {
                         midi_cfg.wah_threshold, midi_cfg.wah_release_threshold,
                         midi_cfg.wah_engage_ms, midi_cfg.wah_release_ms);
         }
+        // Opzione globale del motore: "Run A2 Full". Sta nello stesso file
+        // perche' e' un'opzione generale, non un parametro del preset; il
+        // valore del preset (amp.slim) resta com'e' e viene ignorato solo
+        // quando questo flag e' acceso.
+        if (aj.contains("nam") && aj["nam"].is_object()) {
+            const auto& n = aj["nam"];
+            if (n.contains("full")) {
+                if (n["full"].is_boolean()) {
+                    cfg.nam_full = n["full"].get<bool>();
+                } else {
+                    std::fprintf(stderr,
+                                 "presets.json: nam.full deve essere true/false, "
+                                 "uso false\n");
+                }
+            }
+            if (cfg.nam_full) {
+                std::printf("nam: Run A2 Full ON (slim 1.00 al posto di %.2f)\n",
+                            cfg.amp_slim);
+            }
+        }
     }
     if (midi_cli.device_set) {
         midi_cfg.device = midi_cli.device;
@@ -1464,7 +1743,14 @@ int main(int argc, char** argv) {
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+#if defined(_WIN32)
+    // Ctrl+C su una console Windows e' un evento della console, non un
+    // segnale: senza questo il motore non si fermerebbe con Ctrl+C, che e' il
+    // modo normale di chiuderlo. SIGPIPE non esiste (nessun send() lo genera).
+    SetConsoleCtrlHandler(on_console_ctrl, TRUE);
+#else
     std::signal(SIGPIPE, SIG_IGN);
+#endif
 
     // Boost e volume globale di fine catena: il gain master vive in un atomico
     // perche' il thread MIDI lo cambia e il thread audio lo legge a ogni blocco.
@@ -1686,12 +1972,12 @@ int main(int argc, char** argv) {
         auto dr = std::make_unique<namzero::DriveSlot>();
         drive_ptr = dr.get();
         dr->set_type(drive_type_enum(namzero::drive_type_index(cfg.drive_type)));
-        dr->set_drive(static_cast<float>(cfg.drive_amount));
-        dr->set_tone(static_cast<float>(cfg.drive_tone));
-        dr->set_level_db(static_cast<float>(cfg.drive_level_db));
-        dr->set_blend(static_cast<float>(cfg.drive_blend));
-        dr->set_mid_db(static_cast<float>(cfg.drive_mid_db));
-        dr->set_low_db(static_cast<float>(cfg.drive_low_db));
+        dr->set_drive(static_cast<float>(cfg.drive_cur().amount));
+        dr->set_tone(static_cast<float>(cfg.drive_cur().tone));
+        dr->set_level_db(static_cast<float>(cfg.drive_cur().level_db));
+        dr->set_blend(static_cast<float>(cfg.drive_cur().blend));
+        dr->set_mid_db(static_cast<float>(cfg.drive_cur().mid_db));
+        dr->set_low_db(static_cast<float>(cfg.drive_cur().low_db));
         chain.add(std::move(dr));
     }
 
@@ -1705,10 +1991,11 @@ int main(int argc, char** argv) {
         auto mod = std::make_unique<namzero::ModSlot>();
         mod_ptr = mod.get();
         mod->set_type(mod_type_enum(namzero::mod_type_index(cfg.mod_type)));
-        mod->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-        mod->set_depth(static_cast<float>(cfg.mod_depth));
-        mod->set_fx_mix(static_cast<float>(cfg.mod_fx_mix));
-        mod->set_feedback(static_cast<float>(cfg.mod_feedback));
+        mod->set_rate_hz(static_cast<float>(cfg.mod_cur().rate_hz));
+        mod->set_depth(static_cast<float>(cfg.mod_cur().depth));
+        mod->set_fx_mix(static_cast<float>(cfg.mod_cur().fx_mix));
+        mod->set_feedback(static_cast<float>(cfg.mod_cur().feedback));
+        mod->set_level_db(static_cast<float>(cfg.mod_cur().level_db));
         chain.add(std::move(mod));
     };
     if (mod_pre_amp) add_mod();
@@ -1720,9 +2007,13 @@ int main(int argc, char** argv) {
     // caricato (modello assente -> slot in bypass).
     const std::string* amp_gear = nullptr;
     const bool has_amp = cfg.amp_on && !cfg.amp_file.empty();
+    // slim effettivo: con "Run A2 Full" si chiede sempre la taglia massima,
+    // qualunque valore abbia il preset. 1.0 e' il massimo per contratto di
+    // SlimmableModel, quindi vale per ogni A2 slimmable.
+    const double amp_slim_eff = cfg.nam_full ? 1.0 : cfg.amp_slim;
     if (has_amp) {
         auto amp = std::make_unique<namzero::NamSlot>();
-        if (!amp->load(cfg.amp_file, cfg.amp_slim, err)) {
+        if (!amp->load(cfg.amp_file, amp_slim_eff, err)) {
             // Un modello assente non deve fermare il motore. Uscire con errore
             // lasciava la web UI senza socket di controllo: finestra aperta,
             // controlli muti, e nessun indizio che il problema fosse un file
@@ -1743,8 +2034,9 @@ int main(int argc, char** argv) {
             if (!amp->gear_type().empty()) {
                 std::printf("amp: gear_type=%s\n", amp->gear_type().c_str());
             }
-            std::printf("amp: %s | slim %.2f%s | gain modello %.2f | trim %+.1f dB\n",
-                        cfg.amp_file.c_str(), cfg.amp_slim,
+            std::printf("amp: %s | slim %.2f%s%s | gain modello %.2f | trim %+.1f dB\n",
+                        cfg.amp_file.c_str(), amp_slim_eff,
+                        cfg.nam_full ? " (A2 Full)" : "",
                         amp->slimmable() ? "" : " (non slimmable)", amp->model_gain(),
                         cfg.amp_trim_db);
             chain.add(std::move(amp));
@@ -1787,10 +2079,10 @@ int main(int argc, char** argv) {
     {
         auto dl = std::make_unique<namzero::DelaySlot>();
         delay_slot = dl.get();
-        dl->set_time_ms(static_cast<float>(cfg.delay_time_ms));
-        dl->set_feedback(static_cast<float>(cfg.delay_feedback));
-        dl->set_mix(static_cast<float>(cfg.delay_mix));
-        dl->set_tone(static_cast<float>(cfg.delay_tone));
+        dl->set_time_ms(static_cast<float>(cfg.delay_cur().time_ms));
+        dl->set_feedback(static_cast<float>(cfg.delay_cur().feedback));
+        dl->set_mix(static_cast<float>(cfg.delay_cur().mix));
+        dl->set_tone(static_cast<float>(cfg.delay_cur().tone));
         if (cfg.delay_mode == "ping_pong") {
             dl->set_mode(namzero::DelaySlot::Mode::kPingPong);
         } else if (cfg.delay_mode == "ping_pong_stereo") {
@@ -1890,6 +2182,7 @@ int main(int argc, char** argv) {
         std::printf("cfg.mod.depth=%.4f\n", mod_ptr->depth());
         std::printf("cfg.mod.fx_mix=%.4f\n", mod_ptr->fx_mix());
         std::printf("cfg.mod.feedback=%.4f\n", mod_ptr->feedback());
+        std::printf("cfg.mod.level_db=%.4f\n", mod_ptr->level_db());
         std::printf("cfg.mod.position=%s\n", cfg.mod_position.c_str());
 
         std::printf("cfg.filter.on=%d\n", 0);
@@ -1903,6 +2196,7 @@ int main(int argc, char** argv) {
 
         std::printf("cfg.amp.file=%s\n", cfg.amp_file.c_str());
         std::printf("cfg.amp.slim=%.4f\n", cfg.amp_slim);
+        std::printf("cfg.nam.full=%d\n", cfg.nam_full ? 1 : 0);
         std::printf("cfg.amp.trim_db=%.4f\n", cfg.amp_trim_db);
         std::printf("cfg.amp.input_db=%.4f\n", cfg.amp_input_db);
         std::printf("cfg.ir.output_db=%.4f\n", cfg.ir_output_db);
@@ -1948,25 +2242,38 @@ int main(int argc, char** argv) {
 
     // Istanza singola: il device audio e' esclusivo, e un residuo in background
     // fa fallire l'avvio con un "device busy" che sembra un problema di config.
-    const int lock_fd = ::open("/tmp/namzero-lite.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0666);
-    if (lock_fd >= 0 && ::flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
-        // Il PID nel file dice chi tiene il device: senza, l'unica via e' pkill.
-        char buf[32] = {0};
-        const ssize_t got = ::pread(lock_fd, buf, sizeof(buf) - 1, 0);
-        if (got > 0) {
-            std::fprintf(stderr,
-                         "errore: gia' in esecuzione il processo %s "
-                         "(fermalo con: kill %s)\n",
-                         buf, buf);
-        } else {
-            std::fprintf(stderr, "errore: un'altra istanza e' gia' in esecuzione\n");
-        }
-        return 1;
+    // NAMZERO_LOCK permette di avviare una seconda istanza su un lock diverso:
+    // serve alle misure (xrun, jitter) mentre l'app normale sta suonando, che
+    // altrimenti sarebbero impossibili senza chiuderla.
+    // Su Windows /tmp non esiste: il file sta in %TEMP%, lo stesso posto del
+    // socket di controllo (vedi EngineLock).
+#if defined(_WIN32)
+    std::string lock_path = win_temp_dir() + "\\namzero-lite.lock";
+#else
+    std::string lock_path = "/tmp/namzero-lite.lock";
+#endif
+    if (const char* env = std::getenv("NAMZERO_LOCK"); env != nullptr && env[0] != '\0') {
+        lock_path = env;
     }
-    if (lock_fd >= 0) {
-        const std::string pid = std::to_string(::getpid());
-        ::ftruncate(lock_fd, 0);
-        ::pwrite(lock_fd, pid.c_str(), pid.size(), 0);
+    EngineLock instance_lock;
+    {
+        std::string owner;
+        std::string lock_err;
+        if (!instance_lock.acquire(lock_path, owner, lock_err)) {
+            // Il PID nel file dice chi tiene il device: senza, l'unica via e' pkill.
+            if (!owner.empty()) {
+                std::fprintf(stderr,
+                             "errore: gia' in esecuzione il processo %s "
+                             "(fermalo con: kill %s)\n",
+                             owner.c_str(), owner.c_str());
+            } else {
+                std::fprintf(stderr, "errore: un'altra istanza e' gia' in esecuzione\n");
+            }
+            return 1;
+        }
+        // Non fatale, come su POSIX quando il file non si apre: si dice e si
+        // prosegue (il device audio fara' da arbitro).
+        if (!lock_err.empty()) std::fprintf(stderr, "%s\n", lock_err.c_str());
     }
 
     namzero::AudioConfig acfg;
@@ -2155,7 +2462,21 @@ int main(int argc, char** argv) {
             env != nullptr && env[0] != '\0') {
             ctl_path = env;
         } else {
+#if defined(_WIN32)
+            // AF_UNIX c'e' da Windows 10 1803, ma /tmp no: il nome resta
+            // per-utente, dentro %TEMP%. I caratteri che un path non accetta
+            // (o che confonderebbero il nome) diventano '_'.
+            std::string user = "utente";
+            if (const char* u = std::getenv("USERNAME"); u != nullptr && u[0] != '\0') {
+                user = u;
+            }
+            for (char& c : user) {
+                if (c == '\\' || c == '/' || c == ':' || c == ' ') c = '_';
+            }
+            ctl_path = win_temp_dir() + "\\namzero-lite-ctl-" + user + ".sock";
+#else
             ctl_path = "/tmp/namzero-lite-ctl." + std::to_string(::getuid()) + ".sock";
+#endif
         }
         std::string cerr_;
         if (ctl.listen(ctl_path, cerr_)) {
@@ -2173,8 +2494,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Regola: il filter non parte mai acceso, lo accende solo l'auto-engage
-    // dell'espressione. Vale anche senza MIDI: il filter non ha un interruttore.
+    // Regola: il filter non parte mai acceso. In esecuzione lo accende
+    // l'auto-engage dell'espressione oppure un trigger MIDI assegnato
+    // (azione "filter" in midi.json), che e' spento di default: senza
+    // mappatura il filter resta comandato dal solo pedale.
     cfg.filter_on = false;
     if (cfg.mod_type == "wah") cfg.mod_type = "tremolo";  // non deve succedere, ma...
 
@@ -2270,11 +2593,45 @@ int main(int argc, char** argv) {
     }
 
 
-    const std::array<std::size_t, namzero::kMidiActionCount> slot_index = {
-        i_gate, i_comp, i_drive, i_mod, i_amp, i_ir, i_delay, i_reverb};
-    std::array<bool*, namzero::kMidiActionCount> slot_flag = {
-        &cfg.gate_on, &cfg.comp_on, &cfg.drive_on, &cfg.mod_on,
-        &cfg.amp_on,  &cfg.ir_on,  &cfg.delay_on, &cfg.reverb_on};
+    // Tabella azione -> slot. Una lista sola con il nome accanto, invece di
+    // due array paralleli: se un'azione nuova viene messa nella riga sbagliata
+    // il controllo qui sotto lo dice all'avvio, invece di far comandare al
+    // pedale il blocco accanto (un errore che non si nota finche' non si preme).
+    struct ActionSlot {
+        namzero::MidiAction action;
+        std::size_t index;
+        bool* flag;
+    };
+    const std::array<ActionSlot, namzero::kMidiActionCount> action_slots = {{
+        {namzero::MidiAction::kGate,   i_gate,   &cfg.gate_on},
+        {namzero::MidiAction::kComp,   i_comp,   &cfg.comp_on},
+        {namzero::MidiAction::kFilter, i_filter, &cfg.filter_on},
+        {namzero::MidiAction::kDrive,  i_drive,  &cfg.drive_on},
+        {namzero::MidiAction::kMod,    i_mod,    &cfg.mod_on},
+        {namzero::MidiAction::kAmp,    i_amp,    &cfg.amp_on},
+        {namzero::MidiAction::kIr,     i_ir,     &cfg.ir_on},
+        {namzero::MidiAction::kDelay,  i_delay,  &cfg.delay_on},
+        {namzero::MidiAction::kReverb, i_reverb, &cfg.reverb_on},
+    }};
+
+    std::array<std::size_t, namzero::kMidiActionCount> slot_index{};
+    std::array<bool*, namzero::kMidiActionCount> slot_flag{};
+    for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
+        slot_index[i] = action_slots[i].index;
+        slot_flag[i] = action_slots[i].flag;
+        // Le azioni sono indicizzate per valore di MidiAction (CC, trigger,
+        // LED, --print-config): una riga fuori posto sposterebbe tutti i
+        // comandi successivi. Meglio fermarsi che suonare il blocco sbagliato.
+        if (action_slots[i].action != static_cast<namzero::MidiAction>(i)) {
+            std::fprintf(stderr,
+                         "errore interno: tabella azioni MIDI fuori ordine alla riga "
+                         "%zu (%s invece di %s)\n",
+                         i, namzero::midi_action_name(action_slots[i].action),
+                         namzero::midi_action_name(
+                             static_cast<namzero::MidiAction>(i)));
+            return 1;
+        }
+    }
 
     const std::size_t frames = io.period_frames();
     const std::size_t samples = frames * 2;
@@ -2298,25 +2655,33 @@ int main(int argc, char** argv) {
         // Non e' un errore fatale: senza priorita' FIFO si suona lo stesso, ma
         // con buffer piccoli gli xrun diventano probabili. Il rimedio va detto,
         // altrimenti sembra che il programma sia rotto.
+#if defined(_WIN32)
+        std::fprintf(stderr,
+                     "nota: priorita' realtime non disponibile (%s)\n"
+                     "      si prosegue a priorita' normale: possibili xrun con buffer piccoli.\n",
+                     err.c_str());
+#else
         std::fprintf(stderr,
                      "nota: priorita' realtime non disponibile (%s)\n"
                      "      si prosegue a priorita' normale: possibili xrun con buffer piccoli.\n"
                      "      per abilitarla, dopo ogni build: scripts/build.sh\n"
                      "      (oppure: sudo setcap cap_sys_nice,cap_ipc_lock+ep ./build/namzero-lite)\n",
                      err.c_str());
+#endif
     }
 
     Stats stats;
     std::atomic<bool> stats_stop{false};
 
     // Misuratore di uscita: tiene livello RMS e picco con decadimento.
-    // Scritto dal thread audio, letto da build_state (thread di controllo):
-    // le due float sono pubblicate con un mutex leggero solo quando lo stato
-    // viene costruito, cioe' al massimo 20 volte al secondo.
+    // Scritto dal thread audio, letto da build_state (thread di controllo).
+    // Sono due atomi lock-free e non un mutex di proposito: il thread audio
+    // non deve mai aspettare un lock. Con il mutex, se il thread di controllo
+    // veniva sospeso mentre lo teneva, il thread audio restava fermo e il
+    // buffer si svuotava: un click ogni tanto, difficilissimo da attribuire.
     namzero::Meter meter;
-    std::mutex meter_mtx;
-    float meter_level_db = namzero::Meter::kFloor;
-    float meter_peak_db = namzero::Meter::kFloor;
+    std::atomic<float> meter_level_db{namzero::Meter::kFloor};
+    std::atomic<float> meter_peak_db{namzero::Meter::kFloor};
 
     // In modalita' normale il thread tace: parla solo se qualcosa non va.
     const double period_us =
@@ -2324,9 +2689,11 @@ int main(int argc, char** argv) {
     const uint64_t warn_us = static_cast<uint64_t>(period_us * 0.85);
     const bool verbose = cfg.stats;
 
-    std::thread stats_thread([&stats, &stats_stop, verbose, period_us, warn_us]() {
+    std::thread stats_thread([&stats, &io, &stats_stop, verbose, period_us, warn_us]() {
         uint64_t prev_blocks = 0;
         uint64_t prev_xruns = 0;
+        uint64_t prev_over = 0;
+        uint64_t prev_under = 0;
         bool first = true;
 
         while (g_running.load() && !stats_stop.load()) {
@@ -2337,23 +2704,39 @@ int main(int argc, char** argv) {
             const uint64_t xruns = stats.xruns.load();
             const uint64_t max_us = stats.max_us.exchange(0);
             const uint64_t new_xruns = xruns - prev_xruns;
+            // Contatori del backend (oggi solo CoreAudio li tiene): sono i
+            // glitch che non tornano come errore al chiamante, quindi l'unico
+            // modo per sapere se il "click ogni tanto" e' un anello perso.
+            const uint64_t over = io.overruns();
+            const uint64_t under = io.underruns();
+            const uint64_t d_over = over - prev_over;
+            const uint64_t d_under = under - prev_under;
+            if (d_over) stats.ring_over.fetch_add(d_over, std::memory_order_relaxed);
+            if (d_under) stats.ring_under.fetch_add(d_under, std::memory_order_relaxed);
+            store_max(stats.worst_us, max_us);
 
             if (verbose) {
                 std::printf("blocchi %" PRIu64 " (+%" PRIu64 ") | xrun %" PRIu64
-                            " (+%" PRIu64 ") | max blocco %.2f ms\n",
+                            " (+%" PRIu64 ") | drop %" PRIu64 " | %" PRIu64
+                            " buchi | max blocco %.2f ms\n",
                             blocks, blocks - prev_blocks, xruns, new_xruns,
+                            d_over, d_under,
                             static_cast<double>(max_us) / 1000.0);
                 std::fflush(stdout);
             } else {
-                // Il primo intervallo contiene gli xrun di priming: non sono un
-                // problema e non meritano un avviso.
+                // Il primo intervallo contiene gli xrun e i buchi di priming:
+                // non sono un problema e non meritano un avviso.
                 const bool real_xruns = new_xruns > 0 && !first;
+                const bool drops = d_over > 0 && !first;
+                const bool gaps = d_under > 0 && !first;
                 const bool tight = max_us > warn_us;
-                if (real_xruns || tight) {
+                if (real_xruns || drops || gaps || tight) {
                     std::fprintf(stderr,
-                                 "attenzione: +%" PRIu64 " xrun | max blocco %.2f ms "
-                                 "(%.0f%% del periodo)\n",
-                                 new_xruns, static_cast<double>(max_us) / 1000.0,
+                                 "attenzione: +%" PRIu64 " xrun | +%" PRIu64
+                                 " drop cattura | +%" PRIu64 " buchi uscita"
+                                 " | max blocco %.2f ms (%.0f%% del periodo)\n",
+                                 new_xruns, d_over, d_under,
+                                 static_cast<double>(max_us) / 1000.0,
                                  100.0 * static_cast<double>(max_us) / period_us);
                     std::fflush(stderr);
                 }
@@ -2361,6 +2744,8 @@ int main(int argc, char** argv) {
             first = false;
             prev_blocks = blocks;
             prev_xruns = xruns;
+            prev_over = over;
+            prev_under = under;
         }
     });
 
@@ -2377,6 +2762,13 @@ int main(int argc, char** argv) {
         bool on = false;
     };
     std::array<GboardLed, 8> gboard_led_state{};
+    // LED degli altri slot, uno per azione. Stanno in un array separato per due
+    // motivi: gli 8 tasti fisici sono indicizzati per pulsante (0-7) e
+    // condividerli con gli indici delle azioni faceva accendere la nota
+    // sbagliata; e con piu' di 8 azioni l'indice dell'azione (fino a
+    // kMidiActionCount-1) uscirebbe da un array di 8. Questo array non finisce
+    // in /api/state: la UI mostra i LED della pedaliera, che restano 8.
+    std::array<GboardLed, namzero::kMidiActionCount> extra_led_state{};
     std::mutex led_mtx;  // serializza apply_leds (chiamato da piu' thread)
     // Il cambio preset ri-esegue il processo (switch_slot -> execv): la nuova
     // immagine parte con gboard_led_state tutto a "spento", quindi la
@@ -2403,9 +2795,11 @@ int main(int argc, char** argv) {
         // il messaggio non accende niente (era il difetto: si spediva 20, 10,
         // 23 e restava tutto buio).
         std::vector<std::pair<uint8_t, uint8_t>> pending;  // note, velocity
-        auto note_on = [&](std::size_t idx, int note, bool on) {
+        // Aggiorna lo stato di un LED e accoda il messaggio se e' cambiato
+        // qualcosa. `st` e' il posto dove si ricorda l'ultimo valore: uno dei
+        // tasti fisici oppure uno slot dell'array degli slot.
+        auto send_led = [&](GboardLed& st, int note, bool on) {
             if (note < 0 || note > namzero::kGboardLedMax) return;
-            GboardLed& st = gboard_led_state[idx];
             if (!led_primed) {
                 st.note = note;
                 st.on = on;
@@ -2420,6 +2814,10 @@ int main(int argc, char** argv) {
                 st.on = on;
                 pending.emplace_back(static_cast<uint8_t>(note), on ? 127 : 0);
             }
+        };
+        auto note_on = [&](std::size_t idx, int note, bool on) {
+            if (idx >= gboard_led_state.size()) return;
+            send_led(gboard_led_state[idx], note, on);
         };
 
         static const int mod_led_type[4] = {0, 1, 2, 3};  // tremolo/univibe/flanger/phaser
@@ -2438,13 +2836,14 @@ int main(int argc, char** argv) {
         note_on(7, midi_cfg.gboard_boost_led, g_boost_on);
 
         // LED extra: uno per le azioni che ne hanno uno assegnato e che non
-        // sono gia' coperte dai tasti mod/drive/boost qui sopra.
+        // sono gia' coperte dai tasti mod/drive/boost qui sopra. Lo stato e'
+        // indicizzato per azione in un array suo (vedi extra_led_state).
         for (std::size_t i = 0; i < namzero::kMidiActionCount; ++i) {
             const auto act = static_cast<namzero::MidiAction>(i);
             if (act == namzero::MidiAction::kMod || act == namzero::MidiAction::kDrive) continue;
             const int note = namzero::led_note_for(midi_cfg, act);
             if (note < 0) continue;
-            note_on(i, note, *slot_flag[i]);
+            send_led(extra_led_state[i], note, *slot_flag[i]);
         }
 
         led_primed = true;
@@ -2466,15 +2865,45 @@ int main(int argc, char** argv) {
     // azioni diverse dagli slot: scelgono *quale* variante usare, e ripremere
     // lo stesso tasto la spegne. Il codice sta qui in un posto solo perche' le
     // due strade (CC e trigger) facciano esattamente la stessa cosa.
+    // Applica al DSP il set del tipo attivo. Un solo posto per lo switch di
+    // tipo, il tasto "defaults" e la UI: cosi' le tre strade non possono
+    // divergere. Il tipo va impostato prima, perche' e' lui a scegliere il set.
+    auto push_mod_params = [&]() {
+        if (mod_ptr == nullptr) return;
+        const namzero::ModParams& p = cfg.mod_cur();
+        mod_ptr->set_rate_hz(static_cast<float>(p.rate_hz));
+        mod_ptr->set_depth(static_cast<float>(p.depth));
+        mod_ptr->set_fx_mix(static_cast<float>(p.fx_mix));
+        mod_ptr->set_feedback(static_cast<float>(p.feedback));
+        mod_ptr->set_level_db(static_cast<float>(p.level_db));
+    };
+    auto push_drive_params = [&]() {
+        if (drive_ptr == nullptr) return;
+        const namzero::DriveParams& p = cfg.drive_cur();
+        drive_ptr->set_drive(static_cast<float>(p.amount));
+        drive_ptr->set_tone(static_cast<float>(p.tone));
+        drive_ptr->set_level_db(static_cast<float>(p.level_db));
+        drive_ptr->set_blend(static_cast<float>(p.blend));
+        drive_ptr->set_mid_db(static_cast<float>(p.mid_db));
+        drive_ptr->set_low_db(static_cast<float>(p.low_db));
+    };
+    auto push_delay_params = [&]() {
+        if (delay_slot == nullptr) return;
+        const namzero::DelayParams& p = cfg.delay_cur();
+        delay_slot->set_time_ms(static_cast<float>(p.time_ms));
+        delay_slot->set_feedback(static_cast<float>(p.feedback));
+        delay_slot->set_mix(static_cast<float>(p.mix));
+        delay_slot->set_tone(static_cast<float>(p.tone));
+    };
+
     auto do_mod_select = [&](int idx, const std::string& src) {
         std::lock_guard<std::mutex> lk(ctrl_mtx);
         const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
         cfg.mod_type = namzero::kModTypeNames[idx];
-        cfg.mod_rate_hz = kModDefaultRate[idx];
-        cfg.mod_feedback = kModDefaultFeedback[idx];
         mod_ptr->set_type(mod_type_enum(idx));
-        mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-        mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
+        // Il tipo nuovo porta i suoi parametri: quelli del precedente restano
+        // nel loro set e tornano quando ci si torna sopra.
+        push_mod_params();
         cfg.mod_on = !same;
         if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
         apply_leds();
@@ -2487,6 +2916,7 @@ int main(int argc, char** argv) {
         const bool same = (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
         cfg.drive_type = namzero::kDriveTypeNames[idx];
         drive_ptr->set_type(drive_type_enum(idx));
+        push_drive_params();
         cfg.drive_on = !same;
         if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
         apply_leds();
@@ -2500,6 +2930,7 @@ int main(int argc, char** argv) {
         const bool same = (cfg.delay_mode == mode && cfg.delay_on);
         cfg.delay_mode = mode;
         if (delay_slot != nullptr) delay_slot->set_mode(delay_mode_enum(idx));
+        push_delay_params();
         cfg.delay_on = !same;
         if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
         // Anche qui: il LED segue lo slot, e prima questa strada non lo toccava.
@@ -2566,6 +2997,10 @@ int main(int argc, char** argv) {
                            {"release_threshold", midi_cfg.wah_release_threshold},
                            {"engage_ms", midi_cfg.wah_engage_ms},
                            {"release_ms", midi_cfg.wah_release_ms}};
+        // Opzione globale del motore: la UI la mostra come interruttore.
+        // "slim" e' quello effettivo, cosi' si vede cosa sta girando davvero.
+        s["nam"] = {{"full", cfg.nam_full},
+                    {"slim", cfg.nam_full ? 1.0 : cfg.amp_slim}};
         s["eq"]["on"] = cfg.eq_on;
         s["eq"]["gains"] = cfg.eq_gains;
         // volume = gain globale in dB (volume_db), master_gain = lineare
@@ -2576,10 +3011,9 @@ int main(int argc, char** argv) {
         // "peak" il massimo recente con decadimento lento: uniformare i preset
         // significa guardare il peak a parita' di pennata.
         {
-            std::lock_guard<std::mutex> lk(meter_mtx);
             s["meter"] = {
-                {"level_db", meter_level_db},
-                {"peak_db", meter_peak_db},
+                {"level_db", meter_level_db.load(std::memory_order_relaxed)},
+                {"peak_db", meter_peak_db.load(std::memory_order_relaxed)},
             };
         }
         // Interfaccia audio: configurata vs realmente aperta. "fallback" e'
@@ -2602,6 +3036,17 @@ int main(int argc, char** argv) {
             })},
             {"error", audio_online ? std::string{} : audio_error},
             {"boot_id", audio_boot_id},
+            // Glitch veri, letti dai contatori del backend. "overruns" =
+            // blocchi di cattura persi perche' l'anello era pieno (il motore
+            // era in ritardo), "underruns" = blocchi in cui l'uscita e' stata
+            // riempita di silenzio perche' l'anello era vuoto. Su ALSA
+            // restano zero: li' lo stesso evento arriva come -EPIPE e finisce
+            // in "xruns", che e' il vecchio contatore di Stats.
+            {"overruns", audio_online ? io.overruns() : 0ul},
+            {"underruns", audio_online ? io.underruns() : 0ul},
+            {"xruns", stats.xruns.load(std::memory_order_relaxed)},
+            {"worst_block_ms",
+             static_cast<double>(stats.worst_us.load(std::memory_order_relaxed)) / 1000.0},
         };
         if (looper_ptr != nullptr) {
             s["looper"]["state"] = namzero::LooperSlot::state_name(looper_ptr->state());
@@ -2629,18 +3074,19 @@ int main(int argc, char** argv) {
         sl["comp"]["release"] = cfg.comp_release_ms;
         sl["drive"]["on"] = cfg.drive_on;
         sl["drive"]["type"] = cfg.drive_type;
-        sl["drive"]["amount"] = cfg.drive_amount;
-        sl["drive"]["tone"] = cfg.drive_tone;
-        sl["drive"]["blend"] = cfg.drive_blend;
-        sl["drive"]["level"] = cfg.drive_level_db;
-        sl["drive"]["mid"] = cfg.drive_mid_db;
-        sl["drive"]["low"] = cfg.drive_low_db;
+        sl["drive"]["amount"] = cfg.drive_cur().amount;
+        sl["drive"]["tone"] = cfg.drive_cur().tone;
+        sl["drive"]["blend"] = cfg.drive_cur().blend;
+        sl["drive"]["level"] = cfg.drive_cur().level_db;
+        sl["drive"]["mid"] = cfg.drive_cur().mid_db;
+        sl["drive"]["low"] = cfg.drive_cur().low_db;
         sl["mod"]["on"] = cfg.mod_on;
         sl["mod"]["type"] = cfg.mod_type;
-        sl["mod"]["rate"] = cfg.mod_rate_hz;
-        sl["mod"]["depth"] = cfg.mod_depth;
-        sl["mod"]["feedback"] = cfg.mod_feedback;
-        sl["mod"]["fx_mix"] = cfg.mod_fx_mix;
+        sl["mod"]["rate"] = cfg.mod_cur().rate_hz;
+        sl["mod"]["depth"] = cfg.mod_cur().depth;
+        sl["mod"]["feedback"] = cfg.mod_cur().feedback;
+        sl["mod"]["fx_mix"] = cfg.mod_cur().fx_mix;
+        sl["mod"]["level"] = cfg.mod_cur().level_db;
         sl["mod"]["position"] = cfg.mod_position;
         sl["filter"]["on"] = cfg.filter_on;
         sl["filter"]["rate"] = cfg.filter_rate_hz;
@@ -2673,10 +3119,10 @@ int main(int argc, char** argv) {
         sl["ir"]["taps"] = ir_ptr != nullptr ? ir_ptr->taps() : cfg.ir_taps;
         sl["delay"]["on"] = cfg.delay_on;
         sl["delay"]["mode"] = cfg.delay_mode;
-        sl["delay"]["time"] = cfg.delay_time_ms;
-        sl["delay"]["feedback"] = cfg.delay_feedback;
-        sl["delay"]["mix"] = cfg.delay_mix;
-        sl["delay"]["tone"] = cfg.delay_tone;
+        sl["delay"]["time"] = cfg.delay_cur().time_ms;
+        sl["delay"]["feedback"] = cfg.delay_cur().feedback;
+        sl["delay"]["mix"] = cfg.delay_cur().mix;
+        sl["delay"]["tone"] = cfg.delay_cur().tone;
         sl["reverb"]["on"] = cfg.reverb_on;
         sl["reverb"]["mix"] = cfg.reverb_mix;
         sl["reverb"]["size"] = cfg.reverb_size;
@@ -2836,6 +3282,7 @@ int main(int argc, char** argv) {
                 gj["autoengage"]["release_threshold"] = g_midi->wah_release_threshold;
                 gj["autoengage"]["engage_ms"] = g_midi->wah_engage_ms;
                 gj["autoengage"]["release_ms"] = g_midi->wah_release_ms;
+                gj["nam"]["full"] = cfg.nam_full;
                 gj["boost"]["on"] = g_boost_on;
                 gj["boost"]["db"] = g_midi->boost_db;
                 gj["eq"]["on"] = cfg.eq_on;
@@ -2935,7 +3382,9 @@ int main(int argc, char** argv) {
             if (fslot == "amp") {
                 if (file.find('/') == std::string::npos) file = "models/" + file;
                 namzero::NamSlot probe;  // valida PRIMA di salvare
-                if (!probe.load(file, cfg.amp_slim, e)) {
+                // Con "Run A2 Full" la validazione deve usare la stessa
+                // taglia che usera' il motore, non lo slim del preset.
+                if (!probe.load(file, cfg.nam_full ? 1.0 : cfg.amp_slim, e)) {
                     std::printf("  file amp: %s\n", e.c_str());
                     std::fflush(stdout);
                     return;
@@ -2982,38 +3431,20 @@ int main(int argc, char** argv) {
                 comp_ptr->set_makeup_db(static_cast<float>(cfg.comp_makeup_db));
                 if (i_comp != kNoSlot) chain.set_enabled(i_comp, cfg.comp_on);
             } else if (slot == "drive") {
-                cfg.drive_on = d.drive_on;
-                cfg.drive_type = d.drive_type;
-                cfg.drive_amount = d.drive_amount;
-                cfg.drive_tone = d.drive_tone;
-                cfg.drive_blend = d.drive_blend;
-                cfg.drive_level_db = d.drive_level_db;
-                cfg.drive_mid_db = d.drive_mid_db;
-                cfg.drive_low_db = d.drive_low_db;
-                drive_ptr->set_type(drive_type_enum(namzero::drive_type_index(cfg.drive_type)));
-                drive_ptr->set_drive(static_cast<float>(cfg.drive_amount));
-                drive_ptr->set_tone(static_cast<float>(cfg.drive_tone));
-                drive_ptr->set_blend(static_cast<float>(cfg.drive_blend));
-                drive_ptr->set_level_db(static_cast<float>(cfg.drive_level_db));
-                drive_ptr->set_mid_db(static_cast<float>(cfg.drive_mid_db));
-                drive_ptr->set_low_db(static_cast<float>(cfg.drive_low_db));
-                if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
+                // Il ↺ resetta il tipo attivo, quello i cui parametri sono a
+                // schermo. Gli altri set restano: non si vedono, e cambiarli di
+                // nascosto sarebbe peggio che non resettarli. Tipo e on/off non
+                // si toccano.
+                const std::size_t i = cfg.drive_cur_index();
+                cfg.drive_params[i] = namzero::kDriveParamsDefaults[i];
+                push_drive_params();
                 apply_leds();
             } else if (slot == "mod") {
-                cfg.mod_on = d.mod_on;
-                cfg.mod_type = d.mod_type;
-                cfg.mod_rate_hz = d.mod_rate_hz;
-                cfg.mod_depth = d.mod_depth;
-                cfg.mod_feedback = d.mod_feedback;
-                cfg.mod_fx_mix = d.mod_fx_mix;
+                const std::size_t i = cfg.mod_cur_index();
+                cfg.mod_params[i] = namzero::kModParamsDefaults[i];
                 // mod_position non si ripristina: e' la posizione nella catena,
                 // non un parametro dell'effetto (e cambiarla richiede un reload).
-                mod_ptr->set_type(mod_type_enum(namzero::mod_type_index(cfg.mod_type)));
-                mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-                mod_ptr->set_depth(static_cast<float>(cfg.mod_depth));
-                mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
-                mod_ptr->set_fx_mix(static_cast<float>(cfg.mod_fx_mix));
-                if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
+                push_mod_params();
                 apply_leds();
             } else if (slot == "filter") {
                 cfg.filter_rate_hz = d.filter_rate_hz;
@@ -3031,7 +3462,8 @@ int main(int argc, char** argv) {
                 filter_ptr->set_wah_low_hz(static_cast<float>(cfg.filter_low_hz));
                 filter_ptr->set_wah_high_hz(static_cast<float>(cfg.filter_high_hz));
                 filter_ptr->set_position(static_cast<float>(cfg.filter_position));
-                // filter_on resta com'e': lo comanda solo l'espressione.
+                // filter_on resta com'e': lo comandano l'espressione e il MIDI,
+                // non l'editor dei parametri.
             } else if (slot == "amp") {
                 cfg.amp_on = d.amp_on;
                 cfg.amp_trim_db = d.amp_trim_db;
@@ -3047,18 +3479,9 @@ int main(int argc, char** argv) {
                 if (ir_ptr != nullptr) ir_ptr->set_output_db(cfg.ir_output_db);
                 if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
             } else if (slot == "delay") {
-                cfg.delay_on = d.delay_on;
-                cfg.delay_time_ms = d.delay_time_ms;
-                cfg.delay_feedback = d.delay_feedback;
-                cfg.delay_mix = d.delay_mix;
-                cfg.delay_tone = d.delay_tone;
-                cfg.delay_mode = d.delay_mode;
-                delay_slot->set_time_ms(static_cast<float>(cfg.delay_time_ms));
-                delay_slot->set_feedback(static_cast<float>(cfg.delay_feedback));
-                delay_slot->set_mix(static_cast<float>(cfg.delay_mix));
-                delay_slot->set_tone(static_cast<float>(cfg.delay_tone));
-                delay_slot->set_mode(delay_mode_enum(namzero::delay_mode_index(cfg.delay_mode)));
-                if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
+                const std::size_t i = cfg.delay_cur_index();
+                cfg.delay_params[i] = namzero::kDelayParamsDefaults[i];
+                push_delay_params();
             } else if (slot == "reverb") {
                 cfg.reverb_on = d.reverb_on;
                 cfg.reverb_mix = d.reverb_mix;
@@ -3188,6 +3611,9 @@ int main(int argc, char** argv) {
                     if (namzero::mod_type_index(type) >= 0) {
                         cfg.mod_type = type;
                         mod_ptr->set_type(mod_type_enum(namzero::mod_type_index(cfg.mod_type)));
+                        // Il tipo scelto porta i suoi parametri (non quelli
+                        // dell'effetto che si stava usando).
+                        push_mod_params();
                     } else {
                         std::printf("  mod: tipo \"%s\" non valido (tremolo/univibe/flanger/phaser)\n",
                                     type.c_str());
@@ -3225,6 +3651,7 @@ int main(int argc, char** argv) {
                 if (j.contains("type")) {
                     cfg.drive_type = j["type"].get<std::string>();
                     drive_ptr->set_type(drive_type_enum(namzero::drive_type_index(cfg.drive_type)));
+                    push_drive_params();
                 }
                 cfg.drive_on = j.value("on", cfg.drive_on);
                 if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
@@ -3248,6 +3675,7 @@ int main(int argc, char** argv) {
                 if (j.contains("mode")) {
                     cfg.delay_mode = j["mode"].get<std::string>();
                     delay_slot->set_mode(delay_mode_enum(namzero::delay_mode_index(cfg.delay_mode)));
+                    push_delay_params();
                 }
                 cfg.delay_on = j.value("on", cfg.delay_on);
                 if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
@@ -3284,17 +3712,21 @@ int main(int argc, char** argv) {
                 else if (key == "attack") { cfg.comp_attack_ms = v; comp_ptr->set_attack_ms(static_cast<float>(v)); }
                 else if (key == "release") { cfg.comp_release_ms = v; comp_ptr->set_release_ms(static_cast<float>(v)); }
             } else if (slot == "drive") {
-                if (key == "amount") { cfg.drive_amount = v; drive_ptr->set_drive(static_cast<float>(v)); }
-                else if (key == "tone") { cfg.drive_tone = v; drive_ptr->set_tone(static_cast<float>(v)); }
-                else if (key == "blend") { cfg.drive_blend = v; drive_ptr->set_blend(static_cast<float>(v)); }
-                else if (key == "level") { cfg.drive_level_db = v; drive_ptr->set_level_db(static_cast<float>(v)); }
-                else if (key == "mid") { cfg.drive_mid_db = v; drive_ptr->set_mid_db(static_cast<float>(v)); }
-                else if (key == "low") { cfg.drive_low_db = v; drive_ptr->set_low_db(static_cast<float>(v)); }
+                if (key == "amount") { cfg.drive_cur().amount = v; drive_ptr->set_drive(static_cast<float>(v)); }
+                else if (key == "tone") { cfg.drive_cur().tone = v; drive_ptr->set_tone(static_cast<float>(v)); }
+                else if (key == "blend") { cfg.drive_cur().blend = v; drive_ptr->set_blend(static_cast<float>(v)); }
+                else if (key == "level") { cfg.drive_cur().level_db = v; drive_ptr->set_level_db(static_cast<float>(v)); }
+                else if (key == "mid") { cfg.drive_cur().mid_db = v; drive_ptr->set_mid_db(static_cast<float>(v)); }
+                else if (key == "low") { cfg.drive_cur().low_db = v; drive_ptr->set_low_db(static_cast<float>(v)); }
             } else if (slot == "mod") {
-                if (key == "rate") { cfg.mod_rate_hz = v; mod_ptr->set_rate_hz(static_cast<float>(v)); }
-                else if (key == "depth") { cfg.mod_depth = v; mod_ptr->set_depth(static_cast<float>(v)); }
-                else if (key == "feedback") { cfg.mod_feedback = v; mod_ptr->set_feedback(static_cast<float>(v)); }
-                else if (key == "fx_mix") { cfg.mod_fx_mix = v; mod_ptr->set_fx_mix(static_cast<float>(v)); }
+                if (key == "rate") { cfg.mod_cur().rate_hz = v; mod_ptr->set_rate_hz(static_cast<float>(v)); }
+                else if (key == "depth") { cfg.mod_cur().depth = v; mod_ptr->set_depth(static_cast<float>(v)); }
+                else if (key == "feedback") { cfg.mod_cur().feedback = v; mod_ptr->set_feedback(static_cast<float>(v)); }
+                else if (key == "fx_mix") { cfg.mod_cur().fx_mix = v; mod_ptr->set_fx_mix(static_cast<float>(v)); }
+                else if (key == "level") {
+                    cfg.mod_cur().level_db = std::clamp(v, -24.0, 24.0);
+                    mod_ptr->set_level_db(static_cast<float>(cfg.mod_cur().level_db));
+                }
             } else if (slot == "filter") {
                 if (key == "rate") { cfg.filter_rate_hz = v; filter_ptr->set_rate_hz(static_cast<float>(v)); }
                 else if (key == "depth") { cfg.filter_depth = v; filter_ptr->set_depth(static_cast<float>(v)); }
@@ -3345,10 +3777,10 @@ int main(int argc, char** argv) {
                     unknown_param(slot, key);
                 }
             } else if (slot == "delay") {
-                if (key == "time") { cfg.delay_time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
-                else if (key == "feedback") { cfg.delay_feedback = v; delay_slot->set_feedback(static_cast<float>(v)); }
-                else if (key == "mix") { cfg.delay_mix = v; delay_slot->set_mix(static_cast<float>(v)); }
-                else if (key == "tone") { cfg.delay_tone = v; delay_slot->set_tone(static_cast<float>(v)); }
+                if (key == "time") { cfg.delay_cur().time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
+                else if (key == "feedback") { cfg.delay_cur().feedback = v; delay_slot->set_feedback(static_cast<float>(v)); }
+                else if (key == "mix") { cfg.delay_cur().mix = v; delay_slot->set_mix(static_cast<float>(v)); }
+                else if (key == "tone") { cfg.delay_cur().tone = v; delay_slot->set_tone(static_cast<float>(v)); }
             } else if (slot == "reverb") {
                 if (key == "mix") { cfg.reverb_mix = v; reverb_ptr->set_wet(static_cast<float>(v)); }
                 else if (key == "size") { cfg.reverb_size = v; reverb_ptr->set_room_size(static_cast<float>(v)); }
@@ -3382,7 +3814,15 @@ int main(int argc, char** argv) {
     std::thread kb_thread([&chain, &cfg, &preset_path, &ctrl_mtx, &switch_slot, &current_slot, &apply_leds, looper_ptr,
                            drive_ptr, amp_ptr, amp_gear, i_gate, i_comp, i_drive, i_mod,
                            i_delay, i_ir, i_reverb, mod_ptr, filter_ptr, delay_slot,
+                           &push_mod_params, &push_drive_params, &push_delay_params,
                            &tuner_reference_hz, &tuner_transpose]() {
+#if defined(_WIN32)
+        // Su Windows non ci sono termios ne' poll: la tastiera e' la console
+        // Win32 (_kbhit/_getch). Se stdin non e' una console vera (input
+        // rediretto, avvio da servizio) non c'e' tastiera e il thread esce: la
+        // web UI basta, come dice il piano (F4).
+        if (_isatty(_fileno(stdin)) == 0) return;
+#else
         termios oldt{};
         const bool is_tty = (tcgetattr(STDIN_FILENO, &oldt) == 0);
         if (is_tty) {
@@ -3400,6 +3840,7 @@ int main(int argc, char** argv) {
             raw.c_oflag |= (OPOST | ONLCR);
             tcsetattr(STDIN_FILENO, TCSANOW, &raw);
         }
+#endif
 
         auto toggle = [&](const char* label, std::size_t idx, bool& flag) {
             if (idx == kNoSlot) {
@@ -3420,16 +3861,10 @@ int main(int argc, char** argv) {
         bool have_tap = false;
         double tap_ms = 0.0;
 
-        while (g_running.load()) {
-            pollfd p{STDIN_FILENO, POLLIN, 0};
-            const int r = poll(&p, 1, 100);
-            if (r <= 0) continue;
-
-            char ch = 0;
-            if (::read(STDIN_FILENO, &ch, 1) != 1) {
-                if (!is_tty) break;
-                continue;
-            }
+        // Un tasto -> un'azione. Estratto dal ciclo di lettura perche' su
+        // Windows la console si legge in un altro modo (_kbhit/_getch) ma i
+        // tasti e i comandi sono gli stessi.
+        auto handle_key = [&](int ch) {
             switch (ch) {
                 case '0': case '1': case '2': case '3': case '4':
                 case '5': case '6': case '7': case '8': case '9':
@@ -3452,6 +3887,7 @@ int main(int argc, char** argv) {
                     idx = (idx + 1) % static_cast<int>(namzero::kDriveTypeCount);
                     cfg.drive_type = namzero::kDriveTypeNames[idx];
                     drive_ptr->set_type(drive_type_enum(idx));
+                    push_drive_params();
                     apply_leds();
                     std::printf("  drive: %s\n", cfg.drive_type.c_str());
                     std::fflush(stdout);
@@ -3470,6 +3906,7 @@ int main(int argc, char** argv) {
                         cfg.delay_mode = "stereo";
                         delay_slot->set_mode(namzero::DelaySlot::Mode::kStereo);
                     }
+                    push_delay_params();
                     std::printf("  delay: %s\n", cfg.delay_mode.c_str());
                     std::fflush(stdout);
                     break;
@@ -3520,7 +3957,7 @@ int main(int argc, char** argv) {
                         if (dt > 120.0 && dt < 2000.0) {
                             // Media pesata: il primo intervallo vale 1, poi 0,3.
                             tap_ms = (tap_ms > 0.0) ? (0.7 * tap_ms + 0.3 * dt) : dt;
-                            cfg.delay_time_ms = tap_ms;
+                            cfg.delay_cur().time_ms = tap_ms;
                             delay_slot->set_time_ms(static_cast<float>(tap_ms));
                             std::printf("  delay: %.0f ms (tap)\n", tap_ms);
                             std::fflush(stdout);
@@ -3544,14 +3981,11 @@ int main(int argc, char** argv) {
                     int next = namzero::mod_type_index(cfg.mod_type) + 1;
                     if (next < 0 || next >= static_cast<int>(namzero::kModTypeCount)) next = 0;
                     cfg.mod_type = namzero::kModTypeNames[next];
-                    cfg.mod_rate_hz = kModDefaultRate[next];
-                    cfg.mod_feedback = kModDefaultFeedback[next];
                     mod_ptr->set_type(mod_type_enum(next));
-                    mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-                    mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
+                    push_mod_params();
                     apply_leds();
                     std::printf("  mod: %s (rate %.1f Hz)\n", cfg.mod_type.c_str(),
-                                cfg.mod_rate_hz);
+                                cfg.mod_cur().rate_hz);
                     std::fflush(stdout);
                     break;
                 }
@@ -3590,6 +4024,7 @@ int main(int argc, char** argv) {
                     gj["autoengage"]["release_threshold"] = g_midi->wah_release_threshold;
                     gj["autoengage"]["engage_ms"] = g_midi->wah_engage_ms;
                     gj["autoengage"]["release_ms"] = g_midi->wah_release_ms;
+                    gj["nam"]["full"] = cfg.nam_full;
                     gj["boost"]["on"] = g_boost_on;
                     gj["boost"]["db"] = g_midi->boost_db;
                     gj["eq"]["on"] = cfg.eq_on;
@@ -3624,8 +4059,33 @@ int main(int argc, char** argv) {
                     break;
                 default: break;
             }
+        };
+
+#if defined(_WIN32)
+        // Console Win32: _kbhit non blocca, quindi si dorme 100 ms come faceva
+        // poll(). Se stdin non e' una console il thread e' gia' uscito sopra.
+        while (g_running.load()) {
+            if (!_kbhit()) {
+                Sleep(100);
+                continue;
+            }
+            handle_key(_getch());
+        }
+#else
+        while (g_running.load()) {
+            pollfd p{STDIN_FILENO, POLLIN, 0};
+            const int r = poll(&p, 1, 100);
+            if (r <= 0) continue;
+
+            char ch = 0;
+            if (::read(STDIN_FILENO, &ch, 1) != 1) {
+                if (!is_tty) break;
+                continue;
+            }
+            handle_key(ch);
         }
         if (is_tty) tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+#endif
     });
 
     // MIDI: assegnazioni fisse, uguali in ogni preset.
@@ -3766,11 +4226,8 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lk(ctrl_mtx);
             const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
             cfg.mod_type = namzero::kModTypeNames[idx];
-            cfg.mod_rate_hz = kModDefaultRate[idx];
-            cfg.mod_feedback = kModDefaultFeedback[idx];
             mod_ptr->set_type(mod_type_enum(idx));
-            mod_ptr->set_rate_hz(static_cast<float>(cfg.mod_rate_hz));
-            mod_ptr->set_feedback(static_cast<float>(cfg.mod_feedback));
+            push_mod_params();
             cfg.mod_on = !same;
             if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
             apply_leds();
@@ -3784,6 +4241,7 @@ int main(int argc, char** argv) {
                 (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
             cfg.drive_type = namzero::kDriveTypeNames[idx];
             drive_ptr->set_type(drive_type_enum(idx));
+            push_drive_params();
             cfg.drive_on = !same;
             if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
             apply_leds();
@@ -4248,9 +4706,7 @@ int main(int argc, char** argv) {
         // il segnale processato (distorsione, delay, riverbero...).
         if (tuner_on.load(std::memory_order_relaxed)) tuner_tap.push(buf.data(), frames);
 
-        timespec t0{};
-        timespec t1{};
-        clock_gettime(CLOCK_MONOTONIC, &t0);
+        const MonoTime t0 = mono_now();
         chain.process(buf.data(), frames);
         const float mg = master_gain.load(std::memory_order_relaxed);
         const float mute_target = tuner_muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
@@ -4259,7 +4715,7 @@ int main(int argc, char** argv) {
             if (std::fabs(mute_target - mute_gain) < 1e-4f) mute_gain = mute_target;
             buf[i] = soft_clip(buf[i] * mg) * mute_gain;
         }
-        clock_gettime(CLOCK_MONOTONIC, &t1);
+        const MonoTime t1 = mono_now();
         store_max(stats.max_us, elapsed_us(t0, t1));
 
         // Meter: ~2 operazioni per campione, nessuna allocazione, quindi puo'
@@ -4268,9 +4724,8 @@ int main(int argc, char** argv) {
         // precedente per decidere se trasmettere).
         {
             meter.process(buf.data(), frames, io.rate());
-            std::lock_guard<std::mutex> lk(meter_mtx);
-            meter_level_db = std::round(meter.level_db);
-            meter_peak_db = std::round(meter.peak_db);
+            meter_level_db.store(std::round(meter.level_db), std::memory_order_relaxed);
+            meter_peak_db.store(std::round(meter.peak_db), std::memory_order_relaxed);
         }
 
         // Uscita: con output 0 la catena resta stereo L/R; con output 1/2 il
@@ -4311,6 +4766,46 @@ int main(int argc, char** argv) {
             // vedere con i LED degli effetti (note 0-7) e faceva lampeggiare un
             // tasto a caso. I LED vengono riallineati dal processo nuovo.
             write_last_slot(wanted);
+#if defined(_WIN32)
+            // Su Windows il re-exec cambia il PID (execv lo conserva): il lock
+            // va rilasciato PRIMA di creare il figlio, che lo riprende. Per
+            // non perdere la corsa contro l'uscita del padre, il figlio ritenta
+            // per ~2 s quando NAMZERO_REEXEC=1.
+            SetEnvironmentVariableW(L"NAMZERO_SLOT", win_wide(std::to_string(wanted)).c_str());
+            SetEnvironmentVariableW(L"NAMZERO_REEXEC", L"1");
+            std::printf("slot %d: %s\n", wanted, file.c_str());
+            std::fflush(stdout);
+            io.close();
+            instance_lock.release();
+            wchar_t exe[32768] = {0};
+            const DWORD exe_len = GetModuleFileNameW(nullptr, exe,
+                                                     sizeof(exe) / sizeof(exe[0]));
+            if (exe_len > 0 && exe_len < sizeof(exe) / sizeof(exe[0])) {
+                // Si esegue il percorso VERO dell'eseguibile, non argv[0]: con
+                // un path relativo o uno shortcut il nuovo processo non
+                // partirebbe. GetModuleFileNameW e' il /proc/self/exe di
+                // Windows e non cambia il nome del processo.
+                std::wstring cmd = L"\"" + std::wstring(exe) + L"\" -p \"" +
+                                   win_wide(file) + L"\"";
+                STARTUPINFOW si{};
+                si.cb = sizeof(si);
+                PROCESS_INFORMATION pi{};
+                if (CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+                                   &si, &pi)) {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    std::fflush(stdout);
+                    // exit(0) del padre: il figlio e' gia' partito e il lock e'
+                    // suo. ExitProcess evita di far girare i distruttori dei
+                    // thread di controllo, che stanno ancora aspettando.
+                    ::ExitProcess(0);
+                }
+                std::fprintf(stderr, "re-exec: CreateProcessW fallita (codice %lu)\n",
+                             static_cast<unsigned long>(GetLastError()));
+            } else {
+                std::fprintf(stderr, "re-exec: percorso dell'eseguibile non leggibile\n");
+            }
+#else
             setenv("NAMZERO_SLOT", std::to_string(wanted).c_str(), 1);
             std::printf("slot %d: %s\n", wanted, file.c_str());
             std::fflush(stdout);
@@ -4338,6 +4833,7 @@ int main(int argc, char** argv) {
 #endif
             execv(argv[0], args);
             std::perror("execv");
+#endif  // _WIN32
         }
     }
 
@@ -4358,7 +4854,9 @@ int main(int argc, char** argv) {
 
     io.close();
 
-    std::printf("\nriepilogo: %" PRIu64 " blocchi, %" PRIu64 " xrun\n",
-                stats.blocks.load(), stats.xruns.load());
+    std::printf("\nriepilogo: %" PRIu64 " blocchi, %" PRIu64 " xrun, %" PRIu64
+                " drop cattura, %" PRIu64 " buchi uscita\n",
+                stats.blocks.load(), stats.xruns.load(),
+                stats.ring_over.load(), stats.ring_under.load());
     return abnormal_stop ? 1 : 0;
 }

@@ -23,23 +23,79 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
     "gate":   { "on": true,  "threshold_db": -55, "attack_ms": 2, "release_ms": 120 },
     "comp":   { "on": false, "threshold_db": -18, "ratio": 3,
                 "attack_ms": 10, "release_ms": 150, "makeup_db": 3 },
-    "drive":  { "on": false, "type": "fuzz", "amount": 0.15, "tone": 0.5,
-                "level_db": 0, "blend": 0.40, "mid_db": 4.0, "low_db": 5.0 },
+    "drive":  { "on": false, "type": "fuzz",
+                "params": {
+                  "fuzz":         { "amount": 0.15, "tone": 0.50,
+                                    "level_db": 0, "blend": 0.40,
+                                    "mid_db": 4.0, "low_db": 5.0 },
+                  "klon":         { "amount": 0.30, "tone": 0.55, ... },
+                  "tubescreamer": { "amount": 0.30, "tone": 0.50, ... } } },
     "filter": { "on": false, "rate_hz": 1.0, "depth": 0.5, "q": 3.0,
                 "mix": 1.0, "low_hz": 350, "high_hz": 2200,
                 "position": 0.5 },
-    "mod":    { "on": true,  "type": "tremolo", "rate_hz": 4.5, "depth": 0.5,
-                "fx_mix": 0.5, "feedback": 0.35, "position": "pre_amp" },
+    "mod":    { "on": true,  "type": "tremolo", "position": "pre_amp",
+                "params": {
+                  "tremolo": { "rate_hz": 4.5, "depth": 0.6,
+                               "fx_mix": 0.5, "feedback": 0.0,
+                               "level_db": 0.0 },
+                  "univibe": { ... }, "flanger": { ... }, "phaser": { ... } } },
     "amp":    { "on": true,  "file": "models/vox_ac30_a2.nam",
                 "slim": 0.49, "trim_db": -6, "input_db": 3.0 },
     "ir":     { "on": false, "file": "", "taps": 2048, "output_db": -2.0 },
-    "delay":  { "on": true,  "time_ms": 380, "feedback": 0.32, "mix": 0.22,
-                "tone": 0.45, "mode": "stereo" },
+    "delay":  { "on": true, "mode": "stereo",
+                "params": {
+                  "stereo":          { "time_ms": 350, "feedback": 0.35,
+                                       "mix": 0.25, "tone": 0.50 },
+                  "ping_pong":       { ... },
+                  "ping_pong_stereo":{ ... } } },
     "reverb": { "on": true,  "mix": 0.2, "size": 0.5, "damp": 0.45 }
   },
   "stats": false
 }
 ```
+
+### Slot multi-effetto: un set di parametri per variante
+
+`mod`, `drive` e `delay` hanno piu' varianti nello stesso slot (`mod.type` con
+quattro tipi, `drive.type` con tre, `delay.mode` con tre). **Ogni variante ha il
+proprio set di parametri e i propri default**: scegliendo un tipo il motore
+carica quel set, e tornando indietro ritrova i valori lasciati. E' quello che
+evita il salto di suono quando si passa, per esempio, dal tremolo al flanger:
+senza set separati il flanger si portava dietro rate e feedback del tremolo.
+
+Nel preset i set stanno in `params`, indicizzati per nome della variante;
+`on`, `type` (o `mode` per il delay) e `position` restano al primo livello:
+
+```json
+"mod": {
+  "on": true, "type": "flanger", "position": "post_ir",
+  "params": {
+    "tremolo": { "rate_hz": 6.0, "depth": 0.3, "fx_mix": 0.5,
+                 "feedback": 0.0, "level_db": 0.0 },
+    "univibe": { ... },
+    "flanger": { "rate_hz": 0.25, "depth": 0.6, "fx_mix": 0.5,
+                 "feedback": 0.5, "level_db": 3.0 },
+    "phaser":  { ... }
+  }
+}
+```
+
+Le regole:
+
+- **Salvataggio**: si scrivono tutti i set, non solo quello attivo. Il comando
+  `save` (tasto `s`, **Salva** nella UI) riscrive l'intero blocco.
+- **Cambio variante** (combo della UI, CC/trigger MIDI, tasti `k`/`p`/`w`):
+  applica i parametri della variante scelta. Quelli della precedente restano
+  salvati nel suo set.
+- **Default** (`↺` nella UI, comando `defaults`): ripristina il set della
+  **variante attiva**; tipo, on/off e gli altri set non si toccano.
+- **Preset vecchi**: i parametri al primo livello del blocco restano validi e
+  diventano il set del tipo attivo; gli altri tipi partono dai loro default. Al
+  primo salvataggio il file passa al formato nuovo (i campi storici spariscono:
+  una seconda copia puo' solo divergere).
+
+I default per tipo sono scelti perche' il pedale sia riconoscibile appena lo si
+sceglie, non perche' "va bene per tutti".
 
 ### Livelli: input vs output
 
@@ -104,16 +160,20 @@ e **non** vengono persistiti.
 
 ### drive
 
-| Chiave | Default | Note |
-|--------|---------|------|
-| `on` | false | |
-| `type` | `fuzz` | `fuzz`, `klon`, `tubescreamer` |
-| `amount` | 0.15 | 0..1, quanto spinge |
-| `tone` | 0.5 | 0..1, filtro dopo il clipping |
-| `level_db` | 0 | |
-| `blend` | 0.40 | solo klon: quota di saturo nel mix |
-| `mid_db` | 4.0 | solo klon: gobba a 800 Hz |
-| `low_db` | 5.0 | solo fuzz: low-shelf a 110 Hz |
+Chiavi comuni: `on` (default false) e `type` (`fuzz` di default, oppure `klon`,
+`tubescreamer`). I parametri stanno in `params.<tipo>`; `amount` e' 0..1, `tone`
+0..1.
+
+| Tipo | `amount` | `tone` | `level_db` | `blend` | `mid_db` | `low_db` |
+|------|----------|--------|------------|---------|----------|----------|
+| `fuzz` | 0.15 | 0.50 | 0 | 0.40 | 4.0 | 5.0 |
+| `klon` | 0.30 | 0.55 | 0 | 0.40 | 4.0 | 0 |
+| `tubescreamer` | 0.30 | 0.50 | 0 | 0.40 | 4.0 | 0 |
+
+`blend` e `mid_db` sono usati dal klon, `low_db` dal fuzz: i campi che un tipo
+non usa restano comunque nel suo set, cosi' cambiare tipo e tornare indietro non
+perde le regolazioni. Il fuzz tiene i valori storici del boost; klon e
+tubescreamer partono piu' spinti perche' il loro clipping e' piu' dolce.
 
 L'ottava del fuzz (`octave`/`octave_on`) è stata rimossa: un preset che la
 contiene non si rompe, i due campi vengono ignorati con un avviso su stderr e
@@ -129,9 +189,10 @@ Il tipo non è più configurabile. Un preset vecchio con `type: "whammy"` o con
 `range` non fa fallire il caricamento: il filter resta wah e i due campi vengono
 ignorati con un avviso su stderr. Al primo salvataggio vengono rimossi dal file.
 
-Non ha un interruttore: `on` viene forzato a `false` in lettura e riscritto
-`false` in salvataggio. Si accende solo con l'auto-engage dell'espressione (vedi
-`docs/midi.md`).
+Non ha un pulsante: `on` viene forzato a `false` in lettura e riscritto
+`false` in salvataggio. In esecuzione si accende con l'auto-engage
+dell'espressione oppure con un tasto MIDI assegnato alla riga `filter` di
+`midi.json` (vedi `docs/midi.md`).
 
 | Chiave | Default | Note |
 |--------|---------|------|
@@ -153,15 +214,34 @@ filter si accende verso il **tacco**, come il wah. Non è una regola del motore:
 
 ### mod
 
-| Chiave | Default | Note |
-|--------|---------|------|
-| `on` | false | |
-| `type` | `tremolo` | `tremolo`, `univibe`, `flanger`, `phaser` |
-| `rate_hz` | 4.5 | LFO di tremolo/univibe/flanger/phaser |
-| `depth` | 0.6 | 0..1 |
-| `position` | `pre_amp` | `pre_amp` (default) o `post_ir`: dove sta il mod nella catena |
-| `fx_mix` | 0.5 | quota di wet |
-| `feedback` | 0.35 | solo flanger/phaser |
+Chiavi comuni: `on` (default false), `type` (`tremolo`, `univibe`, `flanger`,
+`phaser`) e `position` (`pre_amp` di default o `post_ir`: dove sta il mod nella
+catena). I parametri stanno in `params.<tipo>`.
+
+| Tipo | `rate_hz` | `depth` | `fx_mix` | `feedback` | `level_db` |
+|------|-----------|---------|----------|------------|------------|
+| `tremolo` | 4.5 | 0.60 | 0.50 | 0.00 | 0.0 |
+| `univibe` | 1.0 | 0.60 | 0.50 | 0.00 | 3.0 |
+| `flanger` | 0.5 | 0.60 | 0.50 | 0.35 | 3.0 |
+| `phaser` | 0.8 | 0.60 | 0.50 | 0.20 | 3.0 |
+
+`fx_mix` e `feedback` non sono usati dal tremolo (restano a 0.5/0); `feedback`
+e' usato da flanger e phaser. `level_db` e' il livello d'uscita dello slot
+(-24..+24 dB).
+
+Il **tremolo si normalizza da solo**: il livello in uscita resta lo stesso a
+ogni `depth` (la correzione compensa esattamente il calo di valore quadratico
+medio, `1 - d + 0.375·d²`). Muovere `depth` cambia la profondita'
+dell'oscillazione, non il volume. Il prezzo e' il picco: a `depth: 1` il
+segnale arriva a ~+4,3 dB di cresta, quindi su un preset gia' al fondo scala
+conviene togliere un dB dal volume globale. A `depth: 0` la correzione vale 1
+e non cambia nulla.
+
+`level_db` e' la compensazione manuale per gli altri tre tipi, che perdono
+livello a seconda del mix e della frequenza (misurato: -1,8..-5,9 dB con i
+default). E' un guadagno applicato a valle dell'effetto, indipendente dal
+tipo: +3 dB a `fx_mix: 0.5` e' il valore che pareggia univibe, flanger e
+phaser fra loro senza rimbombare sulle basse.
 
 Il **wah non e' piu' un tipo di mod**: sta nel blocco `filter`. Un preset vecchio
 con `mod.type: "wah"` viene letto come tremolo spento, senza fallire.
@@ -188,14 +268,20 @@ dichiarativi.
 
 ### delay
 
-| Chiave | Default | Note |
-|--------|---------|------|
-| `on` | false | |
-| `time_ms` | 350 | 1 ms..2 s |
-| `feedback` | 0.35 | 0..0.95 |
-| `mix` | 0.25 | |
-| `tone` | 0.5 | filtro nel loop |
-| `mode` | `stereo` | `stereo`, `ping_pong`, `ping_pong_stereo`; dal vivo si cicla con `p` |
+Chiavi comuni: `on` (default false) e `mode` (`stereo`, `ping_pong`,
+`ping_pong_stereo`; dal vivo si cicla con `p`). I parametri stanno in
+`params.<modo>`; `time_ms` vale 1 ms..2 s, `feedback` 0..0.95, `tone` e' il
+filtro nel loop (0 = 800 Hz, 1 = 12 kHz).
+
+| Modo | `time_ms` | `feedback` | `mix` | `tone` |
+|------|-----------|------------|-------|--------|
+| `stereo` | 350 | 0.35 | 0.25 | 0.50 |
+| `ping_pong` | 400 | 0.42 | 0.25 | 0.45 |
+| `ping_pong_stereo` | 450 | 0.45 | 0.30 | 0.45 |
+
+Il ping-pong parte piu' lungo e con piu' retroazione perche' e' un effetto piu'
+largo; il ping-pong stereo alza anche il mix, perche' la retroazione incrociata
+da sola lo rende meno presente.
 
 ### reverb
 
@@ -221,12 +307,31 @@ preset. Il deploy **non** sovrascrive questo file.
 | Blocco | Chiavi | Note |
 |--------|---------|------|
 | `audio` | `device`, `buffer`, `periods`, `input`, `output` | interfaccia audio usata dal motore |
+| `nam` | `full` | **Run A2 Full**: usa il sottomodello più grande invece del lite |
 | `gate` | `threshold_db`, `attack_ms`, `release_ms` | parametri del gate globale |
 | `autoengage` | `threshold`, `release_threshold`, `engage_ms`, `release_ms` | auto-engage del wah |
 | `boost` | `on`, `db` | boost di fine catena |
 | `eq` | `on`, `gains`, `volume_db` | EQ grafico globale a 5 bande + volume globale |
 | `tuner` | `reference_hz`, `transpose` | accordatore: riferimento del La4 e trasposizione della lettura |
 | `looper` | `autostart`, `autostart_threshold_db`, `max_seconds` | looper: attesa della prima nota e durata massima |
+
+### nam
+
+Opzione globale **Run A2 Full**, spenta di default. Con `full: true` il motore
+carica i modelli A2 con `slim = 1.00`, cioè il sottomodello più grande, e
+**ignora** lo `slots.amp.slim` del preset (che resta nel file: spegnendo
+l'opzione si torna al valore del preset senza risalvare niente).
+
+```json
+"nam": { "full": false }
+```
+
+Il costo è reale: il full richiede diverse volte la CPU del lite, quindi è
+**sconsigliato su Pi Zero 2W e Pi 3B**. È pensato per laptop e desktop. Si
+cambia da **Impostazioni → Modelli & IR / TONE3000 → Motore NAM**, e il cambio
+ricarica il motore (il modello è già in memoria: leggerlo a metà non ha senso).
+Nello stato live (`/api/state`) il blocco `nam` riporta sia il flag sia lo
+`slim` effettivamente in uso.
 
 ### audio
 

@@ -41,6 +41,9 @@ int main() {
         CHECK(c.slot_cc[static_cast<std::size_t>(namzero::MidiAction::kDrive)] == 20);
         CHECK(c.slot_cc[static_cast<std::size_t>(namzero::MidiAction::kDelay)] == 11);
         CHECK(c.slot_cc[static_cast<std::size_t>(namzero::MidiAction::kGate)] == -1);
+        // Il filter (wah) e' mappabile ma spento di default: senza CC resta
+        // comandato dal solo auto-engage dell'espressione.
+        CHECK(c.slot_cc[static_cast<std::size_t>(namzero::MidiAction::kFilter)] == -1);
         // G-Board: di default nessun ingresso CC (si configura in midi.json),
         // ma le note LED restano quelle storiche 4-7 / 0-2 / 3.
         CHECK(c.gboard_mod_cc[0] == -1);
@@ -419,6 +422,42 @@ int main() {
               static_cast<int>(namzero::MidiAction::kReverb));
     }
 
+    // Filter (wah) come gli altri slot: la riga "filter" accende/spegne lo
+    // slot, da CC o da PC, con canale esplicito.
+    {
+        const auto j = nlohmann::json::parse(R"({
+            "cc": { "drive": -1, "mod": -1, "delay": -1 },
+            "triggers": {
+                "filter": { "kind": "cc", "num": 43, "channel": 1 }
+            }
+        })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        const auto fi = static_cast<std::size_t>(namzero::MidiAction::kFilter);
+        CHECK(c.triggers[fi].set);
+        CHECK(c.triggers[fi].num == 43);
+        CHECK(namzero::match_trigger(c, false, 43, 1) ==
+              static_cast<int>(namzero::MidiAction::kFilter));
+        CHECK(namzero::match_trigger(c, false, 43, 2) == -1);
+        CHECK(namzero::match_trigger(c, true, 43, 1) == -1);
+    }
+    {
+        const auto j = nlohmann::json::parse(R"({
+            "cc": { "drive": -1, "mod": -1, "delay": -1 },
+            "triggers": {
+                "filter": { "kind": "pc", "num": 5, "channel": 9 }
+            }
+        })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        CHECK(namzero::match_trigger(c, true, 5, 9) ==
+              static_cast<int>(namzero::MidiAction::kFilter));
+        // Nessun CC effettivo: il vecchio campo "cc" non deve scattare in piu'.
+        CHECK(namzero::effective_action_cc(c, namzero::MidiAction::kFilter) == -1);
+    }
+
     // Retrocompatibilita': un file senza "triggers" si comporta come prima.
     {
         const auto j = nlohmann::json::parse(R"({ "cc": { "delay": 12 } })");
@@ -504,6 +543,10 @@ int main() {
                        "chiave sconosciuta"));
     CHECK(rejects_with(R"({ "triggers": { "delay": "pc11" } })", "triggers.delay"));
     CHECK(rejects_with(R"({ "triggers": [1] })", "triggers"));
+    // Il filter collide come qualunque altra azione.
+    CHECK(rejects_with(R"({ "triggers": { "filter": { "kind": "cc", "num": 20,
+                                                       "channel": 1 } } })",
+                       "stesso CC"));
     // Lo stesso CC gia' usato dal drive di default: due azioni insieme.
     CHECK(rejects_with(R"({ "triggers": { "gate": { "kind": "cc", "num": 20,
                                                      "channel": 1 } } })",

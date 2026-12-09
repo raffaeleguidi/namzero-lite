@@ -29,6 +29,14 @@ public:
     void set_rate_hz(float hz) { rate_.store(clamp(hz, 0.05f, 20.0f), std::memory_order_relaxed); }
     void set_depth(float d) { depth_.store(clamp(d, 0.0f, 1.0f), std::memory_order_relaxed); }
 
+    // Livello d'uscita dello slot, in dB. Come "Level" del drive e "Out" della
+    // IR: senza, i quattro tipi hanno loudness diverse e l'unico modo di
+    // pareggiarli era toccare il volume globale, che vale per tutta la catena.
+    // Le perdite misurate (vedi docs/presets.md): tremolo compensato in
+    // automatico, univibe/flanger/phaser perdono 2-6 dB a seconda del mix e
+    // della frequenza, che qui si recuperano a mano.
+    void set_level_db(float db) { level_db_.store(clamp(db, -24.0f, 24.0f), std::memory_order_relaxed); }
+
     // wah
     void set_position(float p) { position_.store(clamp(p, 0.0f, 1.0f), std::memory_order_relaxed); }
     void set_wah_q(float q) { q_.store(clamp(q, 0.5f, 12.0f), std::memory_order_relaxed); }
@@ -49,6 +57,7 @@ public:
     float wah_high_hz() const { return high_hz_.load(std::memory_order_relaxed); }
     float fx_mix() const { return fx_mix_.load(std::memory_order_relaxed); }
     float feedback() const { return feedback_.load(std::memory_order_relaxed); }
+    float level_db() const { return level_db_.load(std::memory_order_relaxed); }
 
     void prepare(double sample_rate, std::size_t /*max_frames*/) override {
         fs_ = static_cast<float>(sample_rate);
@@ -73,11 +82,23 @@ public:
         fade_pos_ = 0;
     }
 
-    const char* name() const override { return "mod"; }
-
     void process(float* interleaved, std::size_t frames) override {
         if (interleaved == nullptr || frames == 0) return;
+        process_modulation(interleaved, frames);
 
+        // Il livello si applica a valle di tutto, come il "Level" del drive:
+        // cosi' vale qualunque sia il tipo, il mix e la posizione nella catena.
+        const float gain = std::pow(10.0f, level_db_.load(std::memory_order_relaxed) / 20.0f);
+        if (gain != 1.0f) {
+            const std::size_t samples = frames * 2;
+            for (std::size_t i = 0; i < samples; ++i) interleaved[i] *= gain;
+        }
+    }
+
+    const char* name() const override { return "mod"; }
+
+private:
+    void process_modulation(float* interleaved, std::size_t frames) {
         const Type type = type_.load(std::memory_order_relaxed);
         if (type != last_type_) {
             last_type_ = type;
@@ -116,7 +137,6 @@ public:
         if (done < frames) dispatch(type, interleaved + done * 2, frames - done);
     }
 
-private:
     static constexpr std::size_t kFadeChunk = 256;
 
     static float clamp(float v, float lo, float hi) {
@@ -156,13 +176,29 @@ private:
         return 0.5f + 0.5f * std::sin(6.2831853f * phase);
     }
 
+    // Il tremolo abbassa il livello medio. Con gain = 1 - d*(1-lfo) e lfo
+    // sinusoidale, il valore quadratico medio del gain e'
+    //
+    //     1 - d + 0.375*d^2        (E[lfo] = 0.5, E[lfo^2] = 0.375)
+    //
+    // Senza correzione accendere l'effetto si sente come un calo di volume, e
+    // muovere Depth cambia la loudness invece della profondita'. Si divide per
+    // la radice di quel valore: il livello resta lo stesso a ogni profondita'.
+    //
+    // Conseguenza da conoscere: il picco sale fino a 1/sqrt(0.375) = 1.63
+    // (+4.3 dB) a depth 1. Il mod sta di solito dopo l'IR, dove c'e' headroom;
+    // su un preset gia' al fondo scala il picco in piu' arriva al limitatore
+    // dello stadio finale. A depth 0 la correzione vale esattamente 1, quindi
+    // chi non usa il tremolo non vede nessun guadagno nuovo.
     void process_tremolo(float* interleaved, std::size_t frames) {
         const float depth = depth_.load(std::memory_order_relaxed);
         const float inc = rate_.load(std::memory_order_relaxed) / fs_;
+        const float mean_sq = 1.0f - depth + 0.375f * depth * depth;
+        const float norm = mean_sq > 1e-6f ? 1.0f / std::sqrt(mean_sq) : 1.0f;
 
         for (std::size_t i = 0; i < frames; ++i) {
             const float lfo = lfo_value(phase_);
-            const float gain = 1.0f - depth * (1.0f - lfo);
+            const float gain = (1.0f - depth * (1.0f - lfo)) * norm;
             interleaved[i * 2 + 0] *= gain;
             interleaved[i * 2 + 1] *= gain;
             phase_ += inc;
@@ -338,6 +374,7 @@ private:
 
     std::atomic<float> fx_mix_{0.5f};
     std::atomic<float> feedback_{0.35f};
+    std::atomic<float> level_db_{0.0f};
 
     float fs_ = 48000.0f;
     float phase_ = 0.0f;

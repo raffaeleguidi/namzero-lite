@@ -66,6 +66,41 @@ bool lock_memory(std::string& err) {
 }  // namespace rt
 }  // namespace namzero
 
+#elif defined(_WIN32)
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+namespace namzero {
+namespace rt {
+
+// Su Windows la priorita' del thread audio si dichiara con
+// SetThreadPriority: THREAD_PRIORITY_TIME_CRITICAL e' l'equivalente pratico
+// di SCHED_FIFO per un thread che deve servire l'engine audio. Non richiede
+// privilegi (a differenza di SCHED_FIFO su Linux) e non cambia la politica di
+// scheduling del processo.
+bool install(std::string& err, unsigned, unsigned) {
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)) {
+        err = "SetThreadPriority(THREAD_PRIORITY_TIME_CRITICAL) non riuscita (codice " +
+              std::to_string(static_cast<unsigned long>(GetLastError())) + ")";
+        return false;
+    }
+    return true;
+}
+
+bool lock_memory(std::string& err) {
+    // Su Windows non c'e' mlockall; il working set del motore resta in RAM
+    // perche' le pagine audio sono toccate a ogni blocco. Non e' un guasto da
+    // segnalare: si dice com'e' e si prosegue, come su macOS.
+    err = "mlockall non esiste su Windows: memoria non bloccata (normale qui)";
+    return false;
+}
+
+}  // namespace rt
+}  // namespace namzero
+
 #else  // Linux e altri POSIX con ALSA e pthread standard
 
 #include <pthread.h>

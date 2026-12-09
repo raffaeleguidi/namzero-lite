@@ -15,13 +15,27 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
 
 - **Pedaliera**: gate, comp, filter, drive, mod, amp, IR, delay, riverbero, boost;
   ogni slot ha le manopole dei parametri principali e, dove ha senso, lo stomp.
+- **Manopole** (POC, `web/knob.js`): un solo componente per i parametri
+  continui — pedaliera, gate, boost. È un potenziometro rotativo
+  (corsa 270°, indicatore, arco del valore) disegnato in SVG; si trascina in
+  verticale, funziona con le frecce da tastiera, e con **Shift** il passo è
+  fine. **La rotella non cambia il valore**: scorre la fila di pedali in
+  orizzontale (`web/scroll.js`), così passare sopra una manopola mentre si
+  cerca un pedale fuori vista non modifica niente. I parametri in frequenza e
+  in tempo (`rate`, `time`, `low_hz`, `high_hz`, `taps`) usano una scala
+  **logaritmica**, così metà corsa non finisce sprecata agli estremi. Il valore
+  continua a vivere in un `<input type="range">` invisibile: la tastiera,
+  l'accessibilità e l'eco di stato del motore funzionano come prima. La pagina
+  di prova è `/knob-demo.html`. **L'EQ è l'eccezione** (vedi sotto): resta a
+  slider verticali perché un EQ si legge come una curva.
 - **Drive**: selettore del tipo (`fuzz`/`klon`/`tubescreamer`) e manopole
   amount, tone, blend, level, mid, low. Non c'è più l'ottava del fuzz: slider e
   toggle Octave sono stati rimossi insieme ai parametri `octave`/`octave_on`.
 - **Filter**: card dedicata prima del drive, solo **wah** (il tipo non è più un
   selettore): q, mix, low_hz, high_hz e la manopola **Pos** (posizione del pedale
-  di espressione). Non ha un pulsante on/off: mostra `off` oppure `auto` (acceso
-  dall'auto-engage dell'espressione). I parametri passano da `param`
+  di espressione). Non ha un pulsante on/off: mostra `on`/`off`, perché lo
+  stato può venire dall'auto-engage dell'espressione o da un tasto MIDI. I
+  parametri passano da `param`
   (`key:"q"`, `"mix"`, `"low_hz"`, `"high_hz"`, `"position"`). Default dello
   slot: mix 1, q 3, 350..2200 Hz. I campi `type`/`range` dei preset vecchi non
   sono più letti: un eventuale `type: "whammy"` viene convertito a wah con un
@@ -43,17 +57,23 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   con la X, il pulsante Chiudi, `Esc` o un clic sullo sfondo; chiudendo, il
   motore spegne l'accordatore e toglie il muto, così non si resta in silenzio.
 - **EQ globale**: unità nel rack "Opzioni generali", fra Boost e Auto-engage, con
-  cinque slider verticali compatti (80 / 250 / 800 / 2.5k / 8k Hz, -12..+12 dB,
-  passo 0.5). Il pulsante on/off manda `{"cmd":"eq","on":...}`, ogni slider manda
+  cinque **slider verticali** compatti (80 / 250 / 800 / 2.5k / 8k Hz,
+  -12..+12 dB, passo 0.5) più il **volume** sulla stessa riga. È l'unica parte
+  della UI che non usa le manopole, e per una ragione: un EQ si legge come una
+  **curva**, e cinque cursori allineati in verticale si confrontano a colpo
+  d'occhio mentre cinque manopole no. Il pulsante on/off manda
+  `{"cmd":"eq","on":...}`, ogni cursore manda
   `{"cmd":"eq","band":i,"gain":dB}`: tutto live, senza ricaricare il preset.
   L'EQ è **sempre in catena**, in fondo (dopo riverbero e looper, prima del gain
   master/boost).
-- **Volume globale**: slider "Volume" nella stessa unità dell'EQ (-24..+24 dB,
-  passo 0.5, default **+6 dB**), comando `{"cmd":"eq","volume":dB}` con debounce
-  come le altre manopole. È il gain di fine catena: si applica **sempre**, anche
-  a EQ spento, e si somma al boost. **Salva opzioni** scrive `eq.on`,
-  `eq.gains` e `eq.volume_db` in `config/presets.json`, così vale per tutti i
-  preset.
+- **Volume globale**: **sesto cursore verticale** nella stessa fila delle bande
+  EQ, staccato da un divisore (-24..+24 dB, passo 0.5, default **+6 dB**,
+  mostrato con il segno). Sta sulla stessa riga e non su una sua: è un livello,
+  non una banda, e una riga in meno si sente in altezza. Comando
+  `{"cmd":"eq","volume":dB}` con debounce. È il gain di fine catena: si applica
+  **sempre**, anche a EQ spento, e si somma al boost. **Salva opzioni** scrive
+  `eq.on`, `eq.gains` e `eq.volume_db` in `config/presets.json`, così vale per
+  tutti i preset.
 - **Looper**: unità nel rack "Opzioni generali" con stato (`idle`, `rec`,
   `play`, `dub`, `waiting`), barra della lunghezza e i tasti ● ■ ⌫. Il toggle
   compatto **Autostart** (touch ~40 px, mobile compreso) e il campo **Soglia**
@@ -116,8 +136,13 @@ Sempre sotto i 720 px:
 `settings.html` divide i pannelli in **cinque tab**, con una tab bar
 orizzontale subito sotto l'header:
 
-- **Modelli & IR / TONE3000**: upload NAM, upload IR, liste dei file caricati e
-  sezione TONE3000 (stato, **Scegli ampli**, **Scegli IR**, **Disconnetti**);
+- **Modelli & IR / TONE3000**: interruttore **Run A2 Full** (spento di default:
+  fa girare il modello full invece del lite, ignorando lo `slim` del preset;
+  sconsigliato su Pi Zero 2W e 3B), upload NAM, upload IR, **liste dei file
+  caricati** con scrollbar e pulsante di eliminazione (✕), e sezione TONE3000
+  (stato, **Scegli ampli**, **Scegli IR**, **Disconnetti**). Eliminare un file
+  citato da qualche preset chiede una seconda conferma che dice quali: il
+  motore non si ferma (slot in bypass) ma quei preset cambiano suono;
 - **Interfaccia audio**: device, PCM manuale, buffer, periodi, ingresso, canale
   di uscita, **Applica** e stato del motore;
 - **WiFi**: reti conosciute e access point di fallback (SSID, password, stato).
@@ -140,10 +165,18 @@ Tre sezioni, più il salvataggio:
   `iCON G_Boar V1.03`. La casella si segna anche quando il nome configurato è
   solo un prefisso di quello elencato (`"iCON G_Boar"` → `"iCON G_Boar V1.03"`),
   che è la stessa regola con cui il motore risolve il nome.
-- **Mappatura**: due blocchi, «Slot e blocchi» (gate, comp, drive, mod, amp, ir,
-  delay, reverb) ed «Effetti singoli» (i tipi di mod, drive, delay e il boost).
+- **Mappatura**: due blocchi, «Slot e blocchi» (gate, comp, filter, drive, mod,
+  amp, ir, delay, reverb) ed «Effetti singoli» (i tipi di mod, drive, delay e il
+  boost). La riga `filter` è l'unica facoltativa per natura: il wah funziona
+  già con l'auto-engage, un CC assegnato gli dà anche un on/off da tasto.
   Ogni riga è una sola cosa: **canale**, **tipo** (CC o PC) e **numero**, in
   colonne allineate. Numero vuoto = non mappato. Un pulsante **Learn** per riga.
+  La colonna **Note send** è la nota MIDI (0…7) che accende il LED della
+  pedaliera per quello slot; i tasti mod/drive/boost hanno già il loro.
+  Il tab è a due colonne sopra i 900px (la tabella a sinistra, gli altri blocchi
+  impilati a destra) e a colonna singola sotto: la tabella ha bisogno di ~650px
+  per stare su una riga, e a tutta larghezza non lasciava spazio a nessun altro
+  blocco.
   Non c'è una sezione per la pedaliera: i LED e i preset via Program Change sono
   assunzioni del motore (vedi [docs/midi.md](midi.md)).
 - **Espressione e parametri avanzati**: `expression`, `wah_autoengage`, `looper`,
@@ -792,6 +825,9 @@ WantedBy=multi-user.target
 | POST | `/api/cmd` | comando JSON al motore (`param`, `set`, `slot`, `boost`, `eq`, `tuner`, `looper`) |
 | POST | `/api/save` | salva il preset |
 | GET | `/api/files?kind=models|irs` | elenco file |
+| POST | `/api/files/delete` | `{"kind":"models|irs","name":"…","force":bool}`; 409 + `used_by` se il file è citato da un preset e manca `force` |
+| GET | `/api/nam` | `{"full": bool}` — opzione globale Run A2 Full |
+| POST | `/api/nam` | `{"full": bool}`: salva e ricarica il motore |
 | GET | `/api/wifi` | reti conosciute + blocco `ap` |
 | POST | `/api/wifi` | salva reti e/o blocco `ap` (password AP 8-63 se abilitato) |
 | GET | `/api/wifi/status` | `{"mode":"sta|ap|none","ssid":"…","ip":"…","ap_ssid":"…"}` da `nmcli` |

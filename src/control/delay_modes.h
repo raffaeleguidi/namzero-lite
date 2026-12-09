@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <string>
 
@@ -17,5 +18,26 @@ inline int delay_mode_index(const std::string& name) {
     }
     return -1;
 }
+
+// Parametri di un modo del delay. Ogni modo ha il suo set: il ping-pong vuole
+// un tempo e una retroazione diversi dallo stereo, e passando da uno all'altro
+// non si porta dietro i valori del precedente. La modalita' (il routing) sta
+// fuori, come il tipo per drive e mod.
+struct DelayParams {
+    double time_ms = 350.0;
+    double feedback = 0.35;
+    double mix = 0.25;
+    double tone = 0.5;
+};
+
+// Default per modo, nello stesso ordine di kDelayModeNames. Lo stereo resta il
+// valore storico; il ping-pong parte piu' lungo e con piu' retroazione (e' un
+// effetto piu' largo e va sentito), il ping-pong stereo ancora di piu' e con
+// piu' mix, perche' la retroazione incrociata da sola lo rende meno presente.
+inline constexpr std::array<DelayParams, kDelayModeCount> kDelayParamsDefaults{{
+    DelayParams{350.0, 0.35, 0.25, 0.50},   // stereo
+    DelayParams{400.0, 0.42, 0.25, 0.45},   // ping_pong
+    DelayParams{450.0, 0.45, 0.30, 0.45},   // ping_pong_stereo
+}};
 
 }  // namespace namzero

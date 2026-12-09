@@ -20,6 +20,8 @@
 namespace {
 
 constexpr double kFs = 48000.0;
+// M_PI non e' standard C++: MSVC non lo espone. Valore identico a M_PI.
+constexpr double kPi = 3.14159265358979323846;
 constexpr std::size_t kFrames = 8192;
 constexpr std::size_t kSkip = 2048;
 
@@ -36,7 +38,7 @@ int g_fail = 0;
 void fill_sine(std::vector<float>& buf, double freq) {
     for (std::size_t i = 0; i < kFrames; ++i) {
         const float v = 0.05f * static_cast<float>(
-                                     std::sin(2.0 * M_PI * freq * static_cast<double>(i) / kFs));
+                                     std::sin(2.0 * kPi * freq * static_cast<double>(i) / kFs));
         buf[i * 2 + 0] = v;
         buf[i * 2 + 1] = v;
     }

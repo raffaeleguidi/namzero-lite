@@ -21,6 +21,7 @@
   "cc": {
     "gate": -1,
     "comp": -1,
+    "filter": -1,
     "drive": 20,
     "mod": 10,
     "amp": 23,

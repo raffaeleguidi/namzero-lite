@@ -15,11 +15,11 @@ del wah. Ora un preset non può più influenzare il MIDI: se ne contiene ancora 
   "enabled": true,
   "device": "hw:XTONE",
   "switches": "any",
-  "expression": { "cc": 7, "min_raw": 0, "max_raw": 127, "invert": false },
+  "expression": { "ccs": [7, 4, 1], "min_raw": 0, "max_raw": 127, "invert": false },
   "wah_autoengage": { "threshold": 0.10, "release_threshold": 0.05,
                       "engage_ms": 100, "release_ms": 500, "invert": true },
-  "cc": { "gate": -1, "comp": -1, "drive": 20, "mod": 10,
-          "amp": 23, "ir": 30, "delay": 11, "reverb": -1 }
+  "cc": { "gate": -1, "comp": -1, "filter": -1, "drive": 20, "mod": 10,
+          "amp": 23, "ir": -1, "delay": 11, "reverb": -1 }
 }
 ```
 
@@ -28,7 +28,8 @@ del wah. Ora un preset non può più influenzare il MIDI: se ne contiene ancora 
 | `enabled` | `false` equivale a `--no-midi` |
 | `device` | nome del rawmidi; **per nome** (`hw:XTONE`) perché l'indice di scheda cambia al boot |
 | `switches` | `any` (switch a stato, un messaggio per pressione) o `edge` (momentanei, 127 premuto / 0 rilasciato) |
-| `expression.cc` | control change del pedale di espressione |
+| `expression.ccs` | **uno o più** CC (1–4) del pedale di espressione; il primo è quello principale |
+| `expression.cc` | forma singola, ancora accettata: equivale a `"ccs": [<cc>]` |
 | `expression.min_raw` / `max_raw` | estremi grezzi del pedale, per normalizzare 0–1 |
 | `expression.invert` | rovescia la corsa del pedale (e quindi del filtro) |
 | `wah_autoengage.*` | soglie e tempi del gate, vedi §4 |
@@ -61,9 +62,9 @@ Gli slot della catena, nell'ordine in cui vengono comandati:
 |--------|------------------------|------|
 | `gate` | -1 (nessuno) | il CC 25 è usato dalla navigazione (primo slot) |
 | `comp` | -1 (nessuno) | il CC 22 è usato dalla navigazione (slot precedente) |
+| `filter` | -1 (nessuno) | wah: on/off da tasto se assegnato; senza CC lo comanda il solo auto-engage |
 | `drive` | 20 | banco A (fs2) |
 | `mod` | 10 | banco A (fs1): on/off del mod |
-| `filter` | — | **nessun CC**: il wah si accende solo con l'auto-engage dell'espressione |
 | `amp` | 23 | non mappato dall'XTONE, libero |
 | `ir` | 30 | banco C |
 | `delay` | 11 | banco A (fs3) |
@@ -74,10 +75,16 @@ Gli slot della catena, nell'ordine in cui vengono comandati:
 | `delay_select` | 45/46/47 | **seleziona** stereo/ping-pong/ping-pong stereo (radio button) |
 | `boost` | 44 | **aumenta** il volume di `db` dB a fine catena (default +6); ripremendo torna al livello originale |
 
-Il **FILTER** (wah) non ha CC: non è selezionabile da footswitch, non ha un
-tasto on/off e non compare in `mod_select`. Si accende solo con l'auto-engage
-dell'espressione, come spiegato in §4. Il tipo `wah` nel mod non esiste più:
-un preset che lo contiene viene letto come tremolo spento.
+Il **FILTER** (wah) si mappa come gli altri slot: la sua riga accende e spegne
+il wah da un CC o da un PC (`triggers.filter`). Nel file di esempio è `-1`,
+cioè senza comando: i CC liberi dell'XTONE sono già presi dalla navigazione e
+dal looper, e con il solo pedale l'auto-engage lo comanda da sé. Si assegna
+dalla tabella in Impostazioni → MIDI, anche con **Learn**: premi Learn, premi
+il tasto (o muovi il pedale), e la pagina compila tipo, numero e canale. Mentre muovi il
+pedale di espressione l'auto-engage riprende il comando: la successiva
+transizione del gate scrive lo stato che vede il pedale (vedi §4). Non compare
+in `mod_select`, e il tipo `wah` nel mod non esiste più: un preset che lo
+contiene viene letto come tremolo spento.
 
 I gruppi dell'XTONE cambiano **solo i numeri di CC**: A = 10/20/11, B = 22/24/25,
 C = 30/43/42. Con questa mappa i tre banchi coprono tutti gli slot tranne `amp`, che
@@ -98,8 +105,8 @@ permette di legare un'azione a un CC **o** a un PC, specificando il canale:
 }
 ```
 
-- chiavi ammesse: le azioni-slot (`gate`, `comp`, `drive`, `mod`, `amp`, `ir`,
-  `delay`, `reverb`) e le selezioni di tipo (`mod.tremolo`, `mod.univibe`,
+- chiavi ammesse: le azioni-slot (`gate`, `comp`, `filter`, `drive`, `mod`,
+  `amp`, `ir`, `delay`, `reverb`) e le selezioni di tipo (`mod.tremolo`, `mod.univibe`,
   `mod.flanger`, `mod.phaser`, `drive.fuzz`, `drive.klon`,
   `drive.tubescreamer`, `delay.stereo`, `delay.ping_pong`,
   `delay.ping_pong_stereo`) più `boost`. Una azione-slot accende o spegne lo
@@ -165,9 +172,9 @@ Con la mappa attuale di `config/midi.json`:
 
 | Gruppo | FS A | FS B | FS C | EXP |
 |---|---|---|---|---|
-| A (verde) | mod | drive | delay | espressione ✔ |
-| B (blu) | slot precedente (22) | slot successivo (24) | primo slot (25) | **CC 4: non mappato** |
-| C (rosso) | ir | libero (43) | libero (42) | **CC 1: non mappato** |
+| A (verde) | mod | drive | delay | espressione (CC 7) |
+| B (blu) | slot precedente (22) | slot successivo (24) | primo slot (25) | espressione (CC 4) |
+| C (rosso) | ir | libero (43) | libero (42) | espressione (CC 1) |
 
 Il **gruppo blu** e' usato per la navigazione dei preset: **CC 22 = slot
 precedente, CC 24 = slot successivo, CC 25 = primo slot**. Per questo gate, comp
@@ -177,9 +184,10 @@ gruppo rosso.
 
 Due conseguenze:
 
-- l'**espressione** (wah/volume) funziona solo nel gruppo A, perché in B e C il
-  pedale manda CC 4 e CC 1: per usarla ovunque servono tre CC di espressione
-  (modifica da fare se serve);
+- l'**espressione** funziona in tutti e tre i gruppi: il pedale manda CC 7 in A,
+  CC 4 in B, CC 1 in C, e `expression.ccs` li ascolta tutti e tre
+  (`[7, 4, 1]`). Una riga sola, non un CC per gruppo: il motore non distingue
+  da dove viene la posizione, quindi cambiare gruppo non richiede altro;
 - i gruppi B e C hanno CC liberi (43, 42) e CC gia' usati: sono i candidati per
   la navigazione dei preset, se non si vuole usare il Program Change della
   G-Board.
@@ -237,8 +245,9 @@ Le tre mappe funzionano tutte allo stesso modo:
 - slot **acceso proprio con quella scelta** + tasto → si spegne.
 
 In pratica sono gruppi di radio button con la possibilità di tornare a "nessuno".
-Ogni selezione imposta anche i parametri suggeriti del tipo (rate/feedback per le
-modulazioni), così il tasto produce subito un suono sensato.
+Ogni selezione **carica il set di parametri di quel tipo** (quello salvato nel
+preset, o i default del tipo se non c'è): il tasto produce subito un suono
+sensato e non si porta dietro i valori della variante precedente.
 
 ## 3. Dai byte rawmidi allo slot
 
@@ -275,8 +284,9 @@ rawmidi (hw:XTONE)
 
 Il wah non è più un tipo di mod: vive nel blocco **FILTER**, una seconda istanza
 di `ModSlot` (tipo `wah`) sempre presente in catena **prima del drive**. Non ha
-un interruttore: il flag `on` dei preset viene ignorato e `save_preset` lo
-riscrive sempre spento. Si accende solo dal pedale.
+un pulsante nella UI e il flag `on` dei preset viene ignorato (`save_preset` lo
+riscrive sempre spento). Si accende dal pedale, oppure da un tasto MIDI se alla
+riga `filter` è assegnato un CC/PC.
 
 Macchina a stati in `src/control/wah_autoengage.h`, isolata per poterla testare
 senza audio:
@@ -293,10 +303,12 @@ la punta diventa la zona spenta e il wah si accende appena la si lascia. È dive
 
 **Proprietà del FILTER**:
 
-1. All'avvio è sempre spento, con o senza MIDI: non esiste un comando per
-   accenderlo a mano.
+1. All'avvio è sempre spento, con o senza MIDI. In esecuzione lo comandano due
+   strade: l'auto-engage dell'espressione e, se mappata, l'azione `filter`.
 2. Il pedale (CC 7/4/1) aggiorna `filter.position` e, tramite l'auto-engage,
    accende/spegne solo lo slot filter con `chain.set_enabled(i_filter, ...)`.
+   L'ultimo evento vince: un tasto premuto mentre il pedale è fermo resta
+   efficace finché il gate non cambia stato.
 3. Il mod è un altro slot: l'auto-engage non salva e non ripristina il suo stato
    (tipo e on/off restano quelli scelti dall'utente). Il vecchio `ModArbiter` è
    stato rimosso.
@@ -337,7 +349,7 @@ Senza ALSA, quindi eseguibili anche fuori dal Pi:
 | `switch_debounce_test` | modi `any`/`edge`, rimbalzi, pressione tenuta a lungo, soli-127 |
 | `wah_autoengage_test` | soglie, isteresi, tempi, polarità invertita del gate |
 | `filter_test` | blocco FILTER come seconda istanza wah, posizione indipendente, tabella dei 4 tipi di mod |
-| `midi_config_test` | default, file completo, `-1`, doppioni, conflitto con l'espressione, `wah` rifiutato in `mod_select`, JSON rotto, CC/LED G-Board e collisioni, default/parse/validazione di `preset_pc`/`pc_effects`, routing dei PC (preset, legacy, ignorati) |
+| `midi_config_test` | default, file completo, `-1`, doppioni, conflitto con l'espressione, `filter` da CC/PC, `wah` rifiutato in `mod_select`, JSON rotto, CC/LED G-Board e collisioni, default/parse/validazione di `preset_pc`/`pc_effects`, routing dei PC (preset, legacy, ignorati) |
 | `gboard_cc_runtime.py` (sul Pi, non ctest) | inietta CC 50-57 sulla socket BLE: mod/drive/boost, LED con le note 0-7 (0-based), debounce, rilascio ignorato; i PC-effetto legacy solo se `pc_effects=true` e `preset_pc=false` |
 | `gboard_pc_runtime.py` (sul Pi, non ctest) | inietta PC sulla socket BLE: PC 0-7 -> slot 0-7 (stato, `.last_slot`, preset), PC ignorati con entrambi i flag off, priorita' preset/avviso con entrambi true, PC-effetto legacy con `pc_effects=true`, one-shot |
 | `drive_klon_test` | modello Klon (non MIDI, ma sta nello stesso slot comandato dai CC) |
@@ -356,6 +368,6 @@ cmake --build build -j1 && cd build && ctest
 | Il blocco si accende e si spegne subito | switch momentanei con `switches: any` → mettere `edge` |
 | Metà delle pressioni ignorate | switch a stato con `switches: edge` → mettere `any` |
 | Il wah non si spegne mai | manca `wah_autoengage.invert` per la convenzione "punta = spento" |
-| Il filter non si accende | il gate aspetta la prima posizione del pedale, o il pedale è sulla punta con `invert` |
-| Il filter resta spento e la UI dice off | non è un guasto: si accende solo con l'espressione, non c'è un tasto on/off |
+| Il filter non si accende | il gate aspetta la prima posizione del pedale, o il pedale è sulla punta con `invert`, o il CC assegnato a `filter` è coperto da un altro binding (il file viene rifiutato e si usa la mappa precedente) |
+| Il filter resta spento e la UI dice off | non è un guasto: senza un CC assegnato alla riga `filter` si accende solo con l'espressione |
 | `Operation not permitted` all'avvio | non è MIDI: mancano le capability realtime, vedi README |

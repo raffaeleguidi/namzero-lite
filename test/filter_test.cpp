@@ -12,6 +12,9 @@ constexpr double kFs = 48000.0;
 constexpr std::size_t kFrames = 8192;
 constexpr std::size_t kSkip = 2048;
 
+// M_PI non e' standard C++: MSVC non lo espone. Valore identico a M_PI.
+constexpr double kPi = 3.14159265358979323846;
+
 int g_fail = 0;
 
 #define CHECK(cond)                                                            \
@@ -44,7 +47,7 @@ double gain_at(float position, double f0) {
     std::vector<float> in(kFrames * 2);
     for (std::size_t i = 0; i < kFrames; ++i) {
         const float v = 0.05f * static_cast<float>(
-                                     std::sin(2.0 * M_PI * f0 * static_cast<double>(i) / kFs));
+                                     std::sin(2.0 * kPi * f0 * static_cast<double>(i) / kFs));
         in[i * 2 + 0] = v;
         in[i * 2 + 1] = v;
     }

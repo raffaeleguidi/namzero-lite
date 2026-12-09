@@ -100,6 +100,8 @@ def main():
              "trigger PC canale 9"),
             ({"triggers": {"delay": {"kind": "cc", "num": 20, "channel": 1}}}, True,
              "trigger CC"),
+            ({"triggers": {"filter": {"kind": "cc", "num": 43, "channel": 1}}}, True,
+             "trigger filter (wah)"),
             ({"triggers": {"delay": {"kind": "sysex", "num": 1, "channel": 1}}}, False,
              "trigger kind non valido"),
             ({"triggers": {"delay": {"kind": "pc", "num": 200, "channel": 1}}}, False,

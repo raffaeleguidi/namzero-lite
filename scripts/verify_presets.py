@@ -45,6 +45,7 @@ MAPPING = [
     ("cfg.mod.position", ("slots", "mod", "position"), str),
     ("cfg.mod.fx_mix", ("slots", "mod", "fx_mix"), float),
     ("cfg.mod.feedback", ("slots", "mod", "feedback"), float),
+    ("cfg.mod.level_db", ("slots", "mod", "level_db"), float),
 
     ("cfg.filter.rate_hz", ("slots", "filter", "rate_hz"), float),
     ("cfg.filter.depth", ("slots", "filter", "depth"), float),
@@ -81,6 +82,26 @@ def dig(obj, path):
     return obj
 
 
+# Valore atteso di un parametro. Il formato nuovo degli slot multi effetto
+# tiene i set in slots.<slot>.params.<variante>: il confronto e' con la
+# variante attiva (type, o mode per il delay). Se il campo e' ancora al primo
+# livello (formato storico) vale quello.
+def expected_value(preset, path):
+    value = dig(preset, path)
+    if value is not None:
+        return value
+    slot = path[1]
+    if slot not in ("mod", "drive", "delay"):
+        return None
+    block = dig(preset, ("slots", slot))
+    if not isinstance(block, dict):
+        return None
+    variant = block.get("mode" if slot == "delay" else "type")
+    if not isinstance(variant, str):
+        return None
+    return dig(block, ("params", variant, path[-1]))
+
+
 def active_amp(preset):
     amp = dig(preset, ("slots", "amp")) or {}
     return bool(amp.get("on")) and bool(amp.get("file"))
@@ -115,7 +136,7 @@ def check_preset(path, preset):
     problems = []
     checked = 0
     for dump_key, preset_path, kind in MAPPING:
-        expected = dig(preset, preset_path)
+        expected = expected_value(preset, preset_path)
         if expected is None:
             continue
         # I preset vecchi avevano mod.position numerico (posizione del pedale
