@@ -7,25 +7,26 @@ CoreMIDI/ALSA) — più il contorno: la finestra è **WebView2** invece di
 WebKitGTK/WKWebView, e l'installazione è un `.exe` per-utente invece di un
 pacchetto Debian o di un `.app`.
 
-> **Stato (onesto).** Il pacchetto, il launcher e lo script dell'installer
-> esistono e sono stati scritti; la sintassi Python è verificata, l'installer
-> **non è mai stato compilato né eseguito su Windows**. Questo documento
-> descrive come il pacchetto è fatto e come si costruisce; i punti ancora
-> aperti sono in fondo, in [Cosa non è stato provato](#cosa-non-è-stato-provato).
-> Vedi `WIN_PLAN.md` per il piano completo.
+> **Stato (onesto).** Dalla release 0.2.1 Windows è distribuito come
+> **pacchetto portabile** (`namzero-lite-<ver>-win64-portable.zip`): motore
+> nativo, UI nel browser, Python embeddable, tutto in una cartella. Quello che
+> è stato verificato — e quello che invece richiede una macchina Windows con
+> l'XTONE — è in [Cosa è stato provato](#cosa-è-stato-provato). L'installer
+> `.exe` con finestra WebView2 è scritto ma **non compilato**: servono Inno
+> Setup e PyInstaller su Windows. Vedi `WIN_PLAN.md` per il piano completo.
 
 ## Cosa c'è
 
-- **Finestra nativa** con WebView2, via `pywebview`: non si apre il browser di
-  sistema e chiudere la finestra chiude motore e web server.
+- **Pacchetto portabile autoconsistente**: motore, UI, preset, modelli e IR in
+  una cartella, con il Python embeddable che serve al web server. Nessuna
+  installazione, nessun permesso speciale, nessun servizio.
 - **Audio WASAPI** su un solo device full-duplex (XTONE e qualunque
-  interfaccia USB class-compliant), in modalità **shared** nell'MVP.
+  interfaccia USB class-compliant), in modalità **shared**.
 - **MIDI WinMM** in ingresso e in uscita (footswitch, expression, LED del
   G-Board).
-- **Config e dati nella tua profilo**, non accanto al programma: nessun
-  permesso speciale, nessun `sudo`, nessun servizio.
-- **Installazione per-utente** con disinstallatore, voce in *App e
-  funzionalità*, scorciatoia nel menu Start e (opzionale) sul desktop.
+- **UI nel browser di sistema** (nella versione portabile) oppure in una
+  **finestra nativa WebView2** (launcher `packaging/windows/`, pronto ma non
+  ancora compilato).
 
 Non c'è invece:
 
@@ -39,21 +40,32 @@ Non c'è invece:
 
 ## Installazione
 
-1. Scarica `namzero-lite-<versione>-win64.exe` e avvialo. **Non serve
-   l'amministratore**: l'installazione è per-utente e non scrive in
-   `Program Files`, non tocca `HKLM`, non installa servizi.
-2. Se Windows mostra **"Windows ha protetto il PC"** (SmartScreen) è perché
-   l'installer **non è firmato** (la firma Authenticode è fuori perimetro):
-   clicca *Ulteriori informazioni* e poi *Esegui comunque*. Il controllo che
-   SmartScreen fa è "questo file è nuovo e non ha una reputazione": non è un
-   antivirus che ha trovato qualcosa.
-3. Scegli se vuoi la scorciatoia sul desktop, poi *Installa*.
+### Pacchetto portabile (quello distribuito con 0.2.1)
 
-Il programma finisce in `%LOCALAPPDATA%\Programs\namzero-lite` e si avvia dal
-menu Start. Non c'è niente da configurare a mano: al primo avvio la finestra
-compare subito e prepara da sola config e dati.
+1. Scarica `namzero-lite-<versione>-win64-portable.zip` e **scompattalo dove
+   vuoi** (anche una chiavetta USB). Non c'è niente da installare: nessun
+   amministratore, nessuna scrittura in `%APPDATA%`, `%LOCALAPPDATA%` o nel
+   registro.
+2. Doppio clic su `namzero-lite.bat`. La prima volta Windows può mostrare
+   **"Windows ha protetto il PC"** (SmartScreen): è un eseguibile nuovo e non
+   firmato, non un antivirus che ha trovato qualcosa. *Ulteriori informazioni*
+   → *Esegui comunque*.
+3. Si apre il browser su `http://127.0.0.1:8080` (se la porta è occupata ne
+   usa un'altra: il numero esatto è nella finestra e in `namzero-lite.log`).
 
-### Requisito: WebView2
+La finestra della console è il launcher: **chiudendola si fermano motore e web
+server**. Config, preset, modelli, IR e log restano nella cartella: si copia
+altrove e riparte con quello che c'è dentro. Dettagli ed elenco del contenuto
+in [Pacchetto portabile](#pacchetto-portabile-zip-senza-installazione).
+
+### Installer per-utente (scritto, non ancora pubblicato)
+
+`packaging/windows/namzero-lite.iss` è pronto ma **non è mai stato compilato**
+(serve Inno Setup su Windows): non fa parte di questa release. Quando ci sarà,
+si installa per-utente in `%LOCALAPPDATA%\Programs\namzero-lite`, senza
+amministratore, e si avvia dal menu Start con la finestra WebView2.
+
+### Requisito: WebView2 (solo per l'installer)
 
 Windows 11 e Windows 10 aggiornati hanno già il runtime **WebView2
 Evergreen**. Se manca (Windows 10 vecchio, installazione "N" senza Edge), il
@@ -61,7 +73,51 @@ launcher mostra un messaggio con il link:
 <https://developer.microsoft.com/microsoft-edge/webview2/>. Il motore e la UI
 funzionerebbero lo stesso in un browser, ma la finestra dell'app non si apre.
 
-## Primo avvio
+## Pacchetto portabile (zip, senza installazione)
+
+C'è un secondo formato, che **si costruisce interamente da macOS/Linux** e non
+richiede una macchina Windows:
+
+```bash
+./scripts/build-win.sh          # motore Windows (se non c'e' gia')
+./scripts/build-win-zip.sh      # -> dist/namzero-lite-<ver>-win64-portable.zip
+```
+
+Il motivo per cui esiste: l'installer ha bisogno di Inno Setup (solo Windows) e
+di PyInstaller (non fa cross-compilazione), quindi non si può produrre da qui.
+Il pacchetto portabile invece sì, perché il web server è stdlib pura e Python
+embeddable è un archivio ufficiale di python.org.
+
+Contenuto e comportamento:
+
+| Voce | Note |
+|---|---|
+| `namzero-lite.exe` | il motore, già compilato |
+| `web/`, `config/`, `models/`, `irs/` | UI, preset e materiale di fabbrica |
+| `python/` | Python 3.11 embeddable (solo stdlib): serve a `web/server.py` |
+| `namzero-lite.bat` | avvio: motore + web server + browser di sistema |
+| `namzero-lite-portable.py` | il launcher (Job Object: chiudendo la console muoiono i figli) |
+
+Come si comporta:
+
+- **niente finestra WebView2**: si apre il browser di sistema su
+  `http://127.0.0.1:8080` (porta libera successiva se occupata). Il server
+  ascolta **solo su 127.0.0.1**, quindi niente prompt del firewall di Windows;
+- **tutto dentro la cartella**: config, preset, modelli, IR e `namzero-lite.log`
+  restano lì, niente `%APPDATA%` né registro. Si copia su una chiavetta e
+  riparte con quello che c'è dentro;
+- **config adattata a Windows**: `audio.device = "default"` (l'endpoint WASAPI
+  predefinito) e `midi.device = ""` (il motore prende il primo ingresso WinMM,
+  perché i nomi ALSA come `hw:V106` non esistono su Windows);
+- `./scripts/build-win-zip.sh --light` produce una variante senza modelli e IR
+  (~5 MB invece di 18 MB).
+
+Verificato da macOS: il pacchetto si costruisce, il Python embeddable parte
+sotto Wine e serve `index.html` (200, ~78 KB), il motore degrada in modalità
+offline senza traceback e il web server non va in errore quando `AF_UNIX` manca
+(Wine). **Non** verificato: avvio su Windows vero, browser, audio, MIDI.
+
+## Primo avvio (installer)
 
 Cosa succede, in ordine:
 
@@ -80,7 +136,7 @@ in **modalità offline**, lo scrive nel log e la UI lo dice. Il device si scegli
 in *Impostazioni*; l'elenco dei device disponibili arriva dal motore
 (`--list-audio-devices`), non da un comando di sistema.
 
-### Perché una giunzione e non un symlink
+### Perché una giunzione e non un symlink (installer)
 
 Il motore apre `config/presets.json`, `models/…` e `irs/…` **relativi alla
 propria working directory** (`src/main.cpp`). La cwd è
@@ -99,7 +155,7 @@ un preset salvato non comparirebbe nell'altra. Su Windows `os.symlink`
 funziona solo con "Modalità sviluppatore" attiva o da amministratore, quindi
 si usa `mklink /J` (giunzione), che non richiede privilegi.
 
-## Dove stanno i file
+## Dove stanno i file (installer)
 
 | Cosa | Percorso |
 |---|---|
@@ -161,16 +217,20 @@ perimetro e quel campo non viene usato.
   (~10 ms di periodo minimo, più il buffer). Non è la latenza di un amp
   analogico e non è ancora stata misurata con un cavo jack su Windows.
 - **BLE MIDI assente**: il Chocolate non comparirà. Non è un guasto.
-- **SmartScreen** a ogni nuova versione: l'installer non è firmato.
-- **Nessun aggiornamento automatico**: si scarica il nuovo installer e si
-  installa sopra. Config, modelli e IR restano dove sono.
+- **SmartScreen** a ogni nuova versione: né l'eseguibile portabile né
+  l'installer sono firmati.
+- **Nessun aggiornamento automatico**: si scarica il nuovo pacchetto e si
+  scompatta sopra (portatile) o si installa sopra (installer). Config,
+  modelli e IR restano dove sono.
 - **Windows Firewall**: il web server ascolta solo su `127.0.0.1`, quindi
   Windows non chiede di aprire porte. (Su Linux serve `0.0.0.0` perché la UI
   può arrivare dal Raspberry; sul desktop no.)
-- **Non c'è un `tail`**: per leggere il log,
-  `powershell -NoProfile -Command "Get-Content -Tail 60 '%LOCALAPPDATA%\namzero\state\namzero-lite-gui.log'"`.
+- **Non c'è un `tail`**: per leggere il log del pacchetto portabile,
+  `powershell -NoProfile -Command "Get-Content -Tail 60 '.\namzero-lite.log'"`
+  dalla cartella scompattata; per l'installer il log sta in
+  `%LOCALAPPDATA%\namzero\state\namzero-lite-gui.log`.
 
-## Disinstallazione
+## Disinstallazione (installer)
 
 *Impostazioni → App → App e funzionalità → namzero-lite → Disinstalla* (oppure
 la voce nel menu Start). Non serve l'amministratore.
@@ -186,50 +246,6 @@ All'inizio della disinstallazione viene chiesto *"Vuoi rimuovere anche la
 configurazione e i dati utente?"*: il default è **No**. Rispondendo No, una
 nuova installazione ritrova tutto com'era. Per rimuoverli a mano, cancella le
 due cartelle.
-
-## Pacchetto portabile (zip, senza installazione)
-
-C'è un secondo formato, che **si costruisce interamente da macOS/Linux** e non
-richiede una macchina Windows:
-
-```bash
-./scripts/build-win.sh          # motore Windows (se non c'e' gia')
-./scripts/build-win-zip.sh      # -> dist/namzero-lite-<ver>-win64-portable.zip
-```
-
-Il motivo per cui esiste: l'installer ha bisogno di Inno Setup (solo Windows) e
-di PyInstaller (non fa cross-compilazione), quindi non si può produrre da qui.
-Il pacchetto portabile invece sì, perché il web server è stdlib pura e Python
-embeddable è un archivio ufficiale di python.org.
-
-Contenuto e comportamento:
-
-| Voce | Note |
-|---|---|
-| `namzero-lite.exe` | il motore, già compilato |
-| `web/`, `config/`, `models/`, `irs/` | UI, preset e materiale di fabbrica |
-| `python/` | Python 3.11 embeddable (solo stdlib): serve a `web/server.py` |
-| `namzero-lite.bat` | avvio: motore + web server + browser di sistema |
-| `namzero-lite-portable.py` | il launcher (Job Object: chiudendo la console muoiono i figli) |
-
-Differenze dall'installer, da sapere prima di usarlo:
-
-- **niente finestra WebView2**: si apre il browser di sistema su
-  `http://127.0.0.1:8080` (porta libera successiva se occupata). Il server
-  ascolta **solo su 127.0.0.1**, quindi niente prompt del firewall di Windows;
-- **tutto dentro la cartella**: config, preset, modelli, IR e `namzero-lite.log`
-  restano lì, niente `%APPDATA%` né registro. Si copia su una chiavetta e
-  riparte con quello che c'è dentro;
-- **config adattata a Windows**: `audio.device = "default"` (l'endpoint WASAPI
-  predefinito) e `midi.device = ""` (il motore prende il primo ingresso WinMM,
-  perché i nomi ALSA come `hw:V106` non esistono su Windows);
-- `./scripts/build-win-zip.sh --light` produce una variante senza modelli e IR
-  (~5 MB invece di 18 MB).
-
-Verificato da macOS: il pacchetto si costruisce, il Python embeddable parte
-sotto Wine e serve `index.html` (200, ~78 KB), il motore degrada in modalità
-offline senza traceback e il web server non va in errore quando `AF_UNIX` manca
-(Wine). **Non** verificato: avvio su Windows vero, browser, audio, MIDI.
 
 ## Come si costruisce l'installer
 

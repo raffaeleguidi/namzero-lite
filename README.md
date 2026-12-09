@@ -9,7 +9,9 @@ Il piano di progetto completo è in [PLAN.md](PLAN.md). Dettagli su
 [bridge BLE MIDI](docs/ble.md), [G-Board](docs/g-board.md), [macOS](docs/macos.md),
 [Windows](docs/windows.md) e [tuning del sistema](docs/rt-setup.md).
 
-**Stato**: catena completa e suonabile, su Pi e su macOS. Preset a slot
+**Stato**: catena completa e suonabile, su Pi e su macOS; su Windows c'è il
+pacchetto portabile (motore nativo WASAPI + UI nel browser, vedi
+[docs/windows.md](docs/windows.md)). Preset a slot
 modificabili dalla web UI (nuovo/rinomina/elimina), MIDI in `midi.json` con
 tabella e **learn** in Impostazioni, XTONE + G-Board (CC 50-57 = effetti e LED;
 i Program Change fanno preset o effetti legacy secondo i due flag `gboard.*`) +
