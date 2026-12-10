@@ -98,6 +98,25 @@ inline socket_t accept_client(socket_t fd) {
     return cfd;
 }
 
+// Socket TCP non bloccante, per il canale di controllo su loopback.
+// Serve solo su Windows (vedi control_socket.h): AF_UNIX c'e' nel sistema ma
+// non nel Python che serve la UI.
+inline socket_t tcp_socket() {
+    if (!ensure_winsock()) return kInvalidSocket;
+    const socket_t fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == kInvalidSocket) return kInvalidSocket;
+    if (!set_nonblock(fd)) {
+        ::closesocket(fd);
+        return kInvalidSocket;
+    }
+    return fd;
+}
+
+// Su Windows SO_REUSEADDR non protegge da un TIME_WAIT: permette a un altro
+// processo di rubare la porta. Il listener usa una porta effimera nuova a ogni
+// avvio, quindi non serve a niente e non si imposta (no-op esplicito).
+inline bool set_reuse_addr(socket_t /*fd*/) { return true; }
+
 #else
 
 using socket_t = int;
@@ -156,6 +175,32 @@ inline socket_t accept_client(socket_t fd) {
 }
 
 inline int close_socket(socket_t fd) { return ::close(fd); }
+
+// Socket TCP non bloccante e cloexec (accetta() non eredita i flag: il
+// listener si crea gia' con SOCK_NONBLOCK dove il sistema lo permette).
+inline socket_t tcp_socket() {
+#if defined(__APPLE__)
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    if (!set_nonblock_cloexec(fd)) {
+        const int e = errno;
+        ::close(fd);
+        errno = e;
+        return -1;
+    }
+    return fd;
+#else
+    return ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#endif
+}
+
+// Sul listener TCP POSIX evita che un TIME_WAIT di una esecuzione precedente
+// (stessa porta, se fosse fissa) blocchi il bind. La porta e' effimera, ma il
+// riuso non costa e rende il comportamento prevedibile.
+inline bool set_reuse_addr(socket_t fd) {
+    const int on = 1;
+    return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) == 0;
+}
 
 #endif
 

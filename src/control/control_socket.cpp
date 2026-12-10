@@ -6,6 +6,7 @@
 #include <utility>
 
 #if !defined(_WIN32)
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -86,6 +87,91 @@ bool ControlSocket::listen(const std::string& path, std::string& err) {
     return true;
 }
 
+bool ControlSocket::listen_loopback(const std::string& port_file, std::string& err,
+                                   std::string& endpoint) {
+    close();
+    if (!socket_util::ensure_winsock()) {
+        err = "socket: Winsock non inizializzato";
+        return false;
+    }
+
+    fd_ = socket_util::tcp_socket();
+    if (fd_ == socket_util::kInvalidSocket) {
+        err = "socket tcp: " + socket_util::last_error_text();
+        return false;
+    }
+    // La porta e' effimera e il socket resta in ascolto finche' il motore vive:
+    // il TIME_WAIT lo paga il lato client, quindi REUSEADDR non serve a
+    // evitare collisioni fra due esecuzioni nostre (porte diverse per
+    // costruzione). Si imposta lo stesso su POSIX per uniformita' di prova.
+    socket_util::set_reuse_addr(fd_);
+
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);  // 127.0.0.1: solo locale
+    sa.sin_port = 0;                              // il sistema sceglie la porta
+
+    if (::bind(fd_, reinterpret_cast<sockaddr*>(&sa), static_cast<int>(sizeof(sa))) != 0) {
+        err = "bind 127.0.0.1: " + socket_util::last_error_text();
+        close();
+        return false;
+    }
+
+    // La porta vera si legge dopo il bind: prima era 0.
+    sockaddr_in bound{};
+#if defined(_WIN32)
+    int len = static_cast<int>(sizeof(bound));
+#else
+    socklen_t len = static_cast<socklen_t>(sizeof(bound));
+#endif
+    if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&bound), &len) != 0) {
+        err = "getsockname: " + socket_util::last_error_text();
+        close();
+        return false;
+    }
+    const unsigned port = static_cast<unsigned>(ntohs(bound.sin_port));
+
+    if (::listen(fd_, 64) != 0) {
+        err = "listen 127.0.0.1: " + socket_util::last_error_text();
+        close();
+        return false;
+    }
+
+    // Il file-porta si scrive dopo listen(): un client che lo legge trova una
+    // porta gia' in ascolto. Si scrive su un temporaneo e si rinomina, cosi' un
+    // lettore concorrente non vede mai un file a meta'.
+    const std::string tmp = port_file + ".tmp";
+    {
+        std::FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (f == nullptr) {
+            err = "file porta " + tmp + ": " + std::strerror(errno);
+            close();
+            return false;
+        }
+        std::fprintf(f, "%u\n", port);
+        const bool ok = std::fclose(f) == 0;
+        if (!ok) {
+            err = "file porta " + tmp + ": scrittura fallita";
+            ::remove(tmp.c_str());
+            close();
+            return false;
+        }
+    }
+    // Su Windows rename() non sovrascrive: si toglie prima la destinazione.
+    // Il caso reale e' il re-exec del motore, che riscrive lo stesso nome.
+    std::remove(port_file.c_str());
+    if (std::rename(tmp.c_str(), port_file.c_str()) != 0) {
+        err = "file porta " + port_file + ": " + std::strerror(errno);
+        std::remove(tmp.c_str());
+        close();
+        return false;
+    }
+    port_file_ = port_file;
+
+    endpoint = "127.0.0.1:" + std::to_string(port);
+    return true;
+}
+
 ControlSocket::Client* ControlSocket::find(int id) {
     for (auto& c : clients_) {
         if (c.id == id) return &c;
@@ -117,6 +203,13 @@ void ControlSocket::close() {
 #endif
         }
         path_.clear();
+    }
+    // Il file-porta si toglie sempre, anche se il listener era gia' chiuso: un
+    // residuo farebbe credere a un client che il motore sia in ascolto su una
+    // porta che non esiste piu'.
+    if (!port_file_.empty()) {
+        ::remove(port_file_.c_str());
+        port_file_.clear();
     }
 }
 

@@ -31,6 +31,16 @@ public:
     ControlSocket& operator=(const ControlSocket&) = delete;
 
     bool listen(const std::string& path, std::string& err);
+
+    // Alternativa TCP su 127.0.0.1 con porta effimera, per Windows: il Python
+    // ufficiale non espone AF_UNIX (CPython compila _socket con
+    // _WIN32_WINNT=Win8), quindi la web UI non puo' usare la socket Unix
+    // nemmeno su Windows 10 1803+. La porta effettiva si scrive in port_file
+    // (una riga, solo cifre) perche' il client la legga: cambia a ogni avvio e
+    // a ogni re-exec. Il file si toglie in close(), come la socket su POSIX.
+    // Implementato anche su POSIX per poterlo collaudare senza Windows.
+    bool listen_loopback(const std::string& port_file, std::string& err,
+                         std::string& endpoint);
     void close();
     bool is_open() const { return fd_ != socket_util::kInvalidSocket; }
     bool connected() const { return !clients_.empty(); }
@@ -67,6 +77,9 @@ private:
     int next_id_ = 1;
     std::uint64_t accepted_total_ = 0;
     std::string path_;
+    // Vuoto quando il canale e' AF_UNIX: dice che c'e' un file-porta da
+    // togliere alla chiusura (vedi listen_loopback).
+    std::string port_file_;
     std::vector<Client> clients_;
 };
 

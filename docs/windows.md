@@ -40,7 +40,7 @@ Non c'è invece:
 
 ## Installazione
 
-### Pacchetto portabile (quello distribuito con 0.2.1)
+### Pacchetto portabile (quello distribuito con 0.2.3)
 
 1. Scarica `namzero-lite-<versione>-win64-portable.zip` e **scompattalo dove
    vuoi** (anche una chiavetta USB). Non c'è niente da installare: nessun
@@ -167,6 +167,7 @@ si usa `mklink /J` (giunzione), che non richiede privilegi.
 | Modelli e IR tuoi | `%LOCALAPPDATA%\namzero\models`, `%LOCALAPPDATA%\namzero\irs` |
 | Log (motore + web server + launcher) | `%LOCALAPPDATA%\namzero\state\namzero-lite-gui.log` |
 | Lock del motore | `%TEMP%\namzero-lite.lock` |
+| File-porta del canale di controllo | `%TEMP%\namzero-lite-ctl-<utente>.port` (c'è solo mentre il motore gira) |
 | WebView (cookie TONE3000) | `%LOCALAPPDATA%\namzero\state\webview\` |
 
 Un solo log: motore, web server e launcher scrivono nello stesso file, quindi
@@ -210,6 +211,56 @@ Da modificare in `%APPDATA%\namzero\midi.json` (oppure dalla pagina
 *Configurazione MIDI* della UI). Attenzione: `config/midi.json` contiene anche
 `ble.socket` con un percorso POSIX (`/tmp/...`); su Windows il BLE è fuori
 perimetro e quel campo non viene usato.
+
+## Canale di controllo
+
+Il motore e la web UI parlano su un canale privato, separato dal server HTTP:
+la UI gli manda comandi JSON (`state`, `param`, `set`, `slot`, `save`, …).
+
+**Su Windows è TCP su `127.0.0.1`, non AF_UNIX.** Fino alla 0.2.2 il codice
+usava la socket Unix, e la UI rispondeva *«motore non raggiungibile (AF_UNIX
+non disponibile… serve Windows 10 1803+)»*: il messaggio era sbagliato. Windows
+10 1803+ **ha** AF_UNIX, ma il Python che serve la UI **non lo espone** — CPython
+compila il modulo `_socket` con `_WIN32_WINNT = Windows 8` (`Py_WINVER` in
+`PC/pyconfig.h`), quindi `socket.AF_UNIX` non esiste in nessuna build ufficiale
+per Windows, a nessuna versione. Aggiornare Python non cambia nulla; funzionava
+solo il motore (scritto in C++, che include `<afunix.h>` direttamente).
+
+Come funziona ora:
+
+1. il motore apre un listener TCP su `127.0.0.1` con **porta effimera** (il
+   sistema la sceglie) e la scrive in `%TEMP%\namzero-lite-ctl-<utente>.port`;
+2. la UI legge quel file a **ogni connessione** e si connette;
+3. alla chiusura il motore toglie il file, come fa con la socket su Linux.
+
+La porta cambia a ogni avvio e a ogni re-exec (cambio preset, *Applica* audio),
+quindi il file si rilegge sempre: non è un valore da mettere in cache. Il nome
+del file usa il tuo `USERNAME` con `\`, `/`, `:` e gli spazi sostituiti da `_`;
+motore e UI lo calcolano allo stesso modo, e se i due nomi non coincidono la UI
+dice «motore non in ascolto: manca il file-porta».
+
+Cosa vuol dire in pratica:
+
+- su `127.0.0.1` non arriva niente da fuori, e Windows **non** mostra il prompt
+  del firewall;
+- un altro processo della stessa macchina può connettersi a quella porta: il
+  canale è locale, non autenticato. È lo stesso livello di fiducia della socket
+  Unix con permessi (`0666`, quindi raggiungibile da qualunque utente locale) —
+  non è una regressione, ma non va scambiato per un canale sicuro;
+- il file `.port` sta in `%TEMP%`, che su Windows è per-utente.
+
+Per controllare che il motore sia in ascolto:
+
+```powershell
+Get-Content "$env:TEMP\namzero-lite-ctl-$env:USERNAME.port"
+Get-NetTCPConnection -LocalPort (Get-Content "$env:TEMP\namzero-lite-ctl-$env:USERNAME.port") -State Listen
+```
+
+Il motore stampa la stessa informazione all'avvio: `ctl: 127.0.0.1:<porta>
+(JSON per la UI)`. Se invece scrive `ctl: … la web UI NON potrà leggere lo
+stato`, il listener non è partito e il messaggio dice perché.
+
+Su Linux e macOS non è cambiato niente: resta la socket AF_UNIX in `/tmp`.
 
 ## Limiti da conoscere
 
@@ -331,14 +382,15 @@ Scritto e verificato **da macOS**, con due giri distinti.
   condiviso e del front-end Windows fuori da Windows, ramo POSIX (percorsi
   XDG, link di `config`, seeding) identico a prima, test delle API web
   (52 + 23 controlli) verdi.
+- verificato (0.2.3): il canale di controllo su Windows è **TCP su 127.0.0.1**,
+  non AF_UNIX — vedi [Canale di controllo](#canale-di-controllo) sotto.
 
 **Non verificato** (serve Windows vero): compilazione **MSVC** (il workflow
 `windows.yml` è scritto ma non è mai girato), apertura dell'XTONE via WASAPI,
 formati e latenza reali, jitter e xrun, MIDI WinMM e LED della G-Board,
-PyInstaller con pywebview/WebView2, apertura della finestra, socket di
-controllo su Windows (Wine 8 non ha AF_UNIX: si è visto solo il percorso
-d'errore), re-exec al cambio preset, **installazione e disinstallazione** su
-una macchina pulita, percorsi con spazi, SmartScreen.
+PyInstaller con pywebview/WebView2, apertura della finestra, re-exec al cambio
+preset, **installazione e disinstallazione** su una macchina pulita, percorsi
+con spazi, SmartScreen.
 
 Regola che ne discende, la stessa del piano: finché qualcuno non l'ha
 **suonata** su Windows, la fase audio non è chiusa. "Compila" e "i test

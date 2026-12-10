@@ -204,6 +204,12 @@ namzero-lite.log nella stessa cartella contiene stdout/stderr di motore e web
 server. Se non si sente nulla, il motivo e' quasi sempre il device audio: il
 motore resta in piedi anche senza audio, e la UI lo dice in alto.
 
+Se la UI dice "motore non raggiungibile" o "manca il file-porta", il motore
+non e' partito (guarda il log) oppure e' di un altro utente: il canale di
+controllo passa da un file in %TEMP%, che cambia a ogni avvio. Su Windows 10
+1803+ o 11 non serve nessun prerequisito aggiuntivo: dalla 0.2.3 il canale e'
+TCP su 127.0.0.1 e non usa piu' AF_UNIX (che il Python per Windows non espone).
+
 Contenuto
 ---------
 namzero-lite.exe          motore

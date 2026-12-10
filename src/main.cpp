@@ -2456,16 +2456,21 @@ int main(int argc, char** argv) {
         //
         // Con l'uid nel nome ogni utente ha la sua socket e i residui altrui
         // non bloccano nulla. La web UI calcola lo stesso nome (server.py).
-        // NAMZERO_CTL_SOCKET permette di fissarlo (serve ai test).
+        // NAMZERO_CTL_SOCKET permette di fissarlo (serve ai test): su Windows
+        // il nome indica il file-porta invece della socket Unix.
         std::string ctl_path;
         if (const char* env = std::getenv("NAMZERO_CTL_SOCKET");
             env != nullptr && env[0] != '\0') {
             ctl_path = env;
         } else {
 #if defined(_WIN32)
-            // AF_UNIX c'e' da Windows 10 1803, ma /tmp no: il nome resta
-            // per-utente, dentro %TEMP%. I caratteri che un path non accetta
-            // (o che confonderebbero il nome) diventano '_'.
+            // Su Windows il canale e' TCP su 127.0.0.1, non AF_UNIX: il Python
+            // che serve la web UI non espone socket.AF_UNIX (CPython compila
+            // _socket con _WIN32_WINNT=Win8, mentre i winsock dichiarano
+            // AF_UNIX solo da Windows 10 RS3), quindi la UI non poteva parlare
+            // col motore pur essendo il sistema capace. Il motore scrive la
+            // porta effimera in %TEMP% e la UI la legge da li': i due file
+            // devono avere lo stesso nome carattere per carattere.
             std::string user = "utente";
             if (const char* u = std::getenv("USERNAME"); u != nullptr && u[0] != '\0') {
                 user = u;
@@ -2473,17 +2478,33 @@ int main(int argc, char** argv) {
             for (char& c : user) {
                 if (c == '\\' || c == '/' || c == ':' || c == ' ') c = '_';
             }
-            ctl_path = win_temp_dir() + "\\namzero-lite-ctl-" + user + ".sock";
+            ctl_path = win_temp_dir() + "\\namzero-lite-ctl-" + user + ".port";
 #else
             ctl_path = "/tmp/namzero-lite-ctl." + std::to_string(::getuid()) + ".sock";
 #endif
         }
         std::string cerr_;
-        if (ctl.listen(ctl_path, cerr_)) {
-            std::printf("ctl: %s (JSON per la UI)\n", ctl_path.c_str());
+#if defined(_WIN32)
+        std::string endpoint;
+        const bool ctl_ok = ctl.listen_loopback(ctl_path, cerr_, endpoint);
+#else
+        const bool ctl_ok = ctl.listen(ctl_path, cerr_);
+        const std::string& endpoint = ctl_path;
+#endif
+        if (ctl_ok) {
+            std::printf("ctl: %s (JSON per la UI)\n", endpoint.c_str());
         } else {
-            // Non e' un errore da poco: senza questa socket la web UI mostra i
+            // Non e' un errore da poco: senza questo canale la web UI mostra i
             // controlli ma non possono funzionare. Va detto, non nascosto.
+#if defined(_WIN32)
+            std::fprintf(stderr,
+                         "ctl: %s\n"
+                         "     la web UI NON potra' leggere lo stato ne' cambiare "
+                         "preset.\n"
+                         "     controlla di potersi connettere a 127.0.0.1 e che "
+                         "%%TEMP%% sia scrivibile: %s\n",
+                         cerr_.c_str(), ctl_path.c_str());
+#else
             std::fprintf(stderr,
                          "ctl: %s\n"
                          "     la web UI NON potra' leggere lo stato ne' cambiare "
@@ -2491,6 +2512,7 @@ int main(int argc, char** argv) {
                          "     se il file esiste ed e' di un altro utente: "
                          "rm -f %s\n",
                          cerr_.c_str(), ctl_path.c_str());
+#endif
         }
     }
 

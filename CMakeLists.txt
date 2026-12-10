@@ -226,6 +226,17 @@ add_executable(midi_parser_test test/midi_parser_test.cpp)
 target_include_directories(midi_parser_test PRIVATE src)
 add_test(NAME midi_parser COMMAND midi_parser_test)
 
+# Canale di controllo su TCP loopback: e' il percorso usato su Windows, dove
+# il Python della UI non ha AF_UNIX. Il test gira anche su POSIX apposta (stesso
+# codice, quindi il ramo Windows si collauda senza Windows).
+add_executable(control_socket_test test/control_socket_test.cpp
+  src/control/control_socket.cpp)
+target_include_directories(control_socket_test PRIVATE src)
+if(WIN32)
+  target_link_libraries(control_socket_test PRIVATE ws2_32)
+endif()
+add_test(NAME control_socket COMMAND control_socket_test)
+
 # AF_UNIX e sys/un.h sono POSIX: su Windows il test non compila, e in ogni caso
 # la classe e' uno stub (il bridge BLE e' rimandato, vedi WIN_PLAN.md F7).
 if(NOT WIN32)
@@ -244,6 +255,14 @@ add_test(NAME midi_config COMMAND midi_config_test)
 # I test Python delle API usano percorsi POSIX (/tmp, PATH, nomi di file) e su
 # Windows non sono portabili: la CI li esclude con lo stesso criterio.
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  # Canale di controllo via TCP loopback: file-porta, riconnessione, errori
+  # chiari. Portabile (tempfile + socket TCP), quindi gira anche su Windows,
+  # dove e' il percorso in produzione. Inserito prima del blocco POSIX qui
+  # sotto proprio perche' non ha i vincoli di percorso degli altri.
+  add_test(NAME ctl_tcp
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ctl_tcp_test.py)
+endif()
 if(Python3_Interpreter_FOUND AND NOT WIN32)
   add_test(NAME midi_api
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/midi_api_test.py)

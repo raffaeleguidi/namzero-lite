@@ -37,7 +37,11 @@ _IS_MAC = sys.platform == "darwin"
 
 
 def _default_ctl_path():
-    """Percorso del socket di controllo, identico a quello di src/main.cpp.
+    """Percorso del canale di controllo, identico a quello di src/main.cpp.
+
+    Su POSIX e' una socket AF_UNIX. Su Windows e' un **file-porta**: il motore
+    ascolta su TCP 127.0.0.1 con porta effimera e scrive il numero in questo
+    file (vedi ControlSocket::listen_loopback).
 
     Su POSIX il nome e' per-utente perche' in /tmp c'e' lo sticky bit: un
     residuo di un'altra esecuzione di un ALTRO utente (tipico: la GUI lanciata
@@ -48,30 +52,74 @@ def _default_ctl_path():
     (main.cpp, ramo _WIN32), con gli stessi caratteri sostituiti. Il nome deve
     combaciare carattere per carattere, altrimenti la UI non trova il motore e
     sembra spento.
+
+    Perche' TCP e non AF_UNIX, che Windows 10 1803+ ha davvero: il sistema ce
+    l'ha, il Python no. CPython compila _socket con _WIN32_WINNT = Windows 8
+    (PC/pyconfig.h, Py_WINVER), quindi socket.AF_UNIX non esiste in nessuna
+    build ufficiale per Windows, a nessuna versione. Il messaggio "serve
+    Windows 10 1803+" che si leggeva prima era fuorviante: dipendeva dalla
+    build di Python, non dal sistema.
     """
     if _IS_WIN:
         import tempfile
         user = os.environ.get("USERNAME") or "utente"
-        user = "".join("_" if ch in "\\/:" or ch.isspace() else ch for ch in user)
+        # Stessa sostituzione del motore (src/main.cpp, ramo _WIN32): solo
+        # backslash, slash, due punti e spazio. Deve combaciare carattere per
+        # carattere, comprese le regole di sostituzione, o la UI cerca un file
+        # che il motore non ha scritto.
+        user = "".join("_" if ch in "\\/:" or ch == " " else ch for ch in user)
         return os.path.join(tempfile.gettempdir(),
-                            "namzero-lite-ctl-%s.sock" % user)
+                            "namzero-lite-ctl-%s.port" % user)
     return "/tmp/namzero-lite-ctl.%d.sock" % os.getuid()
 
 
 CTL = os.environ.get("NAMZERO_CTL_SOCKET") or _default_ctl_path()
 
 
-def _ctl_socket():
-    """Socket AF_UNIX verso il motore.
+def _ctl_endpoint():
+    """(family, address) del canale di controllo.
 
-    AF_UNIX non c'e' ovunque: serve Windows 10 1803+ (e Wine non lo
-    implementa). Senza, il motore gira lo stesso ma la UI non puo'
-    comandarlo: meglio un errore chiaro che un AttributeError illeggibile.
+    Su Windows si legge il file-porta a ogni connessione: il numero cambia a
+    ogni avvio e a ogni re-exec del motore (cambio preset, Applica audio), quindi
+    non si puo' leggere una volta sola all'import.
+
+    Su POSIX resta AF_UNIX. NAMZERO_CTL_PORT_FILE, impostata esplicitamente,
+    forza lo stesso percorso TCP anche qui: serve ai test, che cosi' collaudano
+    il ramo Windows senza Windows.
     """
+    port_file = os.environ.get("NAMZERO_CTL_PORT_FILE")
+    if _IS_WIN or port_file:
+        path = port_file or CTL
+        try:
+            with open(path, encoding="ascii") as f:
+                raw = f.read().strip()
+            port = int(raw)
+        except FileNotFoundError:
+            raise OSError("motore non in ascolto: manca il file-porta %s" % path)
+        except (OSError, ValueError) as exc:
+            raise OSError("file-porta %s illeggibile: %s" % (path, exc))
+        if not 0 < port < 65536:
+            raise OSError("file-porta %s: porta %r non valida" % (path, raw))
+        return socket.AF_INET, ("127.0.0.1", port)
+
     if not hasattr(socket, "AF_UNIX"):
-        raise OSError("AF_UNIX non disponibile su questo sistema: il motore "
-                      "non e' comandabile da qui (serve Windows 10 1803+)")
-    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        raise OSError("AF_UNIX non disponibile in questo Python e nessun "
+                      "NAMZERO_CTL_PORT_FILE impostato: il motore non e' "
+                      "comandabile")
+    return socket.AF_UNIX, CTL
+
+
+def _ctl_open(timeout=2.5):
+    """Socket gia' connessa al motore, con la famiglia giusta per il sistema."""
+    family, addr = _ctl_endpoint()
+    s = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        s.settimeout(timeout)
+        s.connect(addr)
+    except OSError:
+        s.close()
+        raise
+    return s
 # Config viva delle opzioni globali (slot, gate, eq, tuner, audio). L'override
 # da ambiente serve solo ai test: in produzione resta config/presets.json.
 PRESETS_CFG = (os.environ.get("NAMZERO_PRESETS_CONFIG")
@@ -113,10 +161,8 @@ _RETRYABLE = {"state", "slot", "reload", "param", "set", "file", "save",
 
 
 def _ctl_once(payload):
-    s = _ctl_socket()
-    s.settimeout(2.5)
+    s = _ctl_open()
     try:
-        s.connect(CTL)
         f = s.makefile("rwb")
         if payload is not None:
             f.write((json.dumps(payload) + "\n").encode())
@@ -1646,9 +1692,7 @@ a{color:#4fd1c5}
             while True:
                 if sock is None:
                     try:
-                        sock = _ctl_socket()
-                        sock.settimeout(2.5)
-                        sock.connect(CTL)
+                        sock = _ctl_open()
                         buf = b""
                         last_ping = 0.0
                     except OSError:
