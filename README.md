@@ -80,6 +80,11 @@ Chocolate via BLE.
   raggiungibile da una pedaliera che li manda
 - Combo preset nella web UI (lista da `GET /api/presets`), navigazione blu
   dell'XTONE su tutti gli slot; banner `[N] - file.json (modello.nam)`
+- **Viste sintetiche** per suonare: **Stomp** (un blocco per effetto, spenti
+  nello stesso colore molto desaturato, tap per accendere/spegnere; il filter
+  e' solo indicatore) e **Preset** (tutti gli slot a blocchi con numero;
+  quello in onda e' colorato, gli altri neutri; sceglierne uno porta alla
+  stomp)
 - **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea **subito dopo**
   quello attivo, copiandolo (e il motore ci si sposta sopra), l'eliminazione
   chiede conferma, chiude il buco (gli slot successivi scalano) e conserva il

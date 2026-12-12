@@ -115,6 +115,28 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   G-Board (PC 0-7 = slot 0-7) puntano a un preset diverso finché non si
   riordina da *Impostazioni → Preset*. Era il prezzo di avere la copia accanto
   all'originale invece che in fondo alla lista.
+- **Due viste sintetiche** (`stomp.html`, `preset.html`), pensate per suonare
+  piu' che per regolare:
+
+  **Stomp** mostra il preset attivo come blocchi, uno per effetto della
+  catena: `comp`, `filter`, `drive`, `mod`, `delay`, `reverb` e `boost`.
+  Acceso = il colore del pedale nella pedaliera; spento = lo stesso colore
+  molto desaturato e scurito (`nzDim()` in `web/views.js`), cosi' si riconosce
+  il pedale senza che "spento" illumini lo schermo. Toccando un blocco si
+  accende/spegne l'effetto, tranne **filter**, che e' solo indicatore (si
+  accende con l'auto-engage dell'espressione) e **boost**, che vive nel rack
+  delle opzioni generali (il blocco lo dice).
+
+  **Preset** mostra tutti gli slot come blocchi con numero e nome: quello in
+  onda e' riempito d'accento, gli altri restano neutri. Il numero e' quello dei
+  Program Change della G-Board (PC 0-7 = slot 0-7). Scegliendo un blocco si
+  cambia preset e si passa alla stomp, cosi' il flusso "scelgo il preset per
+  questa canzone -> guardo cosa e' acceso" e' due click.
+
+  Le tre viste si raggiungono fra loro: dalla pedaliera (Preset, Stomp), dalla
+  stomp (Preset, Edit) e dalla lista (Stomp, Edit). I metadati condivisi
+  (nomi e colori dei blocchi) stanno in `web/views.js`, il ponte live in
+  `web/live.js`: nessuna delle due pagine duplica `SLOTS` o il codice SSE.
 - **Salva preset**: scrive tutto lo stato live nel preset corrente.
 - **Upload**: modelli NAM in `models/`, IR in `irs/` (il file va poi associato
   allo slot nel preset: selezione da slot in arrivo).

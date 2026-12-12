@@ -293,4 +293,7 @@ if(NODE_EXECUTABLE)
   # Mostrava la rotella al click su Esporta e nessuno la toglieva.
   add_test(NAME web_spinner
            COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ui_spinner_test.js)
+  # Colori della vista stomp: spento = stessa tinta, molto desaturata.
+  add_test(NAME web_views
+           COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/views_test.js)
 endif()

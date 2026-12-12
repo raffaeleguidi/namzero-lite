@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>namzero-lite — stomp</title>
+<style>
+:root { --bg:#15171c; --card:#1e222b; --line:#2c3240; --txt:#e6e9ef; --dim:#8b93a7; --acc:#4fd1c5; --on:#f6c453; color-scheme: dark; }
+* { box-sizing:border-box; }
+html, body { max-width:100%; overflow-x:clip; }
+body { margin:0; font:14px/1.35 -apple-system,system-ui,sans-serif; background:var(--bg); color:var(--txt);
+       min-height:100vh; display:flex; flex-direction:column; }
+
+header { display:flex; align-items:center; gap:12px; padding:10px 14px; border-bottom:1px solid var(--line);
+         position:sticky; top:0; background:var(--bg); z-index:2; flex:0 0 auto; }
+#preset-nome { font-size:17px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+#preset-num { color:var(--dim); font-variant-numeric:tabular-nums; font-size:13px; flex:0 0 auto; }
+header .spacer { flex:1 1 auto; }
+header a.act, header button.act { flex:0 0 auto; }
+.act { display:inline-flex; align-items:center; justify-content:center; background:var(--card); color:var(--txt);
+       border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer;
+       text-decoration:none; font:inherit; font-size:13px; }
+.act:hover { border-color:var(--acc); color:var(--acc); }
+.act.primary { border-color:var(--acc); color:var(--acc); }
+
+#conn-banner { padding:6px 14px; font-size:12px; background:#4a3418; color:#ffd9a8;
+               border-bottom:1px solid #8a5f22; }
+#conn-banner.hidden { display:none; }
+
+/* Una griglia che si adatta: quattro blocchi per riga su desktop, due su un
+   telefono in verticale. I blocchi restano quadrati abbastanza grandi da
+   essere letti a un metro di distanza, che e' l'uso previsto (il Pi sul
+   parlante). */
+/* Le righe prendono altezza fino a ~26% dello schermo: la vista e' pensata per
+   essere letta da lontano (il Pi sul parlante), quindi blocchi grandi sono
+   meglio di una fila sottile in cima. Il tetto evita che su un monitor alto i
+   blocchi diventino torri. */
+#stomp { flex:1 1 auto; display:grid; gap:12px; padding:14px;
+         grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));
+         grid-auto-rows:minmax(104px, 26vh);
+         align-content:start; align-items:stretch; }
+
+.blocco { position:relative; border-radius:14px; border:1px solid rgba(0,0,0,.25);
+          min-height:104px; display:flex; flex-direction:column; justify-content:space-between;
+          padding:12px; cursor:pointer; user-select:none; -webkit-user-select:none;
+          color:#16181d; box-shadow:0 2px 10px rgba(0,0,0,.35);
+          transition:background-color 120ms linear, color 120ms linear, box-shadow 120ms linear; }
+.blocco .nome { font-size:15px; font-weight:700; text-transform:uppercase; letter-spacing:1.2px; }
+.blocco .stato { font-size:12px; letter-spacing:.5px; opacity:.85; }
+/* Acceso: il colore della pedaliera, testo scuro, ombra colorata. */
+.blocco.acceso { color:#16181d; }
+/* Spento: STESSO colore, desaturato e scurito da nzDim(). Il testo diventa
+   chiaro perche' il fondo e' scuro: con il testo scuro di prima sarebbe
+   illeggibile, ed e' il motivo per cui non si puo' usare solo filter: grayscale
+   sul blocco acceso. */
+.blocco.spento { color:#b9c0cf; border-color:rgba(255,255,255,.06); box-shadow:none; }
+/* Sola lettura (filter): nessun cursore a mano, nessun effetto al tocco, ma
+   resta distinguibile lo stato. */
+.blocco.solo-lettura { cursor:default; }
+.blocco.solo-lettura:active { transform:none; }
+.blocco:active { transform:translateY(1px); }
+.blocco:focus-visible { outline:2px solid var(--acc); outline-offset:3px; }
+
+/* Il boost non e' uno slot: sta nel rack delle opzioni generali. Un segno
+   discreto lo dice, cosi' non si cerca nella pedaliera. */
+.blocco .nota { font-size:10px; opacity:.7; letter-spacing:.3px; }
+
+@media (max-width: 560px) {
+  /* Su un telefono 26vh per blocco vuol dire una schermata e mezza per sei
+     pedali: qui si scende a 14vh, che resta un blocco comodo da toccare. */
+  #stomp { grid-template-columns:repeat(2, 1fr); gap:10px; padding:10px;
+           grid-auto-rows:minmax(88px, 14vh); }
+  .blocco { min-height:92px; padding:10px; }
+  .blocco .nome { font-size:14px; }
+  header { padding:8px 10px; gap:8px; }
+  #preset-nome { font-size:15px; }
+  header .act { padding:6px 9px; font-size:12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <span id="preset-num">—</span>
+  <span id="preset-nome">…</span>
+  <span class="spacer"></span>
+  <a class="act" href="preset.html" title="scegli un altro preset">Preset</a>
+  <a class="act" href="index.html" title="pedaliera completa, con le manopole">Edit</a>
+</header>
+<div id="conn-banner" class="hidden" role="status" aria-live="polite"></div>
+<main id="stomp" aria-label="effetti attivi"></main>
+
+<script src="views.js"></script>
+<script src="live.js"></script>
+<script>
+"use strict";
+
+const stomp = document.getElementById("stomp");
+const nomeEl = document.getElementById("preset-nome");
+const numEl = document.getElementById("preset-num");
+
+// Lo stato di un blocco: boost non e' uno slot e vive in `st.boost`.
+function acceso(st, id) {
+  if (id === "boost") return !!st.boost;
+  const s = st.slots && st.slots[id];
+  return !!(s && s.on);
+}
+
+// Il nome del preset nello stato e' un percorso ("config/presets/plexi.json"):
+// si mostra solo il nome del file, senza estensione.
+function nomePreset(st) {
+  const p = String((st && st.preset) || "");
+  if (!p) return "—";
+  const base = p.split("/").pop().split("\\").pop();
+  return base.replace(/\.json$/i, "");
+}
+
+// I blocchi si costruiscono una volta sola: ricrearli a ogni stato (10-20
+// volte al secondo) farebbe lampeggiare il focus e renderebbe il tocco
+// inaffidabile. Si aggiorna solo la classe.
+const blocchi = [];
+NZ_STOMP_BLOCKS.forEach((b) => {
+  const div = document.createElement("div");
+  div.className = "blocco spento";
+  div.dataset.id = b.id;
+  div.setAttribute("role", b.readonly ? "status" : "button");
+  if (!b.readonly) {
+    div.tabIndex = 0;
+    div.setAttribute("aria-pressed", "false");
+  }
+  const nome = document.createElement("span");
+  nome.className = "nome";
+  nome.textContent = b.name;
+  const stato = document.createElement("span");
+  stato.className = "stato";
+  stato.textContent = "";
+  div.append(nome, stato);
+
+  if (b.readonly) {
+    div.classList.add("solo-lettura");
+    div.title = "si accende con l'espressione (auto-engage), non da qui";
+  } else if (b.id === "boost") {
+    const nota = document.createElement("span");
+    nota.className = "nota";
+    nota.textContent = "opzioni generali";
+    div.append(nota);
+    div.title = "boost di volume a fine catena";
+  }
+
+  if (!b.readonly) {
+    const commuta = () => {
+      const st = window.nzLive.state() || {};
+      if (b.id === "boost") window.nzLive.send({ cmd: "boost", on: !acceso(st, "boost") });
+      else window.nzLive.send({ cmd: "set", slot: b.id, on: !acceso(st, b.id) });
+    };
+    div.addEventListener("click", commuta);
+    div.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); commuta(); }
+    });
+  }
+
+  stomp.append(div);
+  blocchi.push({ meta: b, el: div, statoEl: stato });
+});
+
+window.nzLive.onState((st) => {
+  numEl.textContent = "[" + (st.slot !== undefined ? st.slot : "?") + "]";
+  nomeEl.textContent = nomePreset(st);
+  blocchi.forEach(({ meta, el, statoEl }) => {
+    const on = acceso(st, meta.id);
+    el.classList.toggle("acceso", on);
+    el.classList.toggle("spento", !on);
+    el.style.backgroundColor = on ? meta.color : nzDim(meta.color);
+    statoEl.textContent = on ? "acceso" : "spento";
+    if (!meta.readonly) el.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+});
+</script>
+</body>
+</html>

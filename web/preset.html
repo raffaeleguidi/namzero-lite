@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>namzero-lite — preset</title>
+<style>
+:root { --bg:#15171c; --card:#1e222b; --line:#2c3240; --txt:#e6e9ef; --dim:#8b93a7; --acc:#4fd1c5; color-scheme: dark; }
+* { box-sizing:border-box; }
+html, body { max-width:100%; overflow-x:clip; }
+body { margin:0; font:14px/1.35 -apple-system,system-ui,sans-serif; background:var(--bg); color:var(--txt);
+       min-height:100vh; display:flex; flex-direction:column; }
+
+header { display:flex; align-items:center; gap:12px; padding:10px 14px; border-bottom:1px solid var(--line);
+         position:sticky; top:0; background:var(--bg); z-index:2; flex:0 0 auto; }
+header h1 { font-size:15px; margin:0; font-weight:600; letter-spacing:.5px; }
+header .spacer { flex:1 1 auto; }
+.act { display:inline-flex; align-items:center; justify-content:center; background:var(--card); color:var(--txt);
+       border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer;
+       text-decoration:none; font:inherit; font-size:13px; }
+.act:hover { border-color:var(--acc); color:var(--acc); }
+
+#conn-banner { padding:6px 14px; font-size:12px; background:#4a3418; color:#ffd9a8;
+               border-bottom:1px solid #8a5f22; }
+#conn-banner.hidden { display:none; }
+
+/* Blocchi con numero e nome. Il numero e' in evidenza perche' e' quello che
+   serve per i Program Change della G-Board (PC 0-7 = slot 0-7). */
+#lista { flex:1 1 auto; display:grid; gap:10px; padding:14px;
+         grid-template-columns:repeat(auto-fill, minmax(180px, 1fr));
+         align-content:start; }
+.preset { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:12px;
+          background:var(--card); border:1px solid var(--line); cursor:pointer;
+          min-height:62px; transition:border-color 120ms linear, background-color 120ms linear; }
+.preset .num { font-variant-numeric:tabular-nums; font-size:13px; font-weight:700; color:var(--dim);
+               min-width:2.2em; text-align:right; flex:0 0 auto; }
+.preset .nome { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis;
+                white-space:nowrap; min-width:0; color:var(--dim); }
+.preset:hover { border-color:#3d4657; }
+.preset:focus-visible { outline:2px solid var(--acc); outline-offset:3px; }
+/* Selezionato: colore d'accento e testo pieno. Non e' "acceso/spento" come
+   nella stomp (lì i colori sono quelli dei pedali): qui c'e' un solo preset
+   attivo, quindi serve una sola distinzione. */
+/* Selezionato: riempito d'accento, testo scuro. Un bordo colorato non
+   bastava: da lontano (o sul Pi con lo schermo inclinato) il blocco scelto
+   deve saltare all'occhio, non "essere un po' piu' chiaro" degli altri. */
+.preset.attivo { border-color:var(--acc); background:var(--acc); }
+.preset.attivo .num { color:#0e1a19; opacity:.75; }
+.preset.attivo .nome { color:#0e1a19; font-weight:700; }
+/* Un preset il cui file non esiste (o slot vuoto): si vede, ma non si sceglie. */
+.preset.mancante { opacity:.45; cursor:not-allowed; }
+.preset.mancante .nome { font-style:italic; }
+
+/* Slot liberi: si vedono perche' "quanti ne restano" e' una informazione utile
+   quando si pianifica una scaletta. */
+.preset.libero { background:transparent; border-style:dashed; cursor:default; }
+.preset.libero .nome { color:#5b6377; font-style:italic; }
+
+#vuoto { padding:22px 16px; color:var(--dim); font-size:13px; }
+#vuoto.hidden { display:none; }
+
+@media (max-width: 560px) {
+  #lista { grid-template-columns:1fr; gap:8px; padding:10px; }
+  .preset { min-height:56px; padding:10px 12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Preset</h1>
+  <span class="spacer"></span>
+  <a class="act" href="stomp.html" title="torna agli effetti">Stomp</a>
+  <a class="act" href="index.html" title="pedaliera completa, con le manopole">Edit</a>
+</header>
+<div id="conn-banner" class="hidden" role="status" aria-live="polite"></div>
+<main id="lista" aria-label="elenco dei preset"></main>
+<div id="vuoto" class="hidden">Nessun preset: `config/presets.json` non ne elenca nessuno.</div>
+
+<script src="views.js"></script>
+<script src="live.js"></script>
+<script>
+"use strict";
+
+const lista = document.getElementById("lista");
+const vuotoEl = document.getElementById("vuoto");
+
+// I preset si leggono da /api/presets (che a sua volta legge presets.json e
+// scarta gli slot vuoti), ma si mostrano TUTTI gli slot: il numero serve per i
+// Program Change, e un buco nella numerazione va visto, non nascosto.
+let elenco = [];
+let slotAttivo = null;
+let costruito = false;
+
+function costruisci() {
+  lista.textContent = "";
+  elenco.forEach((p) => {
+    const div = document.createElement("div");
+    div.className = "preset";
+    div.dataset.slot = String(p.slot);
+    if (p.libero) {
+      div.classList.add("libero");
+      div.setAttribute("role", "listitem");
+    } else {
+      div.tabIndex = 0;
+      div.setAttribute("role", "button");
+    }
+
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = String(p.slot);
+    const nome = document.createElement("span");
+    nome.className = "nome";
+    nome.textContent = p.nome;
+    div.append(num, nome);
+
+    if (!p.libero) {
+      const scegli = () => {
+        if (div.classList.contains("mancante")) return;
+        // Il server aspetta il re-exec e rimanda lo stato nuovo: si va alla
+        // stomp solo DOPO, cosi' la pagina che si apre mostra gia' il preset
+        // scelto invece di quello vecchio per un istante.
+        window.nzLive.send({ cmd: "slot", n: p.slot }).then(() => {
+          window.location.href = "stomp.html";
+        });
+      };
+      div.addEventListener("click", scegli);
+      div.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); scegli(); }
+      });
+    }
+    lista.append(div);
+  });
+  costruito = true;
+  aggiornaAttivo();
+}
+
+function aggiornaAttivo() {
+  if (!costruito) return;
+  [...lista.children].forEach((div) => {
+    const on = String(div.dataset.slot) === String(slotAttivo);
+    div.classList.toggle("attivo", on);
+    if (on) div.setAttribute("aria-current", "true");
+    else div.removeAttribute("aria-current");
+  });
+}
+
+// I preset cambiano (Nuovo/Elimina dalla pedaliera): l'elenco si rilegge
+// quando lo slot attivo non e' piu' quello che conosciamo, ma non a ogni
+// evento SSE: /api/presets legge un file, e farlo 10 volte al secondo e'
+// spreco. Si rilegge ogni volta che il NOME del preset cambia (segno che c'e'
+// stato un reload o un cambio), e comunque ogni 30 s.
+let ultimaFirma = "";
+function forseRileggi(st) {
+  const firma = String(st.slot) + "|" + String(st.preset || "");
+  if (firma !== ultimaFirma) {
+    ultimaFirma = firma;
+    carica();
+  }
+}
+
+function carica() {
+  return fetch("/api/presets", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((elencoServer) => {
+      if (!Array.isArray(elencoServer)) throw new Error("elenco non valido");
+      // Tutti gli slot da 0 al piu' alto: i buchi diventano righe "libero".
+      const perSlot = new Map();
+      elencoServer.forEach((p) => perSlot.set(p.slot, p.name));
+      const massimo = elencoServer.reduce((m, p) => Math.max(m, p.slot), -1);
+      // Un minimo di 8: la G-Board ha otto tasti, quindi la griglia delle
+      // prime otto posizioni resta stabile anche con pochi preset.
+      const n = Math.max(8, massimo + 1);
+      const nuovo = [];
+      for (let i = 0; i < n; i++) {
+        if (perSlot.has(i)) nuovo.push({ slot: i, nome: perSlot.get(i), libero: false });
+        else nuovo.push({ slot: i, nome: "libero", libero: true });
+      }
+      elenco = nuovo;
+      costruisci();
+      vuotoEl.classList.toggle("hidden", elencoServer.length > 0);
+    })
+    .catch(() => {
+      // Elenco non leggibile: si dice, non si mostra una pagina vuota muta.
+      vuotoEl.textContent = "Elenco dei preset non disponibile: motore o web server non raggiungibili.";
+      vuotoEl.classList.remove("hidden");
+    });
+}
+
+window.nzLive.onState((st) => {
+  slotAttivo = st.slot;
+  aggiornaAttivo();
+  forseRileggi(st);
+});
+
+carica();
+setInterval(carica, 30000);
+</script>
+</body>
+</html>

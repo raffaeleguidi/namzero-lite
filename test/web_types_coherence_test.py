@@ -71,6 +71,38 @@ def chiavi_select_server(testo):
     return re.findall(r'"([^"]*)"', m.group(1))
 
 
+def blocchi_vista(testo):
+    """Voci di `NZ_STOMP_BLOCKS` in web/views.js: [(id, nome, colore)].
+
+    La vista stomp ha la sua tabella perche' l'ordine e' quello della catena
+    (con il boost in fondo), non quello dei pedali. Ma colori e nomi devono
+    essere quelli della pedaliera: se cambia un colore in index.html senza
+    toccare views.js, la stomp mostra un pedale di un altro colore.
+    """
+    m = re.search(r"NZ_STOMP_BLOCKS\s*=\s*\[(.*?)\]\s*;", testo, re.S)
+    if not m:
+        return None
+    voci = []
+    for riga in re.finditer(
+            r'\{\s*id:\s*"([^"]+)"\s*,\s*name:\s*"([^"]+)"\s*,\s*color:\s*"([^"]+)"',
+            m.group(1)):
+        voci.append((riga.group(1), riga.group(2), riga.group(3)))
+    return voci
+
+
+def slots_pedaliera(testo):
+    """{id: (nome, colore)} dagli oggetti di SLOTS in index.html."""
+    m = re.search(r"const SLOTS\s*=\s*\[(.*?)\n\];", testo, re.S)
+    if not m:
+        return None
+    out = {}
+    for riga in re.finditer(
+            r'\{id:\s*"([^"]+)"\s*,\s*name:\s*"([^"]+)"\s*,\s*color:\s*"([^"]+)"',
+            m.group(1)):
+        out[riga.group(1)] = (riga.group(2), riga.group(3))
+    return out
+
+
 def righe_settings(testo):
     m = re.search(r"const MIDI_SELECT_ROWS = \[(.*?)\];", testo, re.S)
     if not m:
@@ -120,6 +152,33 @@ def main():
             mancanti = [k for k in attese if k not in settings_keys]
             check("settings.html ha una riga per ogni %s.*" % slot_id,
                   not mancanti, "mancano: %s" % mancanti)
+
+    # ── vista stomp contro pedaliera: stessi nomi e stessi colori ─────────
+    print("\nvista stomp vs pedaliera")
+    views = leggi("web/views.js")
+    blocchi = blocchi_vista(views)
+    pedaliera = slots_pedaliera(index)
+    check("ho trovato NZ_STOMP_BLOCKS in views.js", blocchi is not None, blocchi)
+    check("ho trovato gli slot in index.html", pedaliera is not None)
+
+    if blocchi is not None and pedaliera is not None:
+        for bid, nome, colore in blocchi:
+            if bid == "boost":
+                continue  # il boost non e' uno slot: colore suo, non in SLOTS
+            atteso = pedaliera.get(bid)
+            check("stomp.%s esiste nella pedaliera" % bid, atteso is not None, atteso)
+            if atteso is None:
+                continue
+            check("stomp.%s: stesso nome" % bid, atteso[0] == nome,
+                  "stomp=%s pedaliera=%s" % (nome, atteso[0]))
+            check("stomp.%s: stesso colore" % bid,
+                  atteso[1].lower() == colore.lower(),
+                  "stomp=%s pedaliera=%s" % (colore, atteso[1]))
+        # Il filter deve restare in sola lettura: si accende con l'auto-engage.
+        riga_filter = re.search(r'\{\s*id:\s*"filter".*?\}', views, re.S)
+        check("stomp.filter e' di sola lettura",
+              riga_filter is not None and "readonly: true" in riga_filter.group(0),
+              riga_filter.group(0)[:120] if riga_filter else None)
 
     # Un tipo che il motore rimuove ma la UI continua a mostrare e' lo stesso
     # guasto al contrario: il menu propone qualcosa che il motore rifiuta.
