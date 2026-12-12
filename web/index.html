@@ -1307,8 +1307,10 @@ presetNewBtn.onclick = () => {
       }
       loadPresets();
       presetNewBtn.title = "Nuovo preset";
-      // Ci si sposta sul nuovo preset: e' quello che l'utente vuole sentire.
-      send({cmd:"slot", n:j.slot});
+      // E' il server a portare il motore sul preset nuovo (e' lui che sa
+      // dove e' finito dopo l'inserimento). Un altro `slot` da qui sarebbe
+      // un terzo re-exec: qui si aspetta lo stato, che arriva via SSE.
+      if (!j.moved) presetOpMsg(presetNewBtn, "Creato", false);
     })
     .catch(() => presetOpMsg(presetNewBtn, "Errore", true));
 };

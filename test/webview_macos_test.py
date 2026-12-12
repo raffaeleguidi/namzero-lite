@@ -122,9 +122,13 @@ def main():
     env["NAMZERO_WEB_BIND"] = "127.0.0.1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
+    # cwd = radice di prova: il motore apre config/presets.json RELATIVO alla
+    # cwd, e deve vedere la stessa lista del web server (NAMZERO_ROOT). Con
+    # cwd = REPO il motore lavorava sulla config del repo mentre il server
+    # modificava la copia temporanea: due mondi, e i test passavano per caso.
     motore = subprocess.Popen(
         [ENGINE, "-p", os.path.join(radice, "config", "presets", "plexi.json")],
-        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=REPO)
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=radice)
     web = None
     try:
         for _ in range(80):
@@ -191,6 +195,22 @@ def main():
                 if ev is not None:
                     app.sendEvent_(ev)
 
+        def attendi(condizione, timeout=15.0, passo=0.25):
+            """Poll finche' `condizione()` e' vera: il motore fa due re-exec."""
+            fine = time.time() + timeout
+            while time.time() < fine:
+                if condizione():
+                    return True
+                pompa(passo)
+            return False
+
+        def conta_opzioni():
+            v = js("document.querySelectorAll('#presetselect option').length")
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return -1
+
         def js(codice, attesa=4.0):
             esito = {}
             vista.evaluateJavaScript_completionHandler_(
@@ -208,16 +228,31 @@ def main():
               opzioni)
 
         print("\nNuovo")
+        # Cosa e' selezionato prima: il nuovo deve finire subito dopo QUESTO.
+        prima = js("(()=>{const o=[...document.querySelectorAll('#presetselect option')];"
+                   "const sel=Number(document.getElementById('presetselect').value);"
+                   "return {slot:sel, nome:o[sel]?o[sel].textContent:'-'};})()")
+        quante_prima = conta_opzioni()
         js("document.getElementById('presetNew').click(); 'ok'")
-        pompa(3.0)
         check("il prompt arriva al delegato", "prompt" in delegati.chieste,
               delegati.chieste)
-        nuove = js("document.querySelectorAll('#presetselect option').length")
-        check("il preset viene creato", nuove and int(nuove) == int(opzioni) + 1,
-              "%s -> %s" % (opzioni, nuove))
-        ultimo = js("(()=>{const o=document.querySelectorAll('#presetselect option');"
-                    "return o.length?o[o.length-1].textContent:'-';})()")
-        check("con il nome scelto", ultimo == delegati.prompt_value, ultimo)
+        # Il motore fa due re-exec (reload + spostamento sul nuovo preset), e la
+        # lista si aggiorna quando il processo nuovo risponde.
+        check("la lista cresce di uno", attendi(lambda: conta_opzioni() == quante_prima + 1),
+              "%s -> %s" % (quante_prima, conta_opzioni()))
+        # Il motore deve essere finito sul nuovo slot (SSE → combo).
+        attendi(lambda: js("Number(document.getElementById('presetselect').value)")
+                == prima["slot"] + 1)
+        dopo = js("(()=>{const o=[...document.querySelectorAll('#presetselect option')];"
+                  "const sel=Number(document.getElementById('presetselect').value);"
+                  "return {selezionato:sel, nome:o[sel]?o[sel].textContent:'-',"
+                  " precedente:o[sel-1]?o[sel-1].textContent:'-'};})()")
+        check("il nuovo preset sta subito dopo quello duplicato",
+              dopo and dopo.get("selezionato") == prima["slot"] + 1
+              and dopo.get("nome") == delegati.prompt_value, dopo)
+        check("l'originale duplicato resta subito prima della copia",
+              dopo and dopo.get("precedente") == prima.get("nome"),
+              {"prima": prima, "dopo": dopo})
 
         print("\nEsporta")
         # Tre click di fila: con la cache HTTP attiva il secondo poteva essere
@@ -279,13 +314,13 @@ def main():
               contenuto.get("audio"))
 
         print("\nElimina")
+        quante = conta_opzioni()
         js("document.getElementById('presetDelete').click(); 'ok'")
-        pompa(3.0)
-        check("il confirm arriva al delegato", "confirm" in delegati.chieste,
+        check("il confirm arriva al delegato",
+              attendi(lambda: "confirm" in delegati.chieste),
               delegati.chieste)
-        dopo = js("document.querySelectorAll('#presetselect option').length")
-        check("lo slot viene tolto", dopo and int(dopo) == int(nuove) - 1,
-              "%s -> %s" % (nuove, dopo))
+        check("lo slot viene tolto", attendi(lambda: conta_opzioni() == quante - 1),
+              "%s -> %s" % (quante, conta_opzioni()))
     finally:
         for p in (web, motore):
             if p is not None:

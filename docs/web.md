@@ -103,6 +103,18 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   aggiorna anche cambiando preset da tastiera o dal pedale. Non c'è più
   l'input per rinominare: la rinomina resta disponibile solo via comando
   `rename` sul socket.
+- **Nuovo / Elimina / Esporta / Importa**: `Nuovo` copia il preset attivo e lo
+  inserisce **subito dopo di lui** (`{"cmd":"presets/create"...}` con `from` =
+  slot di partenza); il motore ci si sposta sopra. `Elimina` chiude il buco e
+  lascia il file come `.bak`. `Esporta` scarica il `.json` del preset
+  selezionato, `Importa` lo sovrascrive con il file scelto. Entrambi gli
+  endpoint restituiscono `slot` aggiornato, quindi la combo si riallinea senza
+  che la pagina debba indovinare l'indice.
+
+  Creare in mezzo **sposta gli slot successivi**: i Program Change della
+  G-Board (PC 0-7 = slot 0-7) puntano a un preset diverso finché non si
+  riordina da *Impostazioni → Preset*. Era il prezzo di avere la copia accanto
+  all'originale invece che in fondo alla lista.
 - **Salva preset**: scrive tutto lo stato live nel preset corrente.
 - **Upload**: modelli NAM in `models/`, IR in `irs/` (il file va poi associato
   allo slot nel preset: selezione da slot in arrivo).

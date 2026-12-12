@@ -80,9 +80,12 @@ Chocolate via BLE.
   raggiungibile da una pedaliera che li manda
 - Combo preset nella web UI (lista da `GET /api/presets`), navigazione blu
   dell'XTONE su tutti gli slot; banner `[N] - file.json (modello.nam)`
-- **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea in fondo copiando
-  il preset attivo, l'eliminazione chiede conferma, chiude il buco (gli slot
-  successivi scalano) e conserva il file come `.bak`
+- **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea **subito dopo**
+  quello attivo, copiandolo (e il motore ci si sposta sopra), l'eliminazione
+  chiede conferma, chiude il buco (gli slot successivi scalano) e conserva il
+  file come `.bak`. Attenzione: creare in mezzo sposta gli slot successivi,
+  quindi i Program Change della G-Board (PC 0-7 = slot 0-7) puntano a un
+  preset diverso finché non si riordina da *Impostazioni → Preset*
 - **Esporta / Importa** il preset selezionato: trasferimento manuale fra due
   macchine. L'import sovrascrive il preset corrente, con backup
 - **Tab Preset** in Impostazioni: elenco completo con Su/Giù/Rinomina/Cancella,

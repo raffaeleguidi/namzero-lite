@@ -578,7 +578,68 @@ def _active_slot():
         return None
 
 
-def _follow_active(old_entry, new_slots):
+def _state_or_empty():
+    try:
+        return ctl(None) or {}
+    except Exception:
+        return {}
+
+
+def _boot_id(state=None):
+    """Identificativo del processo motore (cambia a ogni re-exec)."""
+    st = _state_or_empty() if state is None else state
+    return (st.get("audio") or {}).get("boot_id")
+
+
+def _wait_new_process(prev_boot, timeout=8.0):
+    """Aspetta che risponda un processo DIVERSO da quello di prima.
+
+    Il reload fa re-exec: per ~300 ms il vecchio motore e' ancora in piedi e
+    accetta comandi. Una richiesta mandata in quella finestra viene eseguita
+    dal processo vecchio, che ha in memoria la lista degli slot PRIMA della
+    modifica (il re-exec costruisce `-p` da quella lista). Il risultato e' un
+    motore che suona il file sbagliato pur riportando l'indice giusto.
+    """
+    fine = time.time() + timeout
+    while time.time() < fine:
+        st = _state_or_empty()
+        b = _boot_id(st)
+        if b is not None and b != prev_boot:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _goto_slot(index, expected_entry=None, tentativi=3):
+    """Porta il motore su `index` e verifica il FILE che sta suonando.
+
+    `expected_entry` e' la voce della lista (es. "presets/x.json"): si
+    controlla il nome del file nello stato, non solo l'indice, perche' un
+    indice giusto con il file sbagliato e' esattamente il guasto che si vuole
+    escludere. Si ritenta: se il primo comando e' arrivato al processo
+    vecchio, il secondo arriva a quello nuovo.
+    """
+    atteso = os.path.basename(expected_entry) if expected_entry else None
+    for _ in range(max(1, tentativi)):
+        try:
+            ctl({"cmd": "slot", "n": index})
+        except Exception:
+            return False
+        if atteso is None:
+            return True
+        # Il re-exec dura ~300 ms: si aspetta che il nuovo processo risponda
+        # e si guarda che file ha in mano.
+        fine = time.time() + 3.0
+        while time.time() < fine:
+            st = _state_or_empty()
+            suonato = os.path.basename(str(st.get("preset") or ""))
+            if st.get("slot") == index and suonato == atteso:
+                return True
+            time.sleep(0.05)
+    return False
+
+
+def _follow_active(old_entry, new_slots, prev_boot=None):
     """Rimette il motore sul preset che stava suonando dopo un riordino.
 
     Il motore tiene l'indice, non il file: dopo uno spostamento o una
@@ -601,10 +662,9 @@ def _follow_active(old_entry, new_slots):
         if a is None:
             return
         idx = max(0, min(a, len(new_slots) - 1))
-    try:
-        ctl({"cmd": "slot", "n": idx})
-    except Exception:
-        pass
+    if prev_boot is not None:
+        _wait_new_process(prev_boot)
+    _goto_slot(idx, new_slots[idx] if 0 <= idx < len(new_slots) else None)
 
 
 def _reload_engine():
@@ -2147,24 +2207,40 @@ a{color:#4fd1c5}
                 self._json({"ok": True, "networks": clean, "ap": ap})
                 return
             if self.path.split("?", 1)[0] == "/api/presets/create":
-                # Crea un preset nuovo in fondo alla lista. Il contenuto parte
-                # dal preset attivo (se c'e'), cosi' il nuovo suona subito come
-                # quello che si sta ascoltando invece di essere vuoto.
+                # Crea un preset copiando quello attivo e lo mette SUBITO DOPO
+                # di lui, non in fondo: la copia nasce accanto all'originale,
+                # dove la si sta guardando, invece che a 20 slot di distanza.
+                # Conseguenza da conoscere: gli slot successivi scalano di uno,
+                # quindi i Program Change della G-Board (PC 0-7 = slot 0-7)
+                # puntano a un preset diverso finche' non si riordina.
                 try:
                     data = json.loads(body or b"{}")
                 except ValueError:
                     data = {}
                 base = _preset_slug(data.get("name") or "") or "preset"
                 name = _unique_name(base)
-                src = None
-                active = data.get("from")
                 slots_now = _read_slots()
-                if isinstance(active, int) and 0 <= active < len(slots_now):
-                    entry = slots_now[active]
-                    if entry:
-                        cand = os.path.join(ROOT, "config", entry)
-                        if os.path.isfile(cand):
-                            src = cand
+
+                # Quale preset si duplica: quello indicato dalla UI (`from`),
+                # altrimenti quello che il motore sta suonando. Se nessuno dei
+                # due e' valido si accoda: senza sorgente non c'e' un "dopo".
+                active = data.get("from")
+                if not (isinstance(active, int) and 0 <= active < len(slots_now)):
+                    live = _active_slot()
+                    active = live if (isinstance(live, int)
+                                      and 0 <= live < len(slots_now)) else None
+
+                src = None
+                if active is not None and slots_now[active]:
+                    cand = os.path.join(ROOT, "config", slots_now[active])
+                    if os.path.isfile(cand):
+                        src = cand
+                    else:
+                        # Il file citato non c'e': si crea lo stesso, ma senza
+                        # copiare niente. Meglio dirlo che duplicare il vuoto
+                        # facendo finta di aver copiato.
+                        src = None
+
                 try:
                     os.makedirs(PRESET_DIR, exist_ok=True)
                     if src:
@@ -2176,12 +2252,29 @@ a{color:#4fd1c5}
                 except OSError as exc:
                     self._json({"error": "creazione non riuscita: %s" % exc}, 500)
                     return
-                slots = _read_slots()
-                slots.append("presets/%s.json" % name)
+
+                entry = "presets/%s.json" % name
+                slots = list(slots_now)
+                if active is None:
+                    slots.append(entry)
+                    new_index = len(slots) - 1
+                else:
+                    new_index = active + 1
+                    slots.insert(new_index, entry)
                 _write_slots(slots)
+                boot_prima = _boot_id()
                 ok, warn = _reload_engine()
-                self._json({"ok": True, "name": name, "slot": len(slots) - 1,
-                            "reloaded": ok, **({"warning": warn} if warn else {})})
+                # Il reload ri-esegue sull'indice corrente, che dopo
+                # l'inserimento puo' puntare a un altro preset. Si aspetta il
+                # processo nuovo (ha la lista aggiornata) e solo allora lo si
+                # sposta sul preset appena creato, verificando il file.
+                moved = False
+                if ok:
+                    _wait_new_process(boot_prima)
+                    moved = _goto_slot(new_index, entry)
+                self._json({"ok": True, "name": name, "slot": new_index,
+                            "after": active, "moved": moved, "reloaded": ok,
+                            **({"warning": warn} if warn else {})})
                 return
             if self.path.split("?", 1)[0] == "/api/presets/delete":
                 # Cancella lo slot indicato e chiude il buco: gli slot
@@ -2215,10 +2308,11 @@ a{color:#4fd1c5}
                             self._json({"error": "cancellazione non riuscita: %s" % exc}, 500)
                             return
                 _write_slots(slots)
+                boot_prima = _boot_id()
                 ok, warn = _reload_engine()
                 # Il reload ri-esegue sull'indice vecchio: ora si riallinea al
                 # preset che l'utente stava ascoltando (o al primo valido).
-                _follow_active(active_entry, slots)
+                _follow_active(active_entry, slots, boot_prima)
                 self._json({"ok": True, "deleted": os.path.basename(entry) if entry else "",
                             "backup": os.path.basename(moved) if moved else "",
                             "remaining": len(slots), "reloaded": ok,
@@ -2245,8 +2339,9 @@ a{color:#4fd1c5}
                                                  and 0 <= active < n) else ""
                 slots.insert(dst, slots.pop(src))
                 _write_slots(slots)
+                boot_prima = _boot_id()
                 ok, warn = _reload_engine()
-                _follow_active(active_entry, slots)
+                _follow_active(active_entry, slots, boot_prima)
                 self._json({"ok": True, "from": src, "to": dst,
                             "reloaded": ok, **({"warning": warn} if warn else {})})
                 return
