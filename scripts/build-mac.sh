@@ -71,6 +71,7 @@ install -m 0755 "$BUILD/namzero-lite" "$APPDIR/namzero-lite"
 cp -R web "$APPDIR/web"
 install -m 0644 packaging/launcher/namzero-lite-gui.py "$APPDIR/namzero-lite-gui.py"
 install -m 0644 packaging/macos/namzero-lite-mac.py "$APPDIR/namzero-lite-mac.py"
+install -m 0644 packaging/macos/namzero-lite-wkdelegate.py "$APPDIR/namzero-lite-wkdelegate.py"
 
 # Icona del bundle: si genera da assets/ con scripts/make-icons.py (l'ICNS e'
 # gia' nel repo, la build non ha bisogno di Pillow ne' di iconutil).
@@ -137,7 +138,8 @@ chmod 0755 "$CONTENTS/MacOS/namzero-lite"
 # script di creazione del venv, dentro il bundle (usato dal primo avvio)
 install -m 0755 scripts/macos-venv.sh "$APPDIR/namzero-lite-venv.sh"
 
-for f in "$APPDIR/namzero-lite-mac.py" "$APPDIR/namzero-lite-gui.py" "$APPDIR/web/server.py"; do
+for f in "$APPDIR/namzero-lite-mac.py" "$APPDIR/namzero-lite-gui.py" \
+         "$APPDIR/namzero-lite-wkdelegate.py" "$APPDIR/web/server.py"; do
   [ -f "$f" ] || { echo "manca $f nel bundle" >&2; exit 1; }
 done
 

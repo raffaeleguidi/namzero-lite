@@ -22,6 +22,15 @@ codice e gli stessi file.
 - **MIDI** via CoreMIDI: footswitch, expression, LED del G-Board
 - Preset, modelli `.nam` e IR `.wav` nella home dell'utente, come su Linux
 - Nessun `sudo`, nessun servizio di sistema: un `.app` e una cartella dati
+- **Dialoghi e file nella finestra**: i `confirm()`/`prompt()` delle pagine e i
+  pulsanti *Nuovo*, *Elimina*, *Importa* ed *Esporta* passano da un
+  `WKUIDelegate` (`packaging/macos/namzero-lite-wkdelegate.py`). Senza, WebKit
+  risponde "annulla" da sola: i pulsanti si premono e non succede niente, senza
+  nessun errore. Gli **export finiscono in `~/Downloads`** (nome numerato se il
+  file esiste già), l'import apre il pannello di scelta file.
+  La prova che tiene onesta questa parte è `test/webview_macos_test.py`: carica
+  la pagina dentro una WKWebView vera e preme i pulsanti (serve macOS + PyObjC,
+  quindi non sta in `ctest`).
 
 Non c'è invece: il pannello WiFi (su un Mac non c'è un access point), il
 servizio systemd, il pacchetto debconf. Il tab WiFi si nasconde da solo perché

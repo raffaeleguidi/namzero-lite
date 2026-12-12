@@ -262,6 +262,10 @@ if(Python3_Interpreter_FOUND)
   # sotto proprio perche' non ha i vincoli di percorso degli altri.
   add_test(NAME ctl_tcp
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ctl_tcp_test.py)
+  # Le liste dei tipi (mod/drive/delay) vivono in tre posti: motore, menu
+  # della UI e validazione del server. Il test li confronta leggendo i file.
+  add_test(NAME web_types
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/web_types_coherence_test.py)
 endif()
 if(Python3_Interpreter_FOUND AND NOT WIN32)
   add_test(NAME midi_api

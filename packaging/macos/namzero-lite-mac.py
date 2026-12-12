@@ -57,6 +57,17 @@ from AppKit import (  # noqa: E402
 from Foundation import NSObject, NSURL, NSURLRequest  # noqa: E402
 from WebKit import WKWebView, WKWebViewConfiguration  # noqa: E402
 
+# Delegate della WKWebView (dialoghi, pannello file, download): modulo a parte
+# perche' si prova da solo. Senza, alert/confirm/prompt tornano "annulla" e i
+# pulsanti che li usano sembrano rotti - in silenzio, che e' il peggio.
+_wk_spec = importlib.util.spec_from_file_location(
+    "namzero_wkdelegate", os.path.join(_HERE, "namzero-lite-wkdelegate.py"))
+if _wk_spec is None or _wk_spec.loader is None:  # pragma: no cover - bundle rotto
+    sys.stderr.write("namzero-lite: manca namzero-lite-wkdelegate.py nel bundle\n")
+    raise SystemExit(1)
+wkdelegate = importlib.util.module_from_spec(_wk_spec)
+_wk_spec.loader.exec_module(wkdelegate)
+
 
 class AppDelegate(NSObject):
     """Chiusura finestra e Cmd+Q devono passare dalla pulizia dei figli."""
@@ -113,6 +124,14 @@ class MacLauncher(gui.Launcher):
         self._delegate = AppDelegate.alloc().init()
         self._delegate.launcher = self
         window.setDelegate_(self._delegate)
+        # I delegate della vista vanno TENUTI VIVI: WKWebView.UIDelegate e'
+        # una proprieta' weak, e senza un riferimento il delegato muore alla
+        # prima garbage collection. Il sintomo sarebbe di nuovo "confirm non
+        # fa niente", senza nessun errore da nessuna parte.
+        self._webview_delegates = wkdelegate.install(
+            view,
+            download_dir=os.path.expanduser("~/Downloads"),
+            on_download_done=self._on_download_done)
         window.center()
         window.makeKeyAndOrderFront_(None)
         if os.environ.get("NAMZERO_DEBUG_WINDOW"):
@@ -124,6 +143,15 @@ class MacLauncher(gui.Launcher):
 
     def _load_html(self, html: str) -> None:
         self.view.loadHTMLString_baseURL_(html, NSURL.URLWithString_("about:blank"))
+
+    def _on_download_done(self, name: str) -> None:
+        """Un file esportato e' stato salvato: lascia traccia nel log.
+
+        La UI non ha un posto dove dire "salvato" che sopravviva al prossimo
+        snapshot SSE (statustext viene riscritta), quindi il messaggio va nel
+        log: chi cerca il file esportato lo trova la'.
+        """
+        self._note("download completato: %s" % name)
 
     def _load_url(self, url: str) -> None:
         self.view.loadRequest_(
