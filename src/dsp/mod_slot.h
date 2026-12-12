@@ -9,18 +9,19 @@
 
 namespace namzero {
 
-// Slot modulazione, con cinque tipi:
+// Slot modulazione, con sei tipi:
 //   tremolo  — LFO sinusoidale sul gain
 //   wah      — filtro a stato variabile (TPT) comandato dal pedale
 //   univibe  — 4 celle di sfasamento con lampada: fase e ampiezza modulate
 //   flanger  — delay corto modulato con retroazione (comb filter)
 //   phaser   — 4 celle di sfasamento con retroazione
+//   chorus   — due ritardi corti in antifase, come il CE-2 (nessuna retroazione)
 //
 // La modulazione sta prima dell'amplificatore, come un pedale vero: filtrare
 // dopo il modello darebbe un suono diverso e meno credibile.
 class ModSlot final : public Slot {
 public:
-    enum class Type { kTremolo, kWah, kUnivibe, kFlanger, kPhaser };
+    enum class Type { kTremolo, kWah, kUnivibe, kFlanger, kPhaser, kChorus };
 
     void set_type(Type t) { type_.store(t, std::memory_order_relaxed); }
     Type type() const { return type_.load(std::memory_order_relaxed); }
@@ -74,6 +75,7 @@ public:
         for (auto& ap : ap_r_) ap = AllPass{};
         fb_l_ = fb_r_ = 0.0f;
         hpf_lp_l_ = hpf_lp_r_ = 0.0f;
+        chorus_lp_l_ = chorus_lp_r_ = 0.0f;
         dl_l_.fill(0.0f);
         dl_r_.fill(0.0f);
         write_ = 0;
@@ -149,6 +151,7 @@ private:
             case Type::kUnivibe: process_phaser(interleaved, frames, true); break;
             case Type::kPhaser: process_phaser(interleaved, frames, false); break;
             case Type::kFlanger: process_flanger(interleaved, frames); break;
+            case Type::kChorus: process_chorus(interleaved, frames); break;
             default: process_tremolo(interleaved, frames); break;
         }
     }
@@ -361,6 +364,76 @@ private:
         }
     }
 
+    // ---------------------------------------------------------------- chorus
+    // Ispirato al BOSS CE-2: due linee di ritardo modulate in OPPOSIZIONE di
+    // fase (una allunga mentre l'altra accorcia), mix fisso 50/50, nessuna
+    // retroazione. Pre-delay centrale 6 ms, corsa +/-3.5 ms a depth 1: sotto i
+    // 2 ms si sente flanger, sopra i 12 slapback, e questa corsa sta in mezzo
+    // come il pedale vero.
+    //
+    // L'antifase e' quella che da' l'ampiezza: con l'ingresso identico su L e R
+    // (il caso normale, la chitarra e' mono) le due copie si muovono in sensi
+    // opposti e il segnale si apre, invece di restare al centro. Nel caso mono
+    // somma a valle (mod in pre_amp, modello mono) il wet delle due linee forma
+    // un comb: e' il chorus, non un difetto.
+    //
+    // `feedback` non si usa: il CE-2 non ne ha. Alzarlo non cambia niente, come
+    // fx_mix/feedback sul tremolo.
+    void process_chorus(float* interleaved, std::size_t frames) {
+        const float rate = rate_.load(std::memory_order_relaxed);
+        const float depth = depth_.load(std::memory_order_relaxed);
+        const float mix = fx_mix_.load(std::memory_order_relaxed);
+        const float inc = rate / fs_;
+
+        const float base = 0.0060f * fs_;                // 6 ms
+        const float sweep = 0.0035f * fs_ * depth;       // fino a +/-3.5 ms
+
+        // Il BBD e' un passa-basso: senza, il wet resta troppo brillante e il
+        // chorus suona "digitale". 6 kHz e' il taglio del CE-2 a orecchio.
+        const float lp_coef = 1.0f - std::exp(-2.0f * 3.14159265f * 6000.0f / fs_);
+        // Passa-alto sul wet: le code del chorus sulle basse fanno fango.
+        const float hp_coef = 1.0f - std::exp(-2.0f * 3.14159265f * 200.0f / fs_);
+
+        for (std::size_t i = 0; i < frames; ++i) {
+            const float swing = (lfo_value(phase_) - 0.5f) * 2.0f;  // -1..1
+            const float d_l = base + sweep * swing;
+            const float d_r = base - sweep * swing;                 // antifase
+
+            float pos_l = static_cast<float>(write_) - d_l;
+            float pos_r = static_cast<float>(write_) - d_r;
+            while (pos_l < 0.0f) pos_l += static_cast<float>(kDelayLen);
+            while (pos_r < 0.0f) pos_r += static_cast<float>(kDelayLen);
+
+            float wl = read_delay(dl_l_, pos_l);
+            float wr = read_delay(dl_r_, pos_r);
+            // Colore del BBD: prima il passa-basso, poi il passa-alto.
+            chorus_lp_l_ += (wl - chorus_lp_l_) * lp_coef;
+            chorus_lp_r_ += (wr - chorus_lp_r_) * lp_coef;
+            wl = chorus_lp_l_;
+            wr = chorus_lp_r_;
+            hpf_lp_l_ += (wl - hpf_lp_l_) * hp_coef;
+            hpf_lp_r_ += (wr - hpf_lp_r_) * hp_coef;
+            wl -= hpf_lp_l_;
+            wr -= hpf_lp_r_;
+
+            const float in_l = interleaved[i * 2 + 0];
+            const float in_r = interleaved[i * 2 + 1];
+
+            // La linea e' quella del flanger: i due tipi non girano mai
+            // insieme (in ogni istante ne processa uno solo), quindi
+            // condividerla non mescola stato e risparmia 16 KB sul Pi.
+            dl_l_[write_] = in_l;
+            dl_r_[write_] = in_r;
+            write_ = (write_ + 1) % kDelayLen;
+
+            interleaved[i * 2 + 0] = in_l * (1.0f - mix) + wl * mix;
+            interleaved[i * 2 + 1] = in_r * (1.0f - mix) + wr * mix;
+
+            phase_ += inc;
+            if (phase_ >= 1.0f) phase_ -= 1.0f;
+        }
+    }
+
     std::atomic<Type> type_{Type::kTremolo};
 
     std::atomic<float> rate_{4.5f};
@@ -398,6 +471,10 @@ private:
     float fb_r_ = 0.0f;
     float hpf_lp_l_ = 0.0f;
     float hpf_lp_r_ = 0.0f;
+    // Passa-basso della linea BBD del chorus (stato separato dal passa-alto:
+    // flanger e phaser usano solo hpf_lp_*).
+    float chorus_lp_l_ = 0.0f;
+    float chorus_lp_r_ = 0.0f;
 
     std::array<float, kDelayLen> dl_l_{};
     std::array<float, kDelayLen> dl_r_{};

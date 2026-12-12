@@ -35,6 +35,11 @@ void test_mod_defaults() {
     CHECK_NEAR(d[1].level_db, 3.0);
     CHECK_NEAR(d[2].level_db, 3.0);
     CHECK_NEAR(d[3].level_db, 3.0);
+    // chorus: in fondo alla tabella, con il rate lento del pedale e senza
+    // retroazione (il CE-2 non ne ha).
+    CHECK_NEAR(d[4].rate_hz, 0.6);
+    CHECK_NEAR(d[4].feedback, 0.0);
+    CHECK_NEAR(d[4].level_db, 3.0);
 }
 
 void test_mod_load_new_format() {

@@ -65,11 +65,14 @@ double gain_at(float position, double f0) {
 int main() {
     // La tabella dei tipi di mod non contiene piu' il wah: la UI e i CC non
     // possono selezionarlo, e un preset con "wah" viene mappato a tremolo.
-    CHECK(namzero::kModTypeCount == 4);
+    CHECK(namzero::kModTypeCount == 5);
     CHECK(namzero::mod_type_index("tremolo") == 0);
     CHECK(namzero::mod_type_index("univibe") == 1);
     CHECK(namzero::mod_type_index("flanger") == 2);
     CHECK(namzero::mod_type_index("phaser") == 3);
+    // Il chorus e' in fondo apposta: l'indice dei quattro storici non cambia,
+    // quindi le tabelle G-Board a quattro elementi continuano a valere.
+    CHECK(namzero::mod_type_index("chorus") == 4);
     CHECK(namzero::mod_type_index("wah") < 0);
 
     // Il FILTER e' una seconda istanza di ModSlot con tipo wah: la posizione

@@ -67,12 +67,22 @@ struct MidiTrigger {
 // boost. Secondo insieme rispetto alle azioni-slot perche' non accendono uno
 // slot ma scelgono *quale* variante usare. Anche loro possono essere comandati
 // da un CC o da un PC su un canale preciso: la pedaliera manda PC.
-//   indici 0..kModTypeCount-1   -> mod.tremolo, .univibe, .flanger, .phaser
+//   indici 0..kModTypeCount-1   -> mod.* (nell'ordine di kModTypeNames)
 //   poi kDriveTypeCount         -> drive.fuzz, .klon, .tubescreamer
 //   poi kDelayModeCount         -> delay.stereo, .ping_pong, ...
 //   ultimo                      -> boost
 constexpr std::size_t kSelectTriggerCount =
     kModTypeCount + kDriveTypeCount + kDelayModeCount + 1;
+
+// Array di interi tutti a -1 ("nessun binding"), di qualunque lunghezza.
+// Serve perche' `= {-1, -1, -1}` con una size maggiore lascia a ZERO gli
+// elementi mancanti: un tipo aggiunto in fondo si troverebbe mappato al CC 0.
+template <std::size_t N>
+constexpr std::array<int, N> none_bound() {
+    std::array<int, N> a{};
+    for (std::size_t i = 0; i < N; ++i) a[i] = -1;
+    return a;
+}
 
 // Tutta la configurazione MIDI, uguale per ogni preset: sta in un file a parte
 // (midi.json) proprio perche' cambiarla non deve richiedere ne' un preset nuovo
@@ -118,7 +128,11 @@ struct MidiConfig {
     // CC che SELEZIONANO un tipo di modulazione (un tasto per effetto), indicizzati
     // come kModTypeNames. Il wah non c'e' piu' fra i tipi di mod: vive nel
     // blocco filter e si accende solo dal pedale.
-    std::array<int, kModTypeCount> mod_select_cc = {-1, -1, -1, -1};
+    // Riempito tutto a -1 tramite none_bound(): con un inizializzatore
+    // esplicito piu' corto della size il resto andrebbe a ZERO, e un tipo
+    // aggiunto dopo si troverebbe legato al CC 0 senza che nessuno l'abbia
+    // mappato.
+    std::array<int, kModTypeCount> mod_select_cc = none_bound<kModTypeCount>();
 
     // Stessa cosa per il drive: un tasto per modello.
     std::array<int, kDriveTypeCount> drive_select_cc = {-1, -1, -1};

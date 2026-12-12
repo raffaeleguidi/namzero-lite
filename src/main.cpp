@@ -320,7 +320,7 @@ struct Config {
         namzero::kDriveParamsDefaults;
 
     bool mod_on = false;
-    std::string mod_type = "tremolo";  // tremolo | univibe | flanger | phaser
+    std::string mod_type = "tremolo";  // indice in namzero::kModTypeNames
     // Un set per tipo. rate/depth/feedback cambiano molto fra i tipi, quindi
     // non possono essere un valore solo che si trascina da uno all'altro.
     std::array<namzero::ModParams, namzero::kModTypeCount> mod_params =
@@ -522,8 +522,26 @@ namzero::ModSlot::Type mod_type_enum(int idx) {
         case 1: return namzero::ModSlot::Type::kUnivibe;
         case 2: return namzero::ModSlot::Type::kFlanger;
         case 3: return namzero::ModSlot::Type::kPhaser;
+        case 4: return namzero::ModSlot::Type::kChorus;
         default: return namzero::ModSlot::Type::kTremolo;
     }
+}
+
+// Nome di ogni tipo dell'enum, indicizzato dal valore dell'enum. Serve alle
+// stampe (--print-config, log): una catena di case dimenticata faceva
+// stampare "tremolo" per un tipo nuovo. La tabella ha un elemento in piu' di
+// kModTypeNames perche' contiene anche il wah, che non e' selezionabile.
+constexpr const char* kModEnumNames[] = {"tremolo", "wah",  "univibe",
+                                        "flanger",  "phaser", "chorus"};
+static_assert(sizeof(kModEnumNames) / sizeof(kModEnumNames[0]) ==
+                  namzero::kModTypeCount + 1,
+              "kModEnumNames e kModTypeNames devono coprire gli stessi tipi: "
+              "aggiungendo un tipo, aggiorna entrambe le tabelle");
+
+const char* mod_enum_name(namzero::ModSlot::Type t) {
+    const auto i = static_cast<std::size_t>(t);
+    return i < sizeof(kModEnumNames) / sizeof(kModEnumNames[0]) ? kModEnumNames[i]
+                                                                : "tremolo";
 }
 
 
@@ -2135,15 +2153,7 @@ int main(int argc, char** argv) {
     // che il preset sia arrivato fino in fondo (lettura + applicazione); il
     // confronto con i JSON lo fa scripts/verify_presets.py.
     if (cfg.print_config) {
-        auto mod_name = [](namzero::ModSlot::Type t) {
-            switch (t) {
-                case namzero::ModSlot::Type::kWah: return "wah";
-                case namzero::ModSlot::Type::kUnivibe: return "univibe";
-                case namzero::ModSlot::Type::kFlanger: return "flanger";
-                case namzero::ModSlot::Type::kPhaser: return "phaser";
-                default: return "tremolo";
-            }
-        };
+        const auto mod_name = [](namzero::ModSlot::Type t) { return mod_enum_name(t); };
         auto drive_name = [](namzero::DriveSlot::Type t) {
             switch (t) {
                 case namzero::DriveSlot::Type::kKlon: return "klon";
@@ -3665,8 +3675,12 @@ int main(int argc, char** argv) {
                         // dell'effetto che si stava usando).
                         push_mod_params();
                     } else {
-                        std::printf("  mod: tipo \"%s\" non valido (tremolo/univibe/flanger/phaser)\n",
-                                    type.c_str());
+                        std::printf("  mod: tipo \"%s\" non valido (", type.c_str());
+                        for (std::size_t i = 0; i < namzero::kModTypeCount; ++i) {
+                            std::printf("%s%s", i == 0 ? "" : "/",
+                                        namzero::kModTypeNames[i]);
+                        }
+                        std::printf(")\n");
                         std::fflush(stdout);
                     }
                 }
@@ -4027,7 +4041,7 @@ int main(int argc, char** argv) {
                 case 'w': {
                     if (mod_ptr == nullptr) break;
                     std::lock_guard<std::mutex> lk(ctrl_mtx);
-                    // Quattro tipi, in cerchio: il wah non e' piu' di casa qui.
+                    // I tipi noti, in cerchio: il wah non e' piu' di casa qui.
                     int next = namzero::mod_type_index(cfg.mod_type) + 1;
                     if (next < 0 || next >= static_cast<int>(namzero::kModTypeCount)) next = 0;
                     cfg.mod_type = namzero::kModTypeNames[next];
@@ -4481,11 +4495,18 @@ int main(int argc, char** argv) {
                 if (is_cc) {
                     int mod_idx = -1;
                     int drive_idx = -1;
-                    for (int i = 0; i < 4; ++i) {
-                        if (midi_cfg.gboard_mod_cc[i] == e.cc) mod_idx = i;
+                    // Le tabelle storiche della G-Board sono per i suoi tasti
+                    // fisici (4 mod + 3 drive): la dimensione dice quanti tipi
+                    // coprono, non quanti tipi esistono.
+                    for (std::size_t i = 0; i < midi_cfg.gboard_mod_cc.size(); ++i) {
+                        if (midi_cfg.gboard_mod_cc[i] == e.cc) {
+                            mod_idx = static_cast<int>(i);
+                        }
                     }
-                    for (int i = 0; i < 3; ++i) {
-                        if (midi_cfg.gboard_drive_cc[i] == e.cc) drive_idx = i;
+                    for (std::size_t i = 0; i < midi_cfg.gboard_drive_cc.size(); ++i) {
+                        if (midi_cfg.gboard_drive_cc[i] == e.cc) {
+                            drive_idx = static_cast<int>(i);
+                        }
                     }
                     const bool is_gboard_boost =
                         midi_cfg.gboard_boost_cc >= 0 && e.cc == midi_cfg.gboard_boost_cc;

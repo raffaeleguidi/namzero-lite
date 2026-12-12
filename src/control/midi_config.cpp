@@ -211,7 +211,13 @@ int select_led_note(const MidiConfig& cfg, std::size_t idx) {
         if (cfg.select_triggers[i].set) return -1;
     }
 
-    if (idx < kModTypeCount) return cfg.gboard_mod_led[idx];
+    // La tabella storica copre solo i tasti fisici della G-Board (quattro mod,
+    // tre drive, un boost). I tipi aggiunti dopo (chorus) non hanno un posto
+    // li': se la mappa non li cita, il LED resta spento, invece di leggere
+    // fuori dall'array. Per accenderlo si mappa la riga con la sua nota.
+    if (idx < kModTypeCount) {
+        return idx < cfg.gboard_mod_led.size() ? cfg.gboard_mod_led[idx] : -1;
+    }
     if (idx < kModTypeCount + kDriveTypeCount) {
         return cfg.gboard_drive_led[idx - kModTypeCount];
     }

@@ -79,6 +79,13 @@ o con un CC/PC se lo assegni alla riga `filter` (il LED, se serve, si scrive in
 `triggers.filter.led`). I quattro tasti mod coprono
 tremolo/univibe/flanger/phaser.
 
+Il **chorus** non sta in queste tabelle da quattro: gli otto tasti sono gia'
+tutti assegnati, e i quattro posti mod sono i tipi storici (l'indice e' anche
+quello dei LED, quindi aggiungerne un quinto in mezzo sposterebbe i LED dei tipi
+successivi). Per averlo in pedaliera si mappa la sua riga in Impostazioni → MIDI
+(`mod.chorus`), scegliendo un CC/PC e una nota LED liberi: quelle righe non
+hanno il limite dei quattro posti.
+
 ## PC-effetto legacy (deprecati)
 
 I vecchi PC 0-7 usati come effetti (mod 4-7, drive 0-2, boost 3) restano nel

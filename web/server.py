@@ -956,7 +956,7 @@ _MIDI_ACTIONS = ("gate", "comp", "filter", "drive", "mod",
 # namzero::select_key() nel motore. "mod.tremolo" sceglie la variante, non
 # accende lo slot mod.
 _MIDI_SELECT_KEYS = (
-    "mod.tremolo", "mod.univibe", "mod.flanger", "mod.phaser",
+    "mod.tremolo", "mod.univibe", "mod.flanger", "mod.phaser", "mod.chorus",
     "drive.fuzz", "drive.klon", "drive.tubescreamer",
     "delay.stereo", "delay.ping_pong", "delay.ping_pong_stereo",
     "boost",

@@ -40,7 +40,7 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   slot: mix 1, q 3, 350..2200 Hz. I campi `type`/`range` dei preset vecchi non
   sono più letti: un eventuale `type: "whammy"` viene convertito a wah con un
   avviso.
-- **Mod**: solo i quattro tipi (`tremolo`, `univibe`, `flanger`, `phaser`) e la
+- **Mod**: i cinque tipi (`tremolo`, `univibe`, `flanger`, `phaser`, `chorus`) e la
   **posizione** nella catena (`pre-amplificatore` / `dopo IR`). Cambiare
   posizione invia `set` con `slot:"mod"` e `position`: il motore salva il preset
   e lo ricarica (~300 ms), quindi la UI resta in attesa del nuovo stato.

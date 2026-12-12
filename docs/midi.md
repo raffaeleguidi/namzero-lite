@@ -70,7 +70,7 @@ Gli slot della catena, nell'ordine in cui vengono comandati:
 | `delay` | 11 | banco A (fs3) |
 | `reverb` | -1 (nessuno) | il CC 24 è usato dalla navigazione (slot successivo) |
 | espressione | 7 | pedale, banco A |
-| `mod_select` | 32/33/34/35 | **seleziona** tremolo/univibe/flanger/phaser (un tasto per effetto); non e' un CC di slot |
+| `mod_select` | 32/33/34/35 | **seleziona** tremolo/univibe/flanger/phaser (un tasto per effetto); il chorus non ha un CC di default, si assegna qui; non e' un CC di slot |
 | `drive_select` | 36/37/38 | **seleziona** fuzz/klon/tubescreamer (radio button) |
 | `delay_select` | 45/46/47 | **seleziona** stereo/ping-pong/ping-pong stereo (radio button) |
 | `boost` | 44 | **aumenta** il volume di `db` dB a fine catena (default +6); ripremendo torna al livello originale |
@@ -107,7 +107,7 @@ permette di legare un'azione a un CC **o** a un PC, specificando il canale:
 
 - chiavi ammesse: le azioni-slot (`gate`, `comp`, `filter`, `drive`, `mod`,
   `amp`, `ir`, `delay`, `reverb`) e le selezioni di tipo (`mod.tremolo`, `mod.univibe`,
-  `mod.flanger`, `mod.phaser`, `drive.fuzz`, `drive.klon`,
+  `mod.flanger`, `mod.phaser`, `mod.chorus`, `drive.fuzz`, `drive.klon`,
   `drive.tubescreamer`, `delay.stereo`, `delay.ping_pong`,
   `delay.ping_pong_stereo`) più `boost`. Una azione-slot accende o spegne lo
   slot; una selezione sceglie *quale* variante usare (e ripremere lo stesso

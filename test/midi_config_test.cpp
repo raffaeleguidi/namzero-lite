@@ -112,11 +112,12 @@ int main() {
         CHECK(c.drive_select_cc[2] == 38);
     }
 
-    // mod_select: quattro tipi, indici {tremolo, univibe, flanger, phaser}.
-    // Il wah non e' piu' selezionabile: vive nel blocco filter.
+    // mod_select: i tipi di mod, nell'ordine di kModTypeNames (il chorus e'
+    // in fondo). Il wah non e' piu' selezionabile: vive nel blocco filter.
     {
         const auto j = nlohmann::json::parse(R"({
-            "mod_select": { "tremolo": 32, "univibe": 33, "flanger": 34, "phaser": 35 }
+            "mod_select": { "tremolo": 32, "univibe": 33, "flanger": 34,
+                            "phaser": 35, "chorus": 39 }
         })");
         namzero::MidiConfig c;
         std::string err;
@@ -125,7 +126,24 @@ int main() {
         CHECK(c.mod_select_cc[1] == 33);
         CHECK(c.mod_select_cc[2] == 34);
         CHECK(c.mod_select_cc[3] == 35);
-        CHECK(namzero::kModTypeCount == 4);
+        CHECK(c.mod_select_cc[4] == 39);
+        CHECK(namzero::kModTypeCount == 5);
+    }
+
+    // Un tipo non mappato resta disattivato, anche quello in fondo: un
+    // inizializzatore piu' corto della size lascerebbe il resto a ZERO, e il
+    // chorus si troverebbe legato al CC 0 senza che nessuno l'abbia chiesto.
+    {
+        const auto j = nlohmann::json::parse(R"({ "cc": { "drive": 20 } })");
+        namzero::MidiConfig c;
+        std::string err;
+        CHECK(namzero::parse_midi_config(j, c, err));
+        for (std::size_t i = 0; i < namzero::kModTypeCount; ++i) {
+            CHECK(c.mod_select_cc[i] == -1);
+        }
+        // E il CC 0 e' libero: se il chorus fosse finito legato a zero di
+        // default, questa mappatura del boost verrebbe rifiutata come conflitto.
+        CHECK(!rejects(R"({ "boost": { "cc": 0 } })"));
     }
 
     // delay_select: un CC per modo.

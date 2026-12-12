@@ -42,8 +42,9 @@ Chocolate via BLE.
   o da un tasto MIDI se gli si assegna un CC nella tabella (riga `filter`, con
   Learn). Il tipo non e' piu' configurabile: i preset vecchi con il whammy
   vengono letti come wah con un avviso.
-- Mod: tremolo, univibe, flanger, phaser, in posizione `pre_amp` o `post_ir`,
-  con un set di parametri e default propri per ogni tipo
+- Mod: tremolo, univibe, flanger, phaser, chorus (stile CE-2, in antifase), in
+  posizione `pre_amp` o `post_ir`, con un set di parametri e default propri per
+  ogni tipo
 - Delay a tre modi (stereo, ping-pong, ping-pong stereo), con un set di
   parametri per modo, e riverbero
 - Boost di volume a fine catena in dB assoluti (default +6 dB), da CC 44 o tasto 8 del G-Board

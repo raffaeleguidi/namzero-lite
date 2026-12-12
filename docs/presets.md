@@ -38,7 +38,8 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
                   "tremolo": { "rate_hz": 4.5, "depth": 0.6,
                                "fx_mix": 0.5, "feedback": 0.0,
                                "level_db": 0.0 },
-                  "univibe": { ... }, "flanger": { ... }, "phaser": { ... } } },
+                  "univibe": { ... }, "flanger": { ... }, "phaser": { ... },
+                  "chorus":  { ... } } },
     "amp":    { "on": true,  "file": "models/vox_ac30_a2.nam",
                 "slim": 0.49, "trim_db": -6, "input_db": 3.0 },
     "ir":     { "on": false, "file": "", "taps": 2048, "output_db": -2.0 },
@@ -57,7 +58,7 @@ esempio piu' completo e' `config/presets/vox_delay.json`.
 ### Slot multi-effetto: un set di parametri per variante
 
 `mod`, `drive` e `delay` hanno piu' varianti nello stesso slot (`mod.type` con
-quattro tipi, `drive.type` con tre, `delay.mode` con tre). **Ogni variante ha il
+cinque tipi, `drive.type` con tre, `delay.mode` con tre). **Ogni variante ha il
 proprio set di parametri e i propri default**: scegliendo un tipo il motore
 carica quel set, e tornando indietro ritrova i valori lasciati. E' quello che
 evita il salto di suono quando si passa, per esempio, dal tremolo al flanger:
@@ -75,7 +76,8 @@ Nel preset i set stanno in `params`, indicizzati per nome della variante;
     "univibe": { ... },
     "flanger": { "rate_hz": 0.25, "depth": 0.6, "fx_mix": 0.5,
                  "feedback": 0.5, "level_db": 3.0 },
-    "phaser":  { ... }
+    "phaser":  { ... },
+    "chorus":  { ... }
   }
 }
 ```
@@ -215,8 +217,8 @@ filter si accende verso il **tacco**, come il wah. Non è una regola del motore:
 ### mod
 
 Chiavi comuni: `on` (default false), `type` (`tremolo`, `univibe`, `flanger`,
-`phaser`) e `position` (`pre_amp` di default o `post_ir`: dove sta il mod nella
-catena). I parametri stanno in `params.<tipo>`.
+`phaser`, `chorus`) e `position` (`pre_amp` di default o `post_ir`: dove sta il
+mod nella catena). I parametri stanno in `params.<tipo>`.
 
 | Tipo | `rate_hz` | `depth` | `fx_mix` | `feedback` | `level_db` |
 |------|-----------|---------|----------|------------|------------|
@@ -224,10 +226,30 @@ catena). I parametri stanno in `params.<tipo>`.
 | `univibe` | 1.0 | 0.60 | 0.50 | 0.00 | 3.0 |
 | `flanger` | 0.5 | 0.60 | 0.50 | 0.35 | 3.0 |
 | `phaser` | 0.8 | 0.60 | 0.50 | 0.20 | 3.0 |
+| `chorus` | 0.6 | 0.60 | 0.50 | 0.00 | 3.0 |
 
 `fx_mix` e `feedback` non sono usati dal tremolo (restano a 0.5/0); `feedback`
-e' usato da flanger e phaser. `level_db` e' il livello d'uscita dello slot
-(-24..+24 dB).
+e' usato da flanger e phaser, non dal chorus. `level_db` e' il livello d'uscita
+dello slot (-24..+24 dB).
+
+Il **chorus** e' ispirato al BOSS CE-2: due linee di ritardo modulate in
+**opposizione di fase** (una allunga mentre l'altra accorcia), 6 ms di ritardo
+centrale con una corsa di ±3,5 ms a `depth: 1`, mix fisso 50/50 e nessuna
+retroazione. L'antifase e' quella che apre il segnale: con la chitarra identica
+sui due canali le due copie si muovono in sensi opposti. Il wet passa da un
+passa-basso a 6 kHz (il colore del BBD) e da un passa-alto a 200 Hz (le code
+sulle basse fanno fango). Con `position: "pre_amp"` il modello d'ampiezza e'
+mono, quindi le due copie si sommano e si sente il chorus mono classico; con
+`post_ir` resta lo stereo, se a valle c'e' una catena stereo (delay, riverbero).
+`feedback` non fa niente su questo tipo, come su tremolo: il pedale originale
+non ce l'ha.
+
+Misurato: a rumore bianco il chorus perde **-4,9 dB** con i default (il mix
+50/50 da solo costa gia' ~3 dB), quindi il `+3 dB` di default lo lascia nella
+stessa fascia degli altri tipi invece di farlo sparire. Sulle note basse la
+perdita e' maggiore (fino a ~-7 dB a 110 Hz) perche' il ritardo attraversa un
+annullamento di fase: e' il "movimento" del chorus sulle basse, non un errore di
+livello. Chi lo vuole pari pari al dry alza `level_db`.
 
 Il **tremolo si normalizza da solo**: il livello in uscita resta lo stesso a
 ogni `depth` (la correzione compensa esattamente il calo di valore quadratico

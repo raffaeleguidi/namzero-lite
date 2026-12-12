@@ -118,6 +118,42 @@ double energy_ratio(namzero::ModSlot::Type type, float depth, double f0,
     return in_e > 0.0 ? out_e / in_e : 0.0;
 }
 
+// Quanto L e R differiscono, relativo all'energia del canale sinistro.
+// Il chorus e' l'unico tipo che deve APRIRE il segnale: con l'ingresso
+// identico sui due canali (chitarra mono) le due linee in antifase devono
+// produrre uscite diverse. A depth 0 le due copie hanno lo stesso ritardo,
+// quindi devono restare identiche.
+double stereo_diff(float depth) {
+    namzero::ModSlot slot;
+    slot.set_type(namzero::ModSlot::Type::kChorus);
+    slot.set_rate_hz(1.0f);
+    slot.set_depth(depth);
+    slot.set_fx_mix(0.5f);
+    slot.prepare(kFs, kBlock);
+
+    std::vector<float> buf(kBlock * 2);
+    double diff = 0.0;
+    double energy = 0.0;
+
+    for (std::size_t b = 0; b < kTotal / kBlock; ++b) {
+        const bool steady = b * kBlock > kFs / 2;
+        for (std::size_t i = 0; i < kBlock; ++i) {
+            const double k = static_cast<double>(b * kBlock + i);
+            const float v = 0.2f * static_cast<float>(std::sin(2.0 * kPi * 800.0 * k / kFs));
+            buf[i * 2 + 0] = v;
+            buf[i * 2 + 1] = v;
+        }
+        slot.process(buf.data(), kBlock);
+        if (!steady) continue;
+        for (std::size_t i = 0; i < kBlock; ++i) {
+            const double d = static_cast<double>(buf[i * 2]) - buf[i * 2 + 1];
+            diff += d * d;
+            energy += static_cast<double>(buf[i * 2]) * buf[i * 2];
+        }
+    }
+    return energy > 0.0 ? diff / energy : 0.0;
+}
+
 }  // namespace
 
 int main() {
@@ -129,6 +165,7 @@ int main() {
         {"univibe", namzero::ModSlot::Type::kUnivibe},
         {"phaser", namzero::ModSlot::Type::kPhaser},
         {"flanger", namzero::ModSlot::Type::kFlanger},
+        {"chorus", namzero::ModSlot::Type::kChorus},
     };
 
     for (const auto& fx : effects) {
@@ -171,10 +208,20 @@ int main() {
         }
     }
 
+    // Chorus: il segnale si apre. A depth 0 le due linee hanno lo stesso
+    // ritardo e L/R devono restare identici; con depth la differenza cresce.
+    CHECK(stereo_diff(0.0f) < 1e-9);
+    CHECK(stereo_diff(0.8f) > 0.05);
+
+    // E la profondita' deve contare: un chorus che non si allarga alzando
+    // Depth non e' un chorus.
+    CHECK(stereo_diff(0.9f) > stereo_diff(0.2f));
+
     if (g_fail != 0) {
         std::fprintf(stderr, "mod_fx: %d controlli falliti\n", g_fail);
         return 1;
     }
-    std::printf("mod_fx: tremolo, univibe, phaser e flanger modulano (e tacciono a depth 0)\n");
+    std::printf("mod_fx: tremolo, univibe, phaser, flanger e chorus modulano "
+                "(e tacciono a depth 0)\n");
     return 0;
 }

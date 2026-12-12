@@ -66,12 +66,11 @@ if [ "$IN_CONTAINER" = 1 ] || [ "$USE_DOCKER" = 0 ]; then
   fi
 
   echo "== namzero-lite $VERSION per Windows x64 (mingw-w64)"
-  EMULATOR_ARG=()
   if [ "$SKIP_WINE" != 1 ]; then
     if command -v wine64 >/dev/null 2>&1; then
-      :
+      WINE_EXE=wine64
     elif command -v wine >/dev/null 2>&1; then
-      :
+      WINE_EXE=wine
     else
       echo "   wine assente: SKIP_WINE=1 implicito" >&2
       SKIP_WINE=1
@@ -82,6 +81,11 @@ if [ "$IN_CONTAINER" = 1 ] || [ "$USE_DOCKER" = 0 ]; then
     # Linux: si toglie l'emulatore dal toolchain.
     EMULATOR_ARG=(-DCMAKE_CROSSCOMPILING_EMULATOR=)
   else
+    # L'emulatore si passa SEMPRE, anche quando il toolchain lo troverebbe da
+    # se': e' una variabile di cache, e una build fatta prima con SKIP_WINE=1
+    # ci lascia dentro la stringa vuota. Poi ctest eseguiva gli .exe come
+    # script di shell ("MZ...: not found") e falliva tutto senza dire perche'.
+    EMULATOR_ARG=(-DCMAKE_CROSSCOMPILING_EMULATOR="$WINE_EXE")
     # wine rifiuta un HOME che non e' suo ("'/tmp' is not owned by you"): tipico
     # nei container con --user. Prefix e home stanno nella build, che e'
     # ignorata da git.
