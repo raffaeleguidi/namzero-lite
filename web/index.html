@@ -1192,7 +1192,12 @@ function syncDownloadHref() {
     return;
   }
   presetDownload.removeAttribute("aria-disabled");
-  presetDownload.href = "/api/presets/download?name=" + encodeURIComponent(name);
+  // Il parametro anti-cache non e' decorativo: senza, due export dello stesso
+  // preset usano la stessa URL e WebKit puo' servire la seconda dalla cache
+  // invece di avviare un download (sintomo: "Esporta" ogni tanto non fa
+  // niente). Il server manda comunque Cache-Control: no-store.
+  presetDownload.href = "/api/presets/download?name=" + encodeURIComponent(name) +
+    "&t=" + Date.now();
   presetDownload.setAttribute("download", name + ".json");
 }
 

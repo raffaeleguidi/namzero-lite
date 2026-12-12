@@ -131,7 +131,8 @@ class MacLauncher(gui.Launcher):
         self._webview_delegates = wkdelegate.install(
             view,
             download_dir=os.path.expanduser("~/Downloads"),
-            on_download_done=self._on_download_done)
+            on_download_done=self._on_download_done,
+            on_download_failed=self._on_download_failed)
         window.center()
         window.makeKeyAndOrderFront_(None)
         if os.environ.get("NAMZERO_DEBUG_WINDOW"):
@@ -143,6 +144,12 @@ class MacLauncher(gui.Launcher):
 
     def _load_html(self, html: str) -> None:
         self.view.loadHTMLString_baseURL_(html, NSURL.URLWithString_("about:blank"))
+
+    def _on_download_failed(self, name: str, errore: str) -> None:
+        """Un export non e' riuscito: senza questa riga il file mancante non
+        avrebbe spiegazione da nessuna parte (la UI non ha un posto dove
+        mostrarlo che sopravviva al prossimo snapshot)."""
+        self._note("download fallito: %s (%s)" % (name, errore))
 
     def _on_download_done(self, name: str) -> None:
         """Un file esportato e' stato salvato: lascia traccia nel log.

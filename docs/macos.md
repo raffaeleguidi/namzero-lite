@@ -26,8 +26,11 @@ codice e gli stessi file.
   pulsanti *Nuovo*, *Elimina*, *Importa* ed *Esporta* passano da un
   `WKUIDelegate` (`packaging/macos/namzero-lite-wkdelegate.py`). Senza, WebKit
   risponde "annulla" da sola: i pulsanti si premono e non succede niente, senza
-  nessun errore. Gli **export finiscono in `~/Downloads`** (nome numerato se il
-  file esiste già), l'import apre il pannello di scelta file.
+  nessun errore. **Esporta apre il pannello di salvataggio** di macOS (parte da
+  `~/Downloads`, nome del preset già scritto), quindi la cartella la scegli tu;
+  annullare il pannello annulla il download. L'import apre il pannello di scelta
+  file. Se un download fallisce (cartella non scrivibile, annullato) il motivo
+  finisce nel log invece di restare muto.
   La prova che tiene onesta questa parte è `test/webview_macos_test.py`: carica
   la pagina dentro una WKWebView vera e preme i pulsanti (serve macOS + PyObjC,
   quindi non sta in `ctest`).

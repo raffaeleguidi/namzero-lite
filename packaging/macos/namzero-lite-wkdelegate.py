@@ -76,6 +76,13 @@ class WebKitDelegates(NSObject):
     # Callback opzionale (funzione Python) chiamata a fine download, per un
     # messaggio nella UI. None = solo il file.
     on_download_done = None
+    # Callback opzionale per gli errori di download: riceve (nome, messaggio).
+    on_download_failed = None
+    # Come si sceglie il file: callable(nome_suggerito) -> percorso oppure
+    # None per annullare. Il default apre un NSSavePanel; i test ne mettono
+    # uno che risponde da solo, altrimenti resterebbero appesi su una finestra
+    # modale che nessuno clicca.
+    choose_destination = None
 
     # ── alert / confirm / prompt ──────────────────────────────────────────
 
@@ -191,37 +198,97 @@ class WebKitDelegates(NSObject):
     @objc.python_method
     def _adopt(self, download: WKDownload) -> None:
         download.setDelegate_(self)
-        self._download = download  # riferimento forte: WKDownload e' weak-driven
+        # Riferimenti forti per TUTTI i download in corso, non uno solo: con
+        # un attributo singolo il secondo download sovrascriveva il primo, e
+        # il primo poteva essere deallocato a meta' (sintomo: "a volte non
+        # scarica").
+        if not hasattr(self, "_attivi"):
+            self._attivi = []
+        self._attivi.append(download)
 
+    # Firma: il selettore ha quattro colonne e PyObjC vuole un tipo per
+    # colonna; il block si dichiara in coda a `<...>`. Scritta cosi' PyObjC
+    # accetta il metodo e chiama il completion handler (verificato: con una
+    # firma piu' corta il caricamento del modulo fallisce con "expects N
+    # arguments").
     @objc.typedSelector(b"v@:@@@@?<v@?@>")
     def download_decideDestinationUsingResponse_suggestedFilename_completionHandler_(
             self, _download, _response, suggested, completion):
         nome = str(suggested or "preset.json")
+        scelta = self.choose_destination
+        if scelta is not None:
+            destinazione = scelta(nome)
+        else:
+            destinazione = self._save_panel(nome)
+        if not destinazione:
+            # Annullato dall'utente: WebKit annulla il download. Va detto a
+            # WebKit con None, non con un percorso vuoto.
+            completion(None)
+            return
+        completion(NSURL.fileURLWithPath_(str(destinazione)))
+
+    @objc.python_method
+    def _save_panel(self, nome):
+        """NSSavePanel con il nome suggerito, partendo da ~/Downloads."""
+        panel = NSSavePanel.alloc().init()
+        panel.setNameFieldStringValue_(nome)
+        panel.setCanCreateDirectories_(True)
         base = self.download_dir or os.path.expanduser("~/Downloads")
-        # Nome libero: non si sovrascrive un file esistente senza dirlo. Il
-        # salvataggio vero e proprio lo fa WebKit sul percorso che diamo qui.
-        destinazione = os.path.join(base, nome)
-        radice, est = os.path.splitext(destinazione)
-        n = 2
-        while os.path.exists(destinazione) and n < 1000:
-            destinazione = "%s-%d%s" % (radice, n, est)
-            n += 1
-        completion(NSURL.fileURLWithPath_(destinazione))
+        try:
+            if not os.path.isdir(base):
+                os.makedirs(base, exist_ok=True)
+            panel.setDirectoryURL_(NSURL.fileURLWithPath_(base))
+        except OSError:
+            pass
+        # runModal, non beginSheet: il delegato non ha un riferimento alla
+        # finestra e il pannello deve bloccare finche' l'utente non sceglie.
+        if panel.runModal() != 1:  # NSModalResponseOK
+            return None
+        url = panel.URL()
+        return url.path() if url is not None else None
 
     @objc.typedSelector(b"v@:@")
     def downloadDidFinish_(self, download):
-        try:
-            nome = download.originalRequest().URL().lastPathComponent()
-        except Exception:
-            nome = "file"
+        nome = self._nome(download)
+        self._rilascia(download)
         if self.on_download_done is not None:
             try:
-                self.on_download_done(str(nome))
+                self.on_download_done(nome)
             except Exception:
                 pass
 
+    @objc.typedSelector(b"v@:@@@")
+    def download_didFailWithError_resumeData_(self, download, error, _resume):
+        # Senza questo, un download fallito (destinazione non scrivibile,
+        # spazio finito, annullato) non lasciava traccia e il file "non
+        # compariva" senza dire perche'.
+        nome = self._nome(download)
+        self._rilascia(download)
+        if self.on_download_failed is not None:
+            try:
+                self.on_download_failed(nome, str(error))
+            except Exception:
+                pass
 
-def install(view, download_dir=None, on_download_done=None):
+    @objc.python_method
+    def _nome(self, download):
+        try:
+            return str(download.originalRequest().URL().lastPathComponent())
+        except Exception:
+            return "file"
+
+    @objc.python_method
+    def _rilascia(self, download):
+        # WKDownload puo' arrivare qui senza essere nella lista (annullato
+        # prima di _adopt): si toglie solo se c'e'.
+        try:
+            self._attivi = [d for d in self._attivi if d is not download]
+        except Exception:
+            pass
+
+
+def install(view, download_dir=None, on_download_done=None, on_download_failed=None,
+            choose_destination=None):
     """Aggancia i delegate alla vista e RESTITUISCE l'oggetto da tenere vivo.
 
     WebKit tiene ``UIDelegate`` e ``navigationDelegate`` come riferimenti
@@ -233,6 +300,8 @@ def install(view, download_dir=None, on_download_done=None):
     delegati = WebKitDelegates.alloc().init()
     delegati.download_dir = download_dir or os.path.expanduser("~/Downloads")
     delegati.on_download_done = on_download_done
+    delegati.on_download_failed = on_download_failed
+    delegati.choose_destination = choose_destination
     view.setUIDelegate_(delegati)
     view.setNavigationDelegate_(delegati)
     return delegati

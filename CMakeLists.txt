@@ -289,4 +289,8 @@ if(NODE_EXECUTABLE)
   # (trackpad, modificatori, contenuto che ci sta tutto).
   add_test(NAME web_scroll
            COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/scroll_test.js)
+  # Rotella condivisa (web/ui.js): un <a download> non e' una navigazione.
+  # Mostrava la rotella al click su Esporta e nessuno la toglieva.
+  add_test(NAME web_spinner
+           COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ui_spinner_test.js)
 endif()

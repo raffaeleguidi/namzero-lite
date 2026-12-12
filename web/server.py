@@ -1842,6 +1842,12 @@ a{color:#4fd1c5}
             self.send_header("Content-Length", str(len(blob)))
             self.send_header("Content-Disposition",
                              'attachment; filename="%s"' % name)
+            # Nessuna cache: l'URL e' sempre lo stesso (cambia solo il nome del
+            # preset), e un client che riusa la risposta in cache puo' non
+            # trattarla come download. Sintomo: "Esporta" a volte non scarica
+            # niente, senza errore.
+            self.send_header("Cache-Control", "no-store, must-revalidate")
+            self.send_header("Pragma", "no-cache")
             self.end_headers()
             self.wfile.write(blob)
             return

@@ -155,6 +155,16 @@ def main():
         delegati = Auto.alloc().init()
         delegati.chieste = []
         delegati.download_dir = downloads
+        # Nei test il pannello di salvataggio non si puo' cliccare: la
+        # destinazione la decide questa funzione. Il pannello vero e' coperto
+        # da un controllo a parte (test diretto del delegato).
+        scelte = {"n": 0}
+
+        def scegli(nome):
+            scelte["n"] += 1
+            return os.path.join(downloads, "%02d-%s" % (scelte["n"], nome))
+
+        delegati.choose_destination = scegli
         # Tenuto vivo: WKWebView.UIDelegate e' weak.
         vista.setUIDelegate_(delegati)
         vista.setNavigationDelegate_(delegati)
@@ -197,10 +207,17 @@ def main():
         check("con il nome scelto", ultimo == delegati.prompt_value, ultimo)
 
         print("\nEsporta")
-        js("document.getElementById('presetDownload').click(); 'ok'")
-        pompa(3.0)
+        # Tre click di fila: con la cache HTTP attiva il secondo poteva essere
+        # servito dalla cache e non diventare un download ("a volte non
+        # scarica"). Il server manda no-store e la UI aggiunge un parametro
+        # anti-cache; qui si verifica che tre click producano tre file.
+        for _ in range(3):
+            js("document.getElementById('presetDownload').click(); 'ok'")
+            pompa(1.2)
+        rotella = js("document.getElementById('spinner').className")
+        check("la rotella non appare sul download", rotella == "hidden", rotella)
         file_scaricati = sorted(os.listdir(downloads))
-        check("il file compare nella cartella di download", bool(file_scaricati),
+        check("tre export producono tre file", len(file_scaricati) == 3,
               file_scaricati)
         if file_scaricati:
             percorso = os.path.join(downloads, file_scaricati[0])
@@ -210,6 +227,15 @@ def main():
                 check("il file e' un preset JSON valido", "slots" in doc, list(doc)[:5])
             except Exception as exc:
                 check("il file e' un preset JSON valido", False, exc)
+
+        print("\nExport annullato")
+        delegati.choose_destination = lambda nome: None   # utente che annulla
+        prima = len(os.listdir(downloads))
+        js("document.getElementById('presetDownload').click(); 'ok'")
+        pompa(2.0)
+        check("annullare non scrive file", len(os.listdir(downloads)) == prima,
+              os.listdir(downloads))
+        delegati.choose_destination = scegli
 
         print("\nElimina")
         js("document.getElementById('presetDelete').click(); 'ok'")
