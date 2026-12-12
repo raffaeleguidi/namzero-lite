@@ -31,6 +31,13 @@ codice e gli stessi file.
   annullare il pannello annulla il download. L'import apre il pannello di scelta
   file. Se un download fallisce (cartella non scrivibile, annullato) il motivo
   finisce nel log invece di restare muto.
+
+  Una nota che vale per chi tocca quella pagina: **la conferma dell'import sta
+  dopo la scelta del file, non prima**. In WKWebView un dialogo modale
+  (`confirm`) consuma il "gesto utente", e il `click()` programmatico
+  sull'`<input type=file>` che segue non apre più il pannello: WebKit non
+  chiama nemmeno il delegato. Con il `confirm` davanti, *Importa* sembrava
+  morto. Se serve una conferma, va messa dopo.
   La prova che tiene onesta questa parte è `test/webview_macos_test.py`: carica
   la pagina dentro una WKWebView vera e preme i pulsanti (serve macOS + PyObjC,
   quindi non sta in `ctest`).

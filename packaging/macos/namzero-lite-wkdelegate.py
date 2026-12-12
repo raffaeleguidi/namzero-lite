@@ -83,6 +83,10 @@ class WebKitDelegates(NSObject):
     # uno che risponde da solo, altrimenti resterebbero appesi su una finestra
     # modale che nessuno clicca.
     choose_destination = None
+    # Stessa cosa per l'import: callable(parameters) -> lista di percorsi, o
+    # None per annullare. Il default apre un NSOpenPanel. Serve ai test, che
+    # non possono cliccare dentro un pannello modale.
+    choose_file = None
 
     # ── alert / confirm / prompt ──────────────────────────────────────────
 
@@ -133,6 +137,15 @@ class WebKitDelegates(NSObject):
     @objc.typedSelector(b"v@:@@@@?<v@?@>")
     def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
             self, _webview, parameters, _frame, completion):
+        scelta = self.choose_file
+        if scelta is not None:
+            percorsi = scelta(parameters)
+            if not percorsi:
+                completion(None)
+                return
+            completion([NSURL.fileURLWithPath_(str(p)) for p in percorsi])
+            return
+
         panel = NSOpenPanel.alloc().init()
         panel.setCanChooseFiles_(True)
         panel.setCanChooseDirectories_(False)
@@ -288,7 +301,7 @@ class WebKitDelegates(NSObject):
 
 
 def install(view, download_dir=None, on_download_done=None, on_download_failed=None,
-            choose_destination=None):
+            choose_destination=None, choose_file=None):
     """Aggancia i delegate alla vista e RESTITUISCE l'oggetto da tenere vivo.
 
     WebKit tiene ``UIDelegate`` e ``navigationDelegate`` come riferimenti
@@ -302,6 +315,7 @@ def install(view, download_dir=None, on_download_done=None, on_download_failed=N
     delegati.on_download_done = on_download_done
     delegati.on_download_failed = on_download_failed
     delegati.choose_destination = choose_destination
+    delegati.choose_file = choose_file
     view.setUIDelegate_(delegati)
     view.setNavigationDelegate_(delegati)
     return delegati

@@ -165,6 +165,19 @@ def main():
             return os.path.join(downloads, "%02d-%s" % (scelte["n"], nome))
 
         delegati.choose_destination = scegli
+
+        # Import: il pannello file non si puo' cliccare da un test, quindi la
+        # scelta la fa questa funzione. Registra anche l'ordine delle chiamate:
+        # la conferma deve arrivare DOPO la scelta, perche' un dialogo modale
+        # prima del click sull'input consuma il gesto utente e il pannello non
+        # si apre affatto (era il difetto: Importa sembrava morto).
+        importati = {"percorso": None, "prima_della_conferma": None}
+
+        def scegli_file(_parameters):
+            importati["prima_della_conferma"] = "confirm" not in delegati.chieste
+            return [importati["percorso"]] if importati["percorso"] else None
+
+        delegati.choose_file = scegli_file
         # Tenuto vivo: WKWebView.UIDelegate e' weak.
         vista.setUIDelegate_(delegati)
         vista.setNavigationDelegate_(delegati)
@@ -236,6 +249,34 @@ def main():
         check("annullare non scrive file", len(os.listdir(downloads)) == prima,
               os.listdir(downloads))
         delegati.choose_destination = scegli
+
+        print("\nImporta")
+        # Un preset riconoscibile, in una cartella temporanea: dopo l'import il
+        # file del preset selezionato deve contenerlo.
+        mio = os.path.join(radice, "mio-preset.json")
+        with open(mio, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "name": "da-import", "slots": [],
+                       "audio": {"device": "importato-dal-test"}}, f)
+        importati["percorso"] = mio
+        delegati.chieste.clear()
+        js("document.getElementById('presetUploadBtn').click(); 'ok'")
+        pompa(3.0)
+        check("il pannello di scelta file viene aperto",
+              importati["prima_della_conferma"] is not None, importati)
+        check("e si apre PRIMA della conferma (il gesto non e' consumato)",
+              importati["prima_della_conferma"] is True, importati)
+        selezionato = js("document.getElementById('presetselect')"
+                         ".selectedOptions[0].textContent")
+        percorso_preset = os.path.join(radice, "config", "presets",
+                                       str(selezionato) + ".json")
+        try:
+            with open(percorso_preset, encoding="utf-8") as f:
+                contenuto = json.load(f)
+        except OSError as exc:
+            contenuto = {"errore": str(exc)}
+        check("il file scelto sostituisce il preset selezionato",
+              (contenuto.get("audio") or {}).get("device") == "importato-dal-test",
+              contenuto.get("audio"))
 
         print("\nElimina")
         js("document.getElementById('presetDelete').click(); 'ok'")

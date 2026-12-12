@@ -1250,18 +1250,26 @@ function uploadPreset(file) {
 }
 
 presetUploadBtn.onclick = () => {
-  const name = selectedPresetName();
-  if (!name) return;
-  // Sovrascrive: si chiede conferma col nome giusto (quello del preset), non
-  // con quello del file scelto, altrimenti il messaggio confonde.
-  if (!confirm(`Sovrascrivere il preset "${name}" con il file scelto?`)) return;
+  if (!selectedPresetName()) return;
+  // Il pannello va aperto SUBITO, senza un confirm davanti. In WKWebView un
+  // dialogo modale (confirm) consuma il "gesto utente": il click
+  // programmatico sull'input file che seguiva non apriva piu' niente, e
+  // WebKit non chiamava nemmeno runOpenPanel - quindi Importa sembrava
+  // morto. Verificato: con il confirm davanti il pannello non compare.
   presetUpload.click();
 };
 
 presetUpload.onchange = () => {
   const file = presetUpload.files && presetUpload.files[0];
-  if (file) uploadPreset(file);
   presetUpload.value = "";  // permette di reimportare lo stesso file
+  if (!file) return;
+  // La conferma sta QUI, dopo la scelta: il rischio (sovrascrivere il preset
+  // sbagliato) e' lo stesso, ma ora si puo' nominare anche il file, e il
+  // dialogo non blocca nessun gesto perche' l'upload parte da una fetch.
+  const target = selectedPresetName();
+  if (!target) { presetFlash("Nessun preset", false); return; }
+  if (!confirm(`Sovrascrivere il preset "${target}" con "${file.name}"?`)) return;
+  uploadPreset(file);
 };
 
 // Nuovo / Elimina: agiscono sull'elenco, non sul suono.
