@@ -7,6 +7,32 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [0.3.2] — 2026-12-13
+
+Seconda correzione audio, dal log di una prova reale su Windows: periodo
+**1056 frame** (22 ms), buffer 3168 (66 ms), latenza dichiarata 67 ms ma
+percepita «oltre un secondo».
+
+### Corretto
+
+- **L'accumulo dell'anello diventava latenza permanente.** Il device scrive e
+  il motore legge un periodo per volta: se il motore resta indietro (all'avvio,
+  mentre prepara MIDI e socket, o durante uno stallo) l'eccedenza si accumula e
+  non si smaltisce più. Fino a 66 ms di ritardo in più, oltre all'audio che
+  esce a blocchi già passati. Ora il primo read riallinea sempre, e dopo si
+  riallinea oltre i due periodi di accumulo, contandolo come overrun.
+- **La latenza dichiarata era sbagliata**: divideva per 48000 anche con il
+  device a 44100 (un avvio del log: 60,62 ms dichiarati contro 65,99 reali) e
+  non contava il priming, che su WASAPI resta davanti all'audio (22 ms).
+
+### Noto
+
+- La Focusrite dell'utente espone un periodo di **1056 frame (22 ms)**, non i
+  480 (10 ms) ipotizzati: il pavimento del WASAPI condiviso su quella macchina
+  è più alto di quanto pensassi. Il buffer di 3 periodi (66 ms) è quindi la
+  voce più grossa, ed è l'unico parametro che l'utente può abbassare da
+  Impostazioni → Interfaccia audio.
+
 ## [0.3.1] — 2026-12-13
 
 Release di correzione **audio**, nata da una prova su Windows: «lag altissimo»
@@ -116,6 +142,7 @@ sbagliato (ora la nota viene dalla riga mappata, non dall'indice del tipo).
 Prima release multipiattaforma: Raspberry Pi (arm64) e Linux desktop (amd64)
 come pacchetti `.deb` con modalità desktop/servizio, macOS come `.app`.
 
+[0.3.2]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.3.2
 [0.3.1]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.3.1
 [0.3.0]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.3.0
 [0.2.3]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.2.3
