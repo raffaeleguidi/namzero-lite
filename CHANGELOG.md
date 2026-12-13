@@ -7,6 +7,38 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [0.3.1] — 2026-12-13
+
+Release di correzione **audio**, nata da una prova su Windows: «lag altissimo»
+e «con l'IR accesa fa parecchi click e pop». Erano due difetti veri, non una
+questione di carico della CPU.
+
+### Corretto
+
+- **L'IR faceva click** a ogni periodo quando la lunghezza del blocco audio non
+  è multipla di 64. Su Linux e macOS il periodo è 64 (nessun problema), su
+  WASAPI lo impone il sistema (480 frame = 7,5 blocchi da 64): l'uscita del
+  convolutore correva avanti all'ingresso e i campioni in eccesso venivano
+  buttati, un buco 100 volte al secondo. Ora il convolutore accetta qualunque
+  lunghezza e dichiara **un blocco di latenza** (1,33 ms), che la catena conta
+  (prima diceva zero).
+- **10 ms di latenza in meno su WASAPI**: l'anello di uscita veniva riempito
+  con due periodi di silenzio, che stanno *davanti* all'audio e restano lì. Su
+  WASAPI il periodo è il buffer dell'engine (10 ms), quindi erano 20 ms di
+  ritardo puro. Ora si prime un periodo, con un tetto di 10 ms: su ALSA e
+  macOS non cambia niente (2,7 ms).
+- **Priorità del thread del device WASAPI**: era a priorità normale. Un DPC o
+  un altro processo potevano ritardarlo oltre il periodo, svuotare l'uscita e
+  far sentire un click. Ora è `TIME_CRITICAL`, come il thread DSP.
+
+### Noto
+
+- **L'app non usa ASIO**: passa da WASAPI in modalità condivisa, quindi il
+  mixer di Windows impone il suo periodo. Avere i driver ASIO Focusrite
+  installati non cambia il percorso. Il pavimento resta ~21 ms con l'IR;
+  scendere più giù richiede la modalità esclusiva o un backend ASIO, che non
+  sono in questa release.
+
 ## [0.3.0] — 2026-12-13
 
 Prima release con le **viste per suonare**, un effetto nuovo e i pulsanti dei
@@ -84,6 +116,7 @@ sbagliato (ora la nota viene dalla riga mappata, non dall'indice del tipo).
 Prima release multipiattaforma: Raspberry Pi (arm64) e Linux desktop (amd64)
 come pacchetti `.deb` con modalità desktop/servizio, macOS come `.app`.
 
+[0.3.1]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.3.1
 [0.3.0]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.3.0
 [0.2.3]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.2.3
 [0.2.2]: https://github.com/raffaeleguidi/namzero-lite/releases/tag/0.2.2
