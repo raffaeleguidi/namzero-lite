@@ -193,8 +193,16 @@ Audio
 La config di fabbrica usa il device predefinito di Windows
 (config/presets.json -> audio.device = "default"): in Impostazioni >
 Interfaccia audio scegli la tua interfaccia (XTONE compresa) dall'elenco.
-Il motore apre WASAPI in modalita' condivisa: la latenza e' quella del mixer
-di Windows (circa 10 ms), non i 64 campioni del Raspberry.
+Il motore apre WASAPI in modalita' condivisa: il periodo (la dimensione dei
+blocchi) lo decide il driver, non l'applicazione. Non e' un valore fisso: sulla
+stessa macchina puo' essere 10 ms come 22 ms, e da li' viene quasi tutta la
+latenza. Nel log cerca la riga:
+
+    audio: <device> | 48000 Hz | periodo N frame | ...
+
+e la riga "latenza totale", che ora dice periodo + priming + catena.
+
+Se il ritardo si sente: LATENZA-WINDOWS.md, in questa stessa cartella.
 
 MIDI
 ----
@@ -218,6 +226,7 @@ TCP su 127.0.0.1 e non usa piu' AF_UNIX (che il Python per Windows non espone).
 
 Contenuto
 ---------
+LATENZA-WINDOWS.md        come abbassare la latenza su Windows
 namzero-lite.exe          motore
 web\                      interfaccia
 config\                   preset e mappa MIDI
