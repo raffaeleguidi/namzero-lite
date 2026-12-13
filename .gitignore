@@ -36,3 +36,6 @@ dist/
 # Python: bytecode generato, mai versionato
 __pycache__/
 *.pyc
+
+# Log di prova riportati dai tester (contengono nomi di device locali)
+*.log

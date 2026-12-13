@@ -24,6 +24,14 @@ percepita «oltre un secondo».
 - **La latenza dichiarata era sbagliata**: divideva per 48000 anche con il
   device a 44100 (un avvio del log: 60,62 ms dichiarati contro 65,99 reali) e
   non contava il priming, che su WASAPI resta davanti all'audio (22 ms).
+  Inoltre sommava la **capacità** dell'anello (periodi × periodo) come se
+  fosse sempre piena: diceva 66 ms dove se ne sentono 45, facendo sembrare
+  latenza quello che è margine. Ora stampa periodo + priming + catena, con il
+  margine a parte.
+- Guida **`docs/focusrite-windows.md`**, inclusa nello zip come
+  `LATENZA-WINDOWS.md`: cosa toccare su Windows (device predefinito, mixer
+  virtuali ASUS, formato a 48 kHz, effetti disattivati), cosa non serve
+  cambiare, e la latenza attesa per ogni periodo.
 
 ### Noto
 

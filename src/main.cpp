@@ -2591,7 +2591,14 @@ int main(int argc, char** argv) {
                               static_cast<std::size_t>(io.rate() / 100)));
     const std::size_t latency = chain.latency_frames();
     const double latency_ms = static_cast<double>(latency) * 1000.0 / rate_hz;
-    const double buf_ms = static_cast<double>(io.buffer_frames()) * 1000.0 / rate_hz;
+    // Il termine che conta NON e' la capacita' dell'anello (periodi x periodo):
+    // in regime l'anello tiene un periodo, non tutti. Stampare la capacita'
+    // diceva 66 ms dove se ne sentono 45, e leggeva come "troppa latenza"
+    // qualcosa che e' margine di sicurezza. Si stampa il periodo (il ritardo
+    // che l'audio subisce davvero passando per la quantizzazione) e la
+    // capacita' a parte, chiamandola margine.
+    const double buf_ms = static_cast<double>(io.period_frames()) * 1000.0 / rate_hz;
+    const double cap_ms = static_cast<double>(io.buffer_frames()) * 1000.0 / rate_hz;
     // Il silenzio del priming sta davanti all'audio e in CoreAudio/WASAPI resta
     // nell'anello: e' latenza anche lui. Non lo si dichiarava, e su Windows con
     // periodo 1056 erano 22 ms non contati.
@@ -2599,10 +2606,12 @@ int main(int argc, char** argv) {
     std::printf("latenza elaborazione: %zu campioni (%.2f ms) — nessun ritardo "
                 "aggiunto dalla catena\n", latency, latency_ms);
     if (io.online()) {
-        std::printf("latenza totale: %.2f ms (buffer %u frame, %.2f ms, + %.2f ms di "
-                    "priming, + %.2f ms di catena)\n",
-                    buf_ms + prime_ms + latency_ms, io.buffer_frames(), buf_ms,
-                    prime_ms, latency_ms);
+        std::printf("latenza totale: %.2f ms (periodo %u frame, %.2f ms, + %.2f ms di "
+                    "priming, + %.2f ms di catena; margine anello %.2f ms)\n",
+                    buf_ms + prime_ms + latency_ms, io.period_frames(), buf_ms,
+                    prime_ms, latency_ms, cap_ms);
+        std::printf("  il periodo lo decide il driver: se e' grande, la latenza non "
+                    "scende con piu' CPU. Con WASAPI condiviso non lo si impone.\n");
     }
     std::printf("tasti: g gate | c comp | o overdrive | k modello drive | p modo delay | + - volume amp\n"
                 "        m mod | w tipo mod | , . filter\n"

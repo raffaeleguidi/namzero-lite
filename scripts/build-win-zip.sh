@@ -162,6 +162,12 @@ PY
 
 cp packaging/windows/namzero-lite-portable.py "$STAGE/namzero-lite-portable.py"
 
+# Guida alla latenza: e' il primo posto dove guarda chi ha il ritardo alto, e
+# dentro lo zip la trova senza andare sul repository.
+if [ -f docs/focusrite-windows.md ]; then
+  cp docs/focusrite-windows.md "$STAGE/LATENZA-WINDOWS.md"
+fi
+
 cat > "$STAGE/LEGGIMI.txt" <<'TXT'
 namzero-lite - pacchetto portabile (Windows x64)
 ================================================
