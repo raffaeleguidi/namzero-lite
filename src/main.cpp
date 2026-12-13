@@ -2677,7 +2677,25 @@ int main(int argc, char** argv) {
     // gli ultimi 4096 campioni ~15 volte al secondo.
     namzero::TunerTap tuner_tap;
 
-    if (audio_online && !io.prime_playback(2 * io.period_frames())) {
+    // Priming del playback: si riempie l'anello di uscita di silenzio, cosi'
+    // il device non trova il vuoto alla prima callback. Quel silenzio pero'
+    // sta DAVANTI all'audio e resta li' in regime: e' latenza aggiunta, non un
+    // cuscino temporaneo.
+    //
+    // Regola: un periodo, e mai piu' di 10 ms.
+    //   - ALSA/macOS, periodo 64: 2 periodi = 128 frame = 2,7 ms. Si teneva
+    //     cosi' (un periodo solo sarebbe 1,3 ms, margine inutile).
+    //   - WASAPI, dove "periodo" e' il buffer dell'engine (480 frame = 10 ms):
+    //     2 periodi erano 960 frame = 20 ms di ritardo puro. Con la macchina
+    //     dell'utente che suona "lag altissimo" era meta' del problema.
+    //   - periodi grandi (2048 su ALSA): si prime comunque un periodo intero,
+    //     altrimenti la prima callback trova l'anello mezzo vuoto.
+    // Il minimo di 10 ms evita di scendere sotto un periodo quando il periodo
+    // e' grande; il massimo evita di aggiungere ritardo quando e' gia' grande.
+    const std::size_t period = io.period_frames();
+    const std::size_t prime_max = static_cast<std::size_t>(io.rate() / 100);  // 10 ms
+    const std::size_t prime = std::max(period, std::min(2 * period, prime_max));
+    if (audio_online && !io.prime_playback(prime)) {
         std::fprintf(stderr,
                      "attenzione: priming del playback fallito, "
                      "possibile underrun iniziale\n");
