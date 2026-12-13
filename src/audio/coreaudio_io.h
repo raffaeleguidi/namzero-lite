@@ -96,6 +96,9 @@ private:
     AudioDeviceID dev_id_ = kAudioObjectUnknown;
     AudioDeviceIOProcID proc_ = nullptr;
     std::atomic<bool> running_{false};
+    // Falso finche' il loop applicativo non ha letto il primo periodo: serve
+    // a scartare l'accumulo iniziale (vedi read_i32).
+    bool primed_read_ = false;
     std::atomic<bool> stopping_{false};
 
     std::string device_;

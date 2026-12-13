@@ -88,6 +88,9 @@ private:
 
     std::thread thread_;
     std::atomic<bool> running_{false};
+    // Falso finche' il loop applicativo non ha letto il primo periodo: serve
+    // a scartare l'accumulo iniziale (vedi read_i32).
+    bool primed_read_ = false;
     std::atomic<bool> stopping_{false};
     // Errore fatale dal thread del device (device invalidato): read/write
     // devono smettere di aspettare e far riaprire il motore.

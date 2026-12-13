@@ -57,6 +57,21 @@ struct FrameRing {
         return n;
     }
 
+    // Scarta campioni senza copiarli: serve a riallineare quando il produttore
+    // e' andato avanti piu' del consumatore. Senza, l'accumulo resta per
+    // sempre e diventa latenza: e' quello che succede all'avvio, quando il
+    // device riempie l'anello mentre il motore finisce di preparare MIDI e
+    // socket, e che puo' ripetersi a ogni stallo del thread applicativo.
+    std::size_t discard(std::size_t frames) {
+        std::size_t r = read.load(std::memory_order_relaxed);
+        const std::size_t w = write.load(std::memory_order_acquire);
+        const std::size_t avail = (w >= r) ? (w - r) : (capacity + 1 - r + w);
+        const std::size_t n = std::min(frames, avail);
+        r = (r + n) % (capacity + 1);
+        read.store(r, std::memory_order_release);
+        return n;
+    }
+
     std::size_t pop(int32_t* dst, std::size_t frames) {
         std::size_t r = read.load(std::memory_order_relaxed);
         const std::size_t w = write.load(std::memory_order_acquire);

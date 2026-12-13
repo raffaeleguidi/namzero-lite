@@ -2576,14 +2576,33 @@ int main(int argc, char** argv) {
     // un'altra cosa: e' il buffer ALSA, che dipende da quanti frame si
     // accumulano prima di poter suonare. Stamparli insieme evita che uno "0"
     // venga letto come "nessun ritardo".
+    // Il rate non e' sempre 48000: su Windows il device puo' negoziare 44100
+    // (misurato sul campo: periodo 970 frame a 44,1 kHz). Dividere per 48000
+    // sottostimava la latenza del 9% proprio quando il numero conta.
+    const double rate_hz = io.rate() > 0 ? static_cast<double>(io.rate()) : 48000.0;
+    // Quanto silenzio si mette davanti al primo blocco. Si calcola qui perche'
+    // la latenza stampata deve contarlo, e si usa piu' sotto.
+    //
+    // Regola: un periodo, e mai piu' di 10 ms - la regola e' spiegata dove si
+    // applica (prime_playback piu' avanti).
+    const std::size_t priming_frames = std::max<std::size_t>(
+        io.period_frames(),
+        std::min<std::size_t>(2 * io.period_frames(),
+                              static_cast<std::size_t>(io.rate() / 100)));
     const std::size_t latency = chain.latency_frames();
-    const double latency_ms = static_cast<double>(latency) * 1000.0 / 48000.0;
-    const double buf_ms = static_cast<double>(io.buffer_frames()) * 1000.0 / 48000.0;
+    const double latency_ms = static_cast<double>(latency) * 1000.0 / rate_hz;
+    const double buf_ms = static_cast<double>(io.buffer_frames()) * 1000.0 / rate_hz;
+    // Il silenzio del priming sta davanti all'audio e in CoreAudio/WASAPI resta
+    // nell'anello: e' latenza anche lui. Non lo si dichiarava, e su Windows con
+    // periodo 1056 erano 22 ms non contati.
+    const double prime_ms = static_cast<double>(priming_frames) * 1000.0 / rate_hz;
     std::printf("latenza elaborazione: %zu campioni (%.2f ms) — nessun ritardo "
                 "aggiunto dalla catena\n", latency, latency_ms);
     if (io.online()) {
-        std::printf("latenza totale: %.2f ms (buffer %u frame, %.2f ms, + %.2f ms di catena)\n",
-                    buf_ms + latency_ms, io.buffer_frames(), buf_ms, latency_ms);
+        std::printf("latenza totale: %.2f ms (buffer %u frame, %.2f ms, + %.2f ms di "
+                    "priming, + %.2f ms di catena)\n",
+                    buf_ms + prime_ms + latency_ms, io.buffer_frames(), buf_ms,
+                    prime_ms, latency_ms);
     }
     std::printf("tasti: g gate | c comp | o overdrive | k modello drive | p modo delay | + - volume amp\n"
                 "        m mod | w tipo mod | , . filter\n"
@@ -2692,9 +2711,7 @@ int main(int argc, char** argv) {
     //     altrimenti la prima callback trova l'anello mezzo vuoto.
     // Il minimo di 10 ms evita di scendere sotto un periodo quando il periodo
     // e' grande; il massimo evita di aggiungere ritardo quando e' gia' grande.
-    const std::size_t period = io.period_frames();
-    const std::size_t prime_max = static_cast<std::size_t>(io.rate() / 100);  // 10 ms
-    const std::size_t prime = std::max(period, std::min(2 * period, prime_max));
+    const std::size_t prime = priming_frames;
     if (audio_online && !io.prime_playback(prime)) {
         std::fprintf(stderr,
                      "attenzione: priming del playback fallito, "

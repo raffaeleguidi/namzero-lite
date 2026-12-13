@@ -209,6 +209,12 @@ add_executable(convolver_latency_test test/convolver_latency_test.cpp
 target_include_directories(convolver_latency_test PRIVATE src)
 add_test(NAME convolver_latency COMMAND convolver_latency_test)
 
+# Anello del device: il riallineamento (discard) e' quello che impedisce a un
+# accumulo di diventare latenza permanente.
+add_executable(frame_ring_test test/frame_ring_test.cpp)
+target_include_directories(frame_ring_test PRIVATE src)
+add_test(NAME frame_ring COMMAND frame_ring_test)
+
 # Periodi NON multipli del blocco interno: e' il caso normale su WASAPI (il
 # periodo lo impone il sistema, 480 frame = 7,5 blocchi da 64). Con la versione
 # precedente l'uscita perdeva campioni li' e l'IR faceva click a ogni periodo.

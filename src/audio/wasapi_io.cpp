@@ -521,6 +521,7 @@ WasapiDuplex::~WasapiDuplex() { close(); }
 
 void WasapiDuplex::clear() {
     running_.store(false, std::memory_order_release);
+    primed_read_ = false;  // riapertura: il primo read riallinea di nuovo
     failed_.store(false, std::memory_order_release);
     void** handles[] = {&in_event_, &out_event_, &cap_event_, &render_event_, &ready_event_};
     for (void** h : handles) {
@@ -944,6 +945,24 @@ long WasapiDuplex::read_i32(int32_t* dst, std::size_t frames) {
     if (!online()) return -EIO;
     if (frames == 0) return 0;
     if (frames > static_cast<std::size_t>(buffer_frames_)) return -EINVAL;
+
+    // Riallineamento (vedi CoreAudio, stessa ragione): con WASAPI il periodo
+    // e' grande - qui 1056 frame, 22 ms - e bastano pochi stalli perche'
+    // l'accumulo diventi un ritardo permanente di centinaia di millisecondi.
+    // Al PRIMO read si scarta sempre l'eccedenza oltre un periodo: e' il
+    // tempo speso fra l'apertura del device e l'inizio del loop (MIDI, socket,
+    // LED, stampe) durante il quale il device ha gia' riempito l'anello. Non
+    // c'e' audio da preservare, quindi non si sente niente.
+    // Dopo, si scarta solo se l'accumulo supera due periodi: un click raro e'
+    // meglio di un ritardo che cresce, ma non lo si fa per un blocco di
+    // scarto fisiologico.
+    const std::size_t accumulo = in_ring_.used();
+    const bool primo = !primed_read_;
+    primed_read_ = true;
+    if (primo || accumulo > 2 * frames) {
+        if (accumulo > frames) in_ring_.discard(accumulo - frames);
+        if (!primo) overruns_.fetch_add(1, std::memory_order_relaxed);
+    }
 
     std::size_t done = 0;
     int idle = 0;
