@@ -120,6 +120,10 @@ def main():
     env["NAMZERO_ROOT"] = radice
     env["NAMZERO_WEB_PORT"] = str(porta_http)
     env["NAMZERO_WEB_BIND"] = "127.0.0.1"
+    # Lock separato: senza, se l'app e' aperta (tiene /tmp/namzero-lite.lock)
+    # il motore di prova non parte, tutte le pagine restano senza stato e il
+    # test fallisce per un motivo che non c'entra con la UI.
+    env["NAMZERO_LOCK"] = os.path.join(radice, "engine.lock")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     # cwd = radice di prova: il motore apre config/presets.json RELATIVO alla

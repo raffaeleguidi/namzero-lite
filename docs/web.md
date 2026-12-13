@@ -122,10 +122,19 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   catena: `comp`, `filter`, `drive`, `mod`, `delay`, `reverb` e `boost`.
   Acceso = il colore del pedale nella pedaliera; spento = lo stesso colore
   molto desaturato e scurito (`nzDim()` in `web/views.js`), cosi' si riconosce
-  il pedale senza che "spento" illumini lo schermo. Toccando un blocco si
+  il pedale senza che "spento" illumini lo schermo. Sotto il nome va la
+  **variante attiva** (`klon`, `chorus`, `ping-pong`…): lo stato lo dice gia'
+  il colore, quindi non si scrive "acceso/spento". Chi non ha varianti (comp,
+  filter, reverb, boost) resta senza seconda riga. Toccando un blocco si
   accende/spegne l'effetto, tranne **filter**, che e' solo indicatore (si
-  accende con l'auto-engage dell'espressione) e **boost**, che vive nel rack
-  delle opzioni generali (il blocco lo dice).
+  accende con l'auto-engage dell'espressione).
+
+  Nota per chi tocca il CSS: **niente `transition`** su `background-color` e
+  `color` di `.blocco`. In WKWebView una transizione su un elemento che cambia
+  classe dopo il primo disegno non avanza: il blocco resta per sempre coi
+  colori iniziali (sfondo pagina, testo chiaro) e il computed style non si
+  aggiorna nemmeno forzando un reflow. Verificato campionando i pixel dello
+  screenshot, dopo aver visto i blocchi "sparire".
 
   **Preset** mostra tutti gli slot come blocchi con numero e nome: quello in
   onda e' riempito d'accento, gli altri restano neutri. Il numero e' quello dei
@@ -134,7 +143,14 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   questa canzone -> guardo cosa e' acceso" e' due click.
 
   Le tre viste si raggiungono fra loro: dalla pedaliera (Preset, Stomp), dalla
-  stomp (Preset, Edit) e dalla lista (Stomp, Edit). I metadati condivisi
+  stomp (Preset, Edit) e dalla lista (Stomp, Edit).
+
+  Nella pedaliera **Nuovo / Elimina / Esporta / Importa** stanno nel menu **⋯**
+  accanto alla combo: su schermi stretti i quattro pulsanti non ci stavano
+  sulla riga. Il menu e' `position:fixed` e si posiziona al momento
+  dell'apertura (dentro l'header lo avrebbe tagliato `overflow:hidden`); si
+  chiude con un click fuori, con Esc e quando la finestra di scelta file
+  ritorna. L'esito dei comandi compare sul **⋯** perche' il menu si chiude. I metadati condivisi
   (nomi e colori dei blocchi) stanno in `web/views.js`, il ponte live in
   `web/live.js`: nessuna delle due pagine duplica `SLOTS` o il codice SSE.
 - **Salva preset**: scrive tutto lo stato live nel preset corrente.

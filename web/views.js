@@ -76,24 +76,50 @@ function nzHslToHex(h, s, l) {
   return "#" + to(rgb[0]) + to(rgb[1]) + to(rgb[2]);
 }
 
-// Quanto spegnere. Due vincoli opposti, misurati sugli screenshot veri:
-//   - con saturazione 0.16 tutti gli spenti diventavano marrone-grigio e non si
-//     distinguevano fra loro (comp e filter quasi uguali): il colore deve
-//     restare riconoscibile;
-//   - troppo alta e il blocco spento compete con uno acceso.
-// 0.30 di saturazione e 0.235 di luminosita' stanno in mezzo: la tinta si
-// legge, la luminanza resta bassa (sotto 0.12 di luminanza relativa) quindi il
-// testo chiaro del CSS ha contrasto abbondante e un blocco spento non
-// "illumina" la schermata.
-const NZ_DIM_SATURATION = 0.30;
-const NZ_DIM_LIGHTNESS = 0.235;
+// Quanto spegnere. Tre vincoli, misurati sugli screenshot veri:
+//   - troppo poco e un blocco spento sembra acceso (con L 0.235 il filter
+//     spento aveva ancora un corpo marrone ben visibile);
+//   - troppo e le tinte collassano fra loro: il colore serve a riconoscere il
+//     pedale anche da spento, quindi deve restare (0.22 di saturazione tiene
+//     la tinta, la luminanza bassa non lascia spazio a errori di arrotondamento
+//     a 8 bit: i sette spenti restano tutti diversi);
+//   - il testo deve restare leggibile: a L 0.15 il contrasto del testo spento
+//     e' ~8:1.
+const NZ_DIM_SATURATION = 0.22;
+const NZ_DIM_LIGHTNESS = 0.15;
 
 function nzDim(hex) {
   const [h, , ] = nzRgbToHsl(nzHexToRgb(hex));
   return nzHslToHex(h, NZ_DIM_SATURATION, NZ_DIM_LIGHTNESS);
 }
 
+// ── variante attiva di un blocco ───────────────────────────────────────────
+// Sotto il nome va scritta la variante scelta (klon, chorus, ping-pong...), non
+// "acceso/spento": lo stato si legge gia' dal colore, la variante no. Chi non
+// ne ha una (comp, reverb, boost) resta senza seconda riga.
+//
+// Il filter non ha varianti selezionabili: e' sempre il wah, e il blocco si
+// chiama gia' "Filter". Non si scrive niente.
+const NZ_VARIANTE = {
+  drive: function (st) { return (st.slots && st.slots.drive && st.slots.drive.type) || ""; },
+  mod: function (st) { return (st.slots && st.slots.mod && st.slots.mod.type) || ""; },
+  delay: function (st) { return (st.slots && st.slots.delay && st.slots.delay.mode) || ""; },
+};
+
+// "ping_pong" -> "ping-pong": il trattino basso e' il nome nel file, non come
+// si scrive.
+function nzVariante(st, id) {
+  const f = NZ_VARIANTE[id];
+  if (!f) return "";
+  // Stato assente (motore appena partito, o chiamata da un test): stringa
+  // vuota, non un'eccezione che fermerebbe l'aggiornamento di tutti i blocchi.
+  if (!st || !st.slots) return "";
+  const v = String(f(st) || "");
+  return v.replace(/_/g, "-");
+}
+
 if (typeof module !== "undefined" && module.exports) {
   // Usato dai test Node: senza browser non c'e' window.
-  module.exports = { NZ_STOMP_BLOCKS, nzDim, nzHexToRgb, nzRgbToHsl, nzHslToHex };
+  module.exports = { NZ_STOMP_BLOCKS, NZ_VARIANTE, nzDim, nzVariante,
+                     nzHexToRgb, nzRgbToHsl, nzHslToHex };
 }

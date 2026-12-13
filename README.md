@@ -85,12 +85,14 @@ Chocolate via BLE.
   e' solo indicatore) e **Preset** (tutti gli slot a blocchi con numero;
   quello in onda e' colorato, gli altri neutri; sceglierne uno porta alla
   stomp)
-- **Nuovo** ed **Elimina** nella pedaliera: il nuovo si crea **subito dopo**
-  quello attivo, copiandolo (e il motore ci si sposta sopra), l'eliminazione
-  chiede conferma, chiude il buco (gli slot successivi scalano) e conserva il
-  file come `.bak`. Attenzione: creare in mezzo sposta gli slot successivi,
-  quindi i Program Change della G-Board (PC 0-7 = slot 0-7) puntano a un
-  preset diverso finché non si riordina da *Impostazioni → Preset*
+- **Nuovo / Elimina / Esporta / Importa** raccolti nel menu **⋯** accanto alla
+  combo dei preset (su schermi stretti non ci stavano sulla riga). Il nuovo si
+  crea **subito dopo** quello attivo, copiandolo (e il motore ci si sposta
+  sopra); l'eliminazione chiede conferma, chiude il buco (gli slot successivi
+  scalano) e conserva il file come `.bak`. Attenzione: creare in mezzo sposta
+  gli slot successivi, quindi i Program Change della G-Board (PC 0-7 = slot
+  0-7) puntano a un preset diverso finché non si riordina da *Impostazioni →
+  Preset*
 - **Esporta / Importa** il preset selezionato: trasferimento manuale fra due
   macchine. L'import sovrascrive il preset corrente, con backup
 - **Tab Preset** in Impostazioni: elenco completo con Su/Giù/Rinomina/Cancella,

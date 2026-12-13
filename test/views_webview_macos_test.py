@@ -79,6 +79,10 @@ def main():
     env["NAMZERO_ROOT"] = radice
     env["NAMZERO_WEB_PORT"] = str(porta)
     env["NAMZERO_WEB_BIND"] = "127.0.0.1"
+    # Lock separato: senza, se l'app e' aperta (tiene /tmp/namzero-lite.lock)
+    # il motore di prova non parte, tutte le pagine restano senza stato e il
+    # test fallisce per un motivo che non c'entra con la UI.
+    env["NAMZERO_LOCK"] = os.path.join(radice, "engine.lock")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     # cwd = radice di prova: il motore apre config/presets.json relativo alla
@@ -215,10 +219,16 @@ def main():
         check("il tap non cambia niente",
               js("document.querySelector('[data-id=filter]').className") == prima,
               [prima, js("document.querySelector('[data-id=filter]').className")])
-        # Lo stato lo comanda il pedale: il motore lo riporta comunque.
-        check("ma lo stato resta mostrato (acceso o spento, non vuoto)",
-              js("document.querySelector('[data-id=filter] .stato').textContent")
-              in ("acceso", "spento"))
+        # Lo stato lo comanda il pedale: il motore lo riporta comunque, e il
+        # blocco lo colora. La seconda riga porta la VARIANTE, e il filter non
+        # ne ha una: resta vuota.
+        check("il colore segue lo stato del motore",
+              js("document.querySelector('[data-id=filter]')"
+                 ".classList.contains('acceso') || "
+                 "document.querySelector('[data-id=filter]')"
+                 ".classList.contains('spento')") is True)
+        check("e la seconda riga resta vuota (nessuna variante)",
+              js("document.querySelector('[data-id=filter] .stato').textContent") == "")
 
         # ── preset ───────────────────────────────────────────────────────
         print("\nPreset")
@@ -257,6 +267,43 @@ def main():
         check("la pedaliera ha i link a preset e stomp",
               js("!!document.querySelector('a[href=\"preset.html\"]') && "
                  "!!document.querySelector('a[href=\"stomp.html\"]')") is True)
+
+        # ── menu dei comandi del preset ──────────────────────────────────
+        print("\nMenu Nuovo/Elimina/Esporta/Importa")
+        def classe_menu():
+            return str(js("document.getElementById('presetMenuList')"
+                          ".className"))
+
+        check("esiste il pulsante che apre il menu",
+              js("!!document.getElementById('presetMenu')") is True)
+        check("all'inizio e' chiuso", "open" not in classe_menu())
+        js("document.getElementById('presetMenu').click(); 'ok'")
+        pompa(0.5)
+        check("il click lo apre", "open" in classe_menu())
+        check("con le quattro voci",
+              js("document.querySelectorAll('#presetMenuList .act').length") == 4)
+        check("il menu resta dentro la finestra",
+              js("(()=>{const r=document.getElementById('presetMenuList')"
+                 ".getBoundingClientRect();"
+                 "return r.left>=0 && r.top>=0 && r.right<=innerWidth && "
+                 "r.bottom<=innerHeight;})()") is True)
+        check("aria-expanded lo dice",
+              js("document.getElementById('presetMenu')"
+                 ".getAttribute('aria-expanded')") == "true")
+        # Un click fuori lo chiude, altrimenti coprirebbe la pedaliera.
+        js("document.body.click(); 'ok'")
+        pompa(0.4)
+        check("un click fuori lo chiude", "open" not in classe_menu())
+        # Elimina chiede conferma: qui risponde "no" (nessun delegato che
+        # confermi), quindi non deve togliere niente.
+        quante = js("document.querySelectorAll('#presetselect option').length")
+        js("document.getElementById('presetMenu').click(); 'ok'")
+        pompa(0.3)
+        js("document.getElementById('presetDelete').click(); 'ok'")
+        pompa(2.5)
+        check("dopo Elimina (annullato) i preset sono gli stessi",
+              js("document.querySelectorAll('#presetselect option').length") == quante)
+        check("il menu si e' chiuso", "open" not in classe_menu())
     finally:
         for p in (web, motore):
             if p is not None:

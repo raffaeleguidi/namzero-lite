@@ -57,6 +57,21 @@ h1 { font-size:16px; margin:0; font-weight:600; letter-spacing:.5px; }
 #actions { display:flex; gap:8px; align-items:center; }
 
 #menu { display:none; }
+/* Menu dei quattro comandi del preset. Sta in position:fixed e fuori
+   dall'header: dentro #status verrebbe tagliato (su mobile ha overflow:hidden,
+   per tenere ferma la combo) e l'header stesso ha un transform su #right che
+   romperebbe un figlio absolute. */
+#presetMenuList { position:fixed; z-index:40; display:none; flex-direction:column;
+  align-items:stretch; gap:6px; min-width:158px; padding:8px;
+  background:var(--card); border:1px solid var(--line); border-radius:10px;
+  box-shadow:0 10px 28px rgba(0,0,0,.55); }
+#presetMenuList.open { display:flex; }
+/* Altezza intera e non frazionaria: su macOS il testo a meta' pixel viene
+   disegnato piu' chiaro di quello allineato, e due voci del menu sembravano
+   "spente" rispetto alle altre pur avendo lo stesso colore. */
+#presetMenuList .act { justify-content:flex-start; text-align:left;
+  padding:0 12px; min-height:36px; }
+#presetMenuList.hidden { display:none; }
 #spinner { position:fixed; inset:0; background:rgba(8,10,14,.6); display:flex; align-items:center; justify-content:center; z-index:50; backdrop-filter:blur(2px); }
 #spinner.hidden { display:none; }
 #spinner .ring { width:64px; height:64px; border:5px solid rgba(255,255,255,.15); border-top-color:#4fd1c5; border-radius:50%; animation:spinner-spin .8s linear infinite; }
@@ -268,7 +283,8 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
   #status { gap:4px; overflow:hidden; min-width:0; }
   #statustext { font-size:15px; flex:0 0 auto; }
   #presetselect { flex:1 1 auto; font-size:16px; padding:3px 6px; max-width:34vw; }
-  #presetDownload, #presetUploadBtn, #presetNew, #presetDelete { padding:3px 6px; font-size:12px; flex:0 0 auto; }
+  #presetMenuList .act { min-height:44px; font-size:14px; }
+  #presetMenu { padding:3px 8px; font-size:16px; flex:0 0 auto; }
   #menu { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
           width:42px; height:42px; padding:0; font-size:18px; margin-left:0; }
   #actions { display:none; position:absolute; top:calc(100% - 2px); right:calc(4px + env(safe-area-inset-right));
@@ -313,7 +329,7 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
 <body>
 <header>
   <h1>namzero-lite</h1>
-  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><button class="act" id="presetNew" type="button" title="Crea un preset nuovo in fondo alla lista, copiando quello attivo" aria-label="nuovo preset" style="padding:3px 8px;font-size:13px">Nuovo</button><button class="act" id="presetDelete" type="button" title="Cancella il preset selezionato (il file resta come .bak)" aria-label="cancella preset" style="padding:3px 8px;font-size:13px">Elimina</button><a class="act" id="presetDownload" href="#" download title="Esporta il preset selezionato come file .json, per copiarlo su un'altra macchina" aria-label="esporta preset" style="padding:3px 8px;font-size:13px">Esporta</a><button class="act" id="presetUploadBtn" type="button" title="Importa un preset da un file .json, nel preset che scegli a sinistra" aria-label="importa preset" style="padding:3px 8px;font-size:13px">Importa</button><input id="presetUpload" type="file" accept=".json,application/json" hidden>
+  <span id="status"><span id="statustext">…</span><select id="presetselect" title="preset" aria-label="preset"></select><button class="act" id="renameBtn" type="button" title="rinomina preset" aria-label="rinomina preset" style="padding:3px 8px;font-size:13px">✎</button><input id="renameInput" class="hidden" maxlength="32" style="font-size:18px;font-weight:600;color:#fff;background:var(--card);border:1px solid var(--acc);border-radius:6px;padding:3px 8px;width:160px;min-width:0"><button class="act" id="presetMenu" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="presetMenuList" title="altre azioni sul preset" aria-label="altre azioni sul preset" style="padding:3px 8px;font-size:15px">⋯</button>
   <!-- Misuratore di uscita: barra RMS (quanto esce adesso) e tacca del picco
        recente. Serve a uniformare i livelli fra preset: si guarda il picco a
        parita' di pennata, non a orecchio. In dBFS, -60..0. -->
@@ -333,6 +349,13 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
     </div>
   </div>
 </header>
+<div id="presetMenuList" class="hidden" role="menu" aria-label="azioni sul preset">
+  <button class="act" id="presetNew" type="button" role="menuitem" title="crea un preset nuovo, subito dopo quello attivo, copiandolo">Nuovo</button>
+  <button class="act" id="presetDelete" type="button" role="menuitem" title="cancella il preset selezionato (il file resta come .bak)">Elimina</button>
+  <a class="act" id="presetDownload" href="#" download role="menuitem" title="esporta il preset selezionato come file .json">Esporta</a>
+  <button class="act" id="presetUploadBtn" type="button" role="menuitem" title="importa un preset da un file .json, nel preset selezionato">Importa</button>
+  <input id="presetUpload" type="file" accept=".json,application/json" hidden>
+</div>
 <div id="aubar" class="hidden" role="status" aria-live="polite"></div>
 <main id="board"></main>
 <div id="spinner" class="hidden"><div class="ring"></div></div>
@@ -1221,6 +1244,8 @@ function presetFlash(text, ok) {
     presetUploadBtn.textContent = "Importa";
     presetUploadBtn.classList.remove("saved", "err");
   }, ok ? 1400 : 2200);
+  // Il menu e' gia' chiuso: l'esito va visto in testata (vedi presetMenuFlash).
+  presetMenuFlash(text, ok);
 }
 
 // L'import sovrascrive il preset selezionato: il nome del file di destinazione
@@ -1264,6 +1289,7 @@ presetUploadBtn.onclick = () => {
 presetUpload.onchange = () => {
   const file = presetUpload.files && presetUpload.files[0];
   presetUpload.value = "";  // permette di reimportare lo stesso file
+  closePresetMenu();
   if (!file) return;
   // La conferma sta QUI, dopo la scelta: il rischio (sovrascrivere il preset
   // sbagliato) e' lo stesso, ma ora si puo' nominare anche il file, e il
@@ -1290,6 +1316,21 @@ function presetOpMsg(btn, text, isErr) {
   btn.textContent = text;
   btn.classList.toggle("err", !!isErr);
   btn._t = setTimeout(() => { btn.textContent = label; btn.classList.remove("err"); }, 2200);
+  // I quattro comandi ora stanno in un menu che si chiude al click: l'esito
+  // scritto sul pulsante non lo vedrebbe nessuno. Si mostra sul "..." in
+  // testata, che resta visibile.
+  presetMenuFlash(text, !isErr);
+}
+
+function presetMenuFlash(text, ok) {
+  clearTimeout(presetMenuFlash._t);
+  presetMenuBtn.classList.remove("saved", "err");
+  presetMenuBtn.textContent = text;
+  presetMenuBtn.classList.add(ok ? "saved" : "err");
+  presetMenuFlash._t = setTimeout(() => {
+    presetMenuBtn.textContent = "\u22ef";
+    presetMenuBtn.classList.remove("saved", "err");
+  }, ok ? 1400 : 2200);
 }
 const presetNewBtn = document.getElementById("presetNew");
 const presetDelBtn = document.getElementById("presetDelete");
@@ -1371,6 +1412,62 @@ renameInput.onblur = () => { if (renaming) commitRename(); };
 
 // Menu hamburger (solo sotto 720 px): contiene gli stessi undo/Salva/settings
 // dell'header desktop, con gli stessi handler.
+// ── menu dei comandi del preset (Nuovo/Elimina/Esporta/Importa) ────────────
+// Il pannello e' position:fixed e viene posizionato sotto il pulsante al
+// momento dell'apertura: cosi' non lo taglia nessun contenitore e resta
+// dentro la finestra anche su schermi stretti (si allinea a destra del
+// pulsante e poi si limita ai bordi).
+const presetMenuBtn = document.getElementById("presetMenu");
+const presetMenuList = document.getElementById("presetMenuList");
+function closePresetMenu() {
+  presetMenuList.classList.remove("open");
+  presetMenuList.classList.add("hidden");
+  presetMenuBtn.setAttribute("aria-expanded", "false");
+}
+function openPresetMenu() {
+  presetMenuList.classList.remove("hidden");
+  presetMenuList.classList.add("open");
+  const r = presetMenuBtn.getBoundingClientRect();
+  const w = presetMenuList.offsetWidth || 160;
+  const h = presetMenuList.offsetHeight || 180;
+  const margine = 8;
+  let left = r.right - w;
+  left = Math.max(margine, Math.min(left, window.innerWidth - w - margine));
+  // Sotto il pulsante; se non c'e' spazio si apre sopra.
+  let top = r.bottom + 6;
+  if (top + h > window.innerHeight - margine) top = Math.max(margine, r.top - h - 6);
+  // Arrotondato all'intero: il pannello a meta' pixel fa disegnare il testo
+  // sfocato/piu' chiaro su macOS, e due voci del menu sembravano spente.
+  presetMenuList.style.left = Math.round(left) + "px";
+  presetMenuList.style.top = Math.round(top) + "px";
+  presetMenuBtn.setAttribute("aria-expanded", "true");
+}
+presetMenuBtn.onclick = (e) => {
+  e.stopPropagation();
+  if (presetMenuList.classList.contains("open")) closePresetMenu();
+  else openPresetMenu();
+};
+// Un comando chiude il menu. "Importa" no: deve restare aperto mentre si
+// sceglie il file (chiuderlo prima nasconderebbe l'input che sta per essere
+// cliccato) e si chiude quando il dialogo ritorna.
+presetMenuList.addEventListener("click", (e) => {
+  const voce = e.target.closest("button, a");
+  if (!voce) return;
+  if (voce.id === "presetUploadBtn" || voce.id === "presetUpload") return;
+  closePresetMenu();
+});
+document.addEventListener("click", (e) => {
+  if (!presetMenuList.classList.contains("open")) return;
+  if (presetMenuList.contains(e.target) || presetMenuBtn.contains(e.target)) return;
+  closePresetMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closePresetMenu(); closeMenu(); }
+});
+// Finestra di scelta file chiusa (scelta o annullata): si richiude il menu.
+window.addEventListener("focus", closePresetMenu);
+window.addEventListener("resize", closePresetMenu);
+
 const menuBtn = document.getElementById("menu");
 const actionsEl = document.getElementById("actions");
 function closeMenu() {

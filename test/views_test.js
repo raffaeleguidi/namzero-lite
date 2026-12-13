@@ -77,6 +77,30 @@ function hsl(hex) {
         [...visti.entries()].map(([k, id]) => k + ":" + id));
 }
 
+// ── variante attiva ────────────────────────────────────────────────────────
+{
+  console.log("\nvariante mostrata sotto il nome");
+  const st = {slots: {
+    drive: {type: "tubescreamer"},
+    mod: {type: "univibe"},
+    delay: {mode: "ping_pong_stereo"},
+    filter: {on: true},
+  }};
+  check("drive: il tipo", v.nzVariante(st, "drive") === "tubescreamer");
+  check("mod: il tipo", v.nzVariante(st, "mod") === "univibe");
+  // Il trattino basso e' nel nome del file, non si scrive.
+  check("delay: il modo con il trattino", v.nzVariante(st, "delay") === "ping-pong-stereo",
+        v.nzVariante(st, "delay"));
+  check("filter: niente variante", v.nzVariante(st, "filter") === "");
+  check("comp: niente variante", v.nzVariante(st, "comp") === "");
+  check("boost: niente variante", v.nzVariante(st, "boost") === "");
+  // Stato incompleto (motore appena partito): stringa vuota, non "undefined".
+  check("stato senza slot: vuoto", v.nzVariante({}, "drive") === "",
+        v.nzVariante({}, "drive"));
+  check("stato nullo: vuoto", v.nzVariante(null, "drive") === "",
+        v.nzVariante(null, "drive"));
+}
+
 // ── metadati ───────────────────────────────────────────────────────────────
 {
   console.log("\nmetadati dei blocchi");
