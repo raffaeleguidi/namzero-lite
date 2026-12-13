@@ -10,9 +10,11 @@
 namespace namzero {
 
 // Slot IR: convoluzione partizionata FFT.
-// Costa circa un ventesimo della forma diretta a parita' di lunghezza e non
-// aggiunge latenza: quando il periodo e' gia' bufferizzato, la convoluzione
-// produce l'uscita allo stesso confine di blocco.
+// Costa circa un ventesimo della forma diretta a parita' di lunghezza. Aggiunge
+// UN blocco di latenza (64 campioni, 1,33 ms a 48 kHz), che latency_frames()
+// dichiara: e' il prezzo per accettare periodi non multipli del blocco, che su
+// WASAPI sono la norma (il periodo lo impone il sistema, 480 frame = 7,5
+// blocchi).
 class IrSlot final : public Slot {
 public:
     // Carica un WAV e ne tronca la lunghezza a max_taps.
@@ -22,6 +24,13 @@ public:
     void process(float* interleaved, std::size_t frames) override;
     void reset() override;
     const char* name() const override { return "ir"; }
+
+    // Un blocco, e solo se l'IR e' caricata: un filtro spento non ritarda il
+    // segnale, ma lo slot esiste sempre in catena. Si dichiara il valore
+    // vero del convolutore solo quando sta effettivamente convolvendo.
+    std::size_t latency_frames() const override {
+        return left_.ready() ? left_.latency_samples() : 0;
+    }
 
     std::size_t taps() const { return taps_; }
 

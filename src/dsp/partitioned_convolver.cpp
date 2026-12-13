@@ -22,7 +22,15 @@ bool PartitionedConvolver::init(const std::vector<float>& ir, std::size_t block)
     in_buf_.assign(block_, 0.0f);
     out_buf_.assign(block_, 0.0f);
     in_count_ = 0;
-    out_pos_ = block_;  // buffer di uscita vuoto
+
+    // Coda di uscita, piena di un blocco di silenzio: e' la latenza
+    // dichiarata. Serve perche' con `frames` non multiplo di `block` (480 =
+    // 7,5 blocchi) non si possono produrre tanti campioni quanti se ne
+    // consumano: senza questo cuscino l'uscita andrebbe in deficit ogni
+    // periodo e i campioni mancanti diventerebbero zeri (o buchi).
+    outq_.assign(2 * block_, 0.0f);
+    outq_head_ = 0;
+    outq_count_ = block_;
 
     for (std::size_t p = 0; p < parts_; ++p) {
         std::fill(frame_.begin(), frame_.end(), std::complex<float>(0.0f, 0.0f));
@@ -45,8 +53,14 @@ void PartitionedConvolver::reset() {
     std::fill(in_buf_.begin(), in_buf_.end(), 0.0f);
     std::fill(out_buf_.begin(), out_buf_.end(), 0.0f);
     in_count_ = 0;
-    out_pos_ = block_;
     cur_ = 0;
+    // Si torna alla condizione di partenza: la coda di nuovo piena di un
+    // blocco di silenzio (la latenza dichiarata), non vuota. Svuotarla
+    // cambierebbe la latenza dopo un reset, e il primo blocco dopo il reset
+    // andrebbe in deficit.
+    std::fill(outq_.begin(), outq_.end(), 0.0f);
+    outq_head_ = 0;
+    outq_count_ = block_;
 }
 
 void PartitionedConvolver::step() {
@@ -85,32 +99,57 @@ void PartitionedConvolver::process(const float* in, float* out, std::size_t fram
         std::fill(out, out + frames, 0.0f);
         return;
     }
+    if (frames == 0) return;
 
-    // Indici separati: l'uscita e' ritardata di un blocco, quindi non puo'
-    // usare lo stesso contatore dell'ingresso.
+    const std::size_t qcap = outq_.size();
+    const auto push_block = [&]() {
+        // La coda non puo' traboccare: si emette un campione per ognuno
+        // consumato, quindi il livello oscilla fra 1 e 2 blocchi. Se un giorno
+        // gli invarianti cambiassero, meglio perdere l'uscita che corrompere
+        // la memoria: si scarta il campione eccedente.
+        for (std::size_t i = 0; i < block_; ++i) {
+            if (outq_count_ >= qcap) break;
+            outq_[(outq_head_ + outq_count_) % qcap] = out_buf_[i];
+            ++outq_count_;
+        }
+    };
+
     std::size_t in_i = 0;
     std::size_t out_i = 0;
 
     while (out_i < frames) {
-        if (out_pos_ < block_) {
-            out[out_i++] = out_buf_[out_pos_++];
+        if (outq_count_ > 0) {
+            out[out_i++] = outq_[outq_head_];
+            outq_head_ = (outq_head_ + 1) % qcap;
+            --outq_count_;
             continue;
         }
+        // Coda vuota: serve un blocco nuovo, quindi si consuma ingresso.
         while (in_count_ < block_ && in_i < frames) {
             in_buf_[in_count_++] = in[in_i++];
         }
+        if (in_count_ < block_) {
+            // Nessun ingresso e nessuna uscita: puo' succedere solo se il
+            // chiamante passa meno di un blocco dopo un reset. Si chiude il
+            // periodo con silenzio (l'alternativa sarebbe non riempire `out`).
+            out[out_i++] = 0.0f;
+            continue;
+        }
+        step();
+        in_count_ = 0;
+        push_block();
+    }
+
+    // Tutto l'ingresso va consumato, anche l'avanzo che non completa un
+    // blocco: resta in `in_buf_` per la chiamata dopo. Prima veniva buttato,
+    // ed era il click.
+    while (in_i < frames) {
+        in_buf_[in_count_++] = in[in_i++];
         if (in_count_ == block_) {
             step();
             in_count_ = 0;
-            out_pos_ = 0;
-        } else {
-            break;
+            push_block();
         }
-    }
-
-    // Fine dello stream: quel che resta e' silenzio (la coda e' gia' uscita).
-    while (out_i < frames) {
-        out[out_i++] = 0.0f;
     }
 }
 

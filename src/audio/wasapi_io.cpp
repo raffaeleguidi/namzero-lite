@@ -627,6 +627,22 @@ bool WasapiDuplex::open(const AudioConfig& cfg, std::string& err) {
 
 void WasapiDuplex::run_device_thread(std::wstring render_id, std::wstring capture_id,
                                      unsigned want_rate, unsigned want_period_frames) {
+    // Priorita' del thread del device. E' QUESTO thread che deve rispondere
+    // all'evento del device entro la scadenza, non il thread applicativo: senza
+    // priorita' alta, un DPC o un altro processo possono ritardarlo oltre il
+    // periodo, l'anello di uscita si svuota e si sente un click. Su Windows non
+    // servono privilegi (a differenza di SCHED_FIFO su Linux).
+    //
+    // main.cpp alza gia' il thread applicativo a TIME_CRITICAL, ma quello serve
+    // per il DSP: il thread che parla col device e' un altro, e finora restava
+    // a priorita' normale.
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL)) {
+        std::fprintf(stderr,
+                     "audio: priorita' del thread WASAPI non alzata (codice %lu): "
+                     "possibili click quando il sistema e' carico\n",
+                     static_cast<unsigned long>(GetLastError()));
+    }
+
     const auto finish_init = [this](const std::string& e) {
         if (!e.empty()) init_error_ = e;
         if (ready_event_ != nullptr) SetEvent(static_cast<HANDLE>(ready_event_));

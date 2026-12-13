@@ -209,6 +209,14 @@ add_executable(convolver_latency_test test/convolver_latency_test.cpp
 target_include_directories(convolver_latency_test PRIVATE src)
 add_test(NAME convolver_latency COMMAND convolver_latency_test)
 
+# Periodi NON multipli del blocco interno: e' il caso normale su WASAPI (il
+# periodo lo impone il sistema, 480 frame = 7,5 blocchi da 64). Con la versione
+# precedente l'uscita perdeva campioni li' e l'IR faceva click a ogni periodo.
+add_executable(convolver_blocks_test test/convolver_blocks_test.cpp
+  src/dsp/partitioned_convolver.cpp)
+target_include_directories(convolver_blocks_test PRIVATE src)
+add_test(NAME convolver_blocks COMMAND convolver_blocks_test)
+
 # Meter: scala in dBFS, decadimento del picco, fondo scala.
 add_executable(meter_test test/meter_test.cpp)
 target_include_directories(meter_test PRIVATE src)
