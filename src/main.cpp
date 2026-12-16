@@ -93,13 +93,30 @@
 #include "control/wah_autoengage.h"
 #include "dsp/mod_slot.h"
 #include "json.hpp"
+#include "engine/chain_build.h"
+#include "engine/config.h"
+#include "engine/preset_io.h"
+
+// Il resto del file e' la shell del standalone: parla dei tipi del motore
+// senza il namespace (era tutto nel suo stesso file, prima dell'estrazione).
+using namzero::audio_json;
+using namzero::build_chain;
+using namzero::delay_mode_enum;
+using namzero::drive_type_enum;
+using namzero::kNoSlot;
+using namzero::kVolumeMaxDb;
+using namzero::kVolumeMinDb;
+using namzero::load_preset;
+using namzero::mod_enum_name;
+using namzero::mod_type_enum;
+using namzero::save_preset;
+using namzero::Config;
+using namzero::ChainWiring;
 
 namespace {
 
 std::atomic<bool> g_running{true};
 
-// Indice che significa "slot assente": 0 non va bene, perche' il gate e' l'indice 0.
-constexpr std::size_t kNoSlot = static_cast<std::size_t>(-1);
 
 void on_signal(int /*sig*/) { g_running.store(false); }
 
@@ -281,156 +298,6 @@ private:
 
 #endif  // _WIN32
 
-// Tutta la configurazione del motore in un posto solo: i flag da riga di
-// comando e il file preset sono due modi di riempire questa struttura.
-struct Config {
-    // audio
-    std::string device = "hw:XTONE";
-    unsigned rate = 48000;
-    unsigned period = 64;
-    unsigned periods = 3;
-    unsigned input_channel = 0;
-    unsigned output_channel = 0;
-    // Flag CLI: se impostati vincono sul blocco audio di presets.json.
-    bool cli_device_set = false;
-    bool cli_buffer_set = false;
-    bool cli_periods_set = false;
-    bool cli_input_set = false;
-    bool cli_output_set = false;
-    double gain_db = 0.0;
-
-    // slot
-    bool gate_on = false;
-    double gate_threshold_db = -55.0;
-    double gate_attack_ms = 2.0;
-    double gate_release_ms = 120.0;
-
-    bool comp_on = false;
-    double comp_threshold_db = -18.0;
-    double comp_ratio = 3.0;
-    double comp_attack_ms = 10.0;
-    double comp_release_ms = 150.0;
-    double comp_makeup_db = 3.0;
-
-    bool drive_on = false;
-    std::string drive_type = "fuzz";  // fuzz | klon | tubescreamer
-    // Un set per tipo: scegliendo un tipo si carica il suo, e il salvataggio
-    // li scrive tutti. Vedi control/drive_types.h per i default.
-    std::array<namzero::DriveParams, namzero::kDriveTypeCount> drive_params =
-        namzero::kDriveParamsDefaults;
-
-    bool mod_on = false;
-    std::string mod_type = "tremolo";  // indice in namzero::kModTypeNames
-    // Un set per tipo. rate/depth/feedback cambiano molto fra i tipi, quindi
-    // non possono essere un valore solo che si trascina da uno all'altro.
-    std::array<namzero::ModParams, namzero::kModTypeCount> mod_params =
-        namzero::kModParamsDefaults;
-    // Dove sta il mod nella catena: prima dell'amplificatore (default, come un
-    // pedale vero) oppure dopo la IR. Si applica al caricamento del preset.
-    // E' una proprieta' dello slot, non del tipo attivo.
-    std::string mod_position = "pre_amp";  // pre_amp | post_ir
-
-    // Set del tipo attivo. Gli indici vengono da mod_type_index/drive_type_index/
-    // delay_mode_index, gia' validati al caricamento della config.
-    std::size_t mod_cur_index() const {
-        const int i = namzero::mod_type_index(mod_type);
-        return static_cast<std::size_t>(i < 0 ? 0 : i);
-    }
-    namzero::ModParams& mod_cur() { return mod_params[mod_cur_index()]; }
-    const namzero::ModParams& mod_cur() const { return mod_params[mod_cur_index()]; }
-
-    std::size_t drive_cur_index() const {
-        const int i = namzero::drive_type_index(drive_type);
-        return static_cast<std::size_t>(i < 0 ? 0 : i);
-    }
-    namzero::DriveParams& drive_cur() { return drive_params[drive_cur_index()]; }
-    const namzero::DriveParams& drive_cur() const {
-        return drive_params[drive_cur_index()];
-    }
-
-    // FILTER (wah) fisso prima del drive. Nei preset e' sempre spento: lo
-    // accende solo l'auto-engage dell'espressione. rate/depth non sono usati
-    // dal wah ma restano configurabili (e nello stato/param della UI).
-    bool filter_on = false;
-    double filter_rate_hz = 1.0;
-    double filter_depth = 0.5;
-    double filter_q = 3.0;
-    double filter_mix = 1.0;          // quota di wet
-    double filter_low_hz = 350.0;
-    double filter_high_hz = 2200.0;
-    double filter_position = 0.5;
-
-    bool amp_on = false;
-    std::string amp_file;
-    double amp_slim = 0.49;
-    // Opzione globale (presets.json -> "nam"."full"): usa sempre il
-    // sottomodello piu' grande del modello A2, ignorando lo slim del preset.
-    // Sconsigliata su Pi Zero 2W e 3B: il full costa diverse volte il lite.
-    bool nam_full = false;
-    double amp_trim_db = 0.0;    // livello di uscita dell'amp (nome storico)
-    double amp_input_db = 0.0;   // gain in ingresso al modello (spinge il gain)
-
-    bool ir_on = false;
-    std::string ir_file;
-    unsigned ir_taps = 2048;
-    double ir_output_db = 0.0;   // volume di uscita della IR
-
-    bool delay_on = false;
-    // Un set per modo: tempo, retroazione, mix e tono non sono gli stessi per
-    // stereo e ping-pong. Vedi control/delay_modes.h per i default.
-    std::array<namzero::DelayParams, namzero::kDelayModeCount> delay_params =
-        namzero::kDelayParamsDefaults;
-    std::string delay_mode = "stereo";  // stereo | ping_pong | ping_pong_stereo
-
-    std::size_t delay_cur_index() const {
-        const int i = namzero::delay_mode_index(delay_mode);
-        return static_cast<std::size_t>(i < 0 ? 0 : i);
-    }
-    namzero::DelayParams& delay_cur() { return delay_params[delay_cur_index()]; }
-    const namzero::DelayParams& delay_cur() const {
-        return delay_params[delay_cur_index()];
-    }
-
-    bool reverb_on = false;
-    double reverb_mix = 0.25;
-    double reverb_size = 0.55;
-    double reverb_damp = 0.45;
-
-    // EQ grafico globale a 5 bande: vive in presets.json (come gate, boost e
-    // auto-engage), non nel preset del singolo slot. Sempre in catena.
-    bool eq_on = true;
-    std::array<double, 5> eq_gains{0.0, 0.0, 0.0, 0.0, 0.0};
-    // Volume globale di fine catena, in dB: vive in presets.json accanto all'EQ
-    // ma si applica SEMPRE, anche a EQ spento. Default +6 dB.
-    double eq_volume_db = 6.0;
-
-    // Looper: opzione globale in presets.json (blocco "looper"). Con autostart
-    // acceso il toggle da fermo mette in attesa e registra alla prima nota.
-    bool looper_autostart = false;
-    double looper_autostart_threshold_db =
-        namzero::LooperSlot::kDefaultAutostartThresholdDb;
-    double looper_max_seconds = namzero::LooperSlot::kDefaultMaxSeconds;
-
-    // comportamento
-    // La mappa MIDI non sta qui ne' nei preset: vive in midi.json (vedi
-    // MidiConfig), cosi' si cambia senza ricompilare e vale per tutti i preset.
-    bool print_config = false;  // stampa i valori effettivi letti dagli slot ed esce
-
-    bool stats = false;
-    bool help = false;
-};
-
-// Blocco "audio" di config/presets.json: la UI lo legge e lo scrive; il
-// motore lo usa come fonte di verita' all'avvio (i flag CLI vincono).
-nlohmann::json audio_json(const Config& c) {
-    nlohmann::json a;
-    a["device"] = c.device;
-    a["buffer"] = c.period;
-    a["periods"] = c.periods;
-    a["input"] = c.input_channel;
-    a["output"] = c.output_channel;
-    return a;
-}
 
 // Blocco audio di config/presets.json. Si legge a parte (come eq/tuner/boost)
 // perche' e' un'opzione globale, non un parametro del singolo preset. Un
@@ -507,59 +374,6 @@ AudioFileConfig load_audio_block(const std::string& path) {
     return out;
 }
 
-// Limiti del volume globale (presets.json -> eq.volume_db), in dB.
-constexpr double kVolumeMinDb = -24.0;
-constexpr double kVolumeMaxDb = 24.0;
-
-// Tipi di mod e drive in ordine di ciclo: la stessa tabella serve a validare
-// il preset, al tasto che li scorre e al ripristino dello stato del mod.
-
-
-
-
-namzero::ModSlot::Type mod_type_enum(int idx) {
-    switch (idx) {
-        case 1: return namzero::ModSlot::Type::kUnivibe;
-        case 2: return namzero::ModSlot::Type::kFlanger;
-        case 3: return namzero::ModSlot::Type::kPhaser;
-        case 4: return namzero::ModSlot::Type::kChorus;
-        default: return namzero::ModSlot::Type::kTremolo;
-    }
-}
-
-// Nome di ogni tipo dell'enum, indicizzato dal valore dell'enum. Serve alle
-// stampe (--print-config, log): una catena di case dimenticata faceva
-// stampare "tremolo" per un tipo nuovo. La tabella ha un elemento in piu' di
-// kModTypeNames perche' contiene anche il wah, che non e' selezionabile.
-constexpr const char* kModEnumNames[] = {"tremolo", "wah",  "univibe",
-                                        "flanger",  "phaser", "chorus"};
-static_assert(sizeof(kModEnumNames) / sizeof(kModEnumNames[0]) ==
-                  namzero::kModTypeCount + 1,
-              "kModEnumNames e kModTypeNames devono coprire gli stessi tipi: "
-              "aggiungendo un tipo, aggiorna entrambe le tabelle");
-
-const char* mod_enum_name(namzero::ModSlot::Type t) {
-    const auto i = static_cast<std::size_t>(t);
-    return i < sizeof(kModEnumNames) / sizeof(kModEnumNames[0]) ? kModEnumNames[i]
-                                                                : "tremolo";
-}
-
-
-namzero::DelaySlot::Mode delay_mode_enum(int idx) {
-    switch (idx) {
-        case 1: return namzero::DelaySlot::Mode::kPingPong;
-        case 2: return namzero::DelaySlot::Mode::kPingPongStereo;
-        default: return namzero::DelaySlot::Mode::kStereo;
-    }
-}
-
-namzero::DriveSlot::Type drive_type_enum(int idx) {
-    switch (idx) {
-        case 1: return namzero::DriveSlot::Type::kKlon;
-        case 2: return namzero::DriveSlot::Type::kTubescreamer;
-        default: return namzero::DriveSlot::Type::kFuzz;
-    }
-}
 
 struct Stats {
     std::atomic<uint64_t> blocks{0};
@@ -658,321 +472,7 @@ bool parse_float(const char* s, double& out) {
     return true;
 }
 
-// --- preset ---------------------------------------------------------------
 
-double get_num(const nlohmann::json& j, const char* key, double fallback) {
-    return (j.contains(key) && j[key].is_number()) ? j[key].get<double>() : fallback;
-}
-
-bool get_str(const nlohmann::json& j, const char* key, std::string& out) {
-    if (!j.contains(key) || !j[key].is_string()) return false;
-    out = j[key].get<std::string>();
-    return true;
-}
-
-bool get_bool(const nlohmann::json& j, const char* key, bool fallback) {
-    return (j.contains(key) && j[key].is_boolean()) ? j[key].get<bool>() : fallback;
-}
-
-nlohmann::json slot_or_empty(const nlohmann::json& root, const char* name) {
-    if (root.contains("slots") && root["slots"].is_object() &&
-        root["slots"].contains(name) && root["slots"][name].is_object()) {
-        return root["slots"][name];
-    }
-    return nlohmann::json::object();
-}
-
-bool load_preset(const std::string& path, Config& cfg, std::string& err) {
-    nlohmann::json j;
-    try {
-        std::ifstream in(path);
-        if (!in) {
-            err = "impossibile aprire " + path;
-            return false;
-        }
-        in >> j;
-    } catch (const std::exception& e) {
-        err = std::string("JSON non valido: ") + e.what();
-        return false;
-    }
-    if (!j.is_object()) {
-        err = "il preset deve essere un oggetto JSON";
-        return false;
-    }
-
-    if (j.contains("audio") && j["audio"].is_object()) {
-        const auto& a = j["audio"];
-        get_str(a, "device", cfg.device);
-        if (a.contains("rate") && a["rate"].is_number_integer()) {
-            cfg.rate = a["rate"].get<unsigned>();
-        }
-        if (a.contains("period_frames") && a["period_frames"].is_number_integer()) {
-            cfg.period = a["period_frames"].get<unsigned>();
-        }
-        if (a.contains("periods") && a["periods"].is_number_integer()) {
-            cfg.periods = a["periods"].get<unsigned>();
-        }
-        cfg.gain_db = get_num(a, "gain_db", cfg.gain_db);
-    }
-
-    auto g = slot_or_empty(j, "gate");
-    if (!g.empty()) {
-        cfg.gate_on = get_bool(g, "on", cfg.gate_on);
-        cfg.gate_threshold_db = get_num(g, "threshold_db", cfg.gate_threshold_db);
-        cfg.gate_attack_ms = get_num(g, "attack_ms", cfg.gate_attack_ms);
-        cfg.gate_release_ms = get_num(g, "release_ms", cfg.gate_release_ms);
-    }
-
-    auto c = slot_or_empty(j, "comp");
-    if (!c.empty()) {
-        cfg.comp_on = get_bool(c, "on", cfg.comp_on);
-        cfg.comp_threshold_db = get_num(c, "threshold_db", cfg.comp_threshold_db);
-        cfg.comp_ratio = get_num(c, "ratio", cfg.comp_ratio);
-        cfg.comp_attack_ms = get_num(c, "attack_ms", cfg.comp_attack_ms);
-        cfg.comp_release_ms = get_num(c, "release_ms", cfg.comp_release_ms);
-        cfg.comp_makeup_db = get_num(c, "makeup_db", cfg.comp_makeup_db);
-    }
-
-    auto d = slot_or_empty(j, "drive");
-    if (!d.empty()) {
-        cfg.drive_on = get_bool(d, "on", cfg.drive_on);
-        get_str(d, "type", cfg.drive_type);
-        // Un set per tipo. I campi al primo livello (formato storico) valgono
-        // per il tipo attivo; "params" contiene i set di tutti i tipi e vince.
-        namzero::load_drive_params(
-            d,
-            namzero::drive_type_index(cfg.drive_type) >= 0 ? cfg.drive_type : "fuzz",
-            cfg.drive_params);
-        // Campi rimossi insieme all'ottava del fuzz: un preset vecchio non deve
-        // rompersi, ma lo diciamo invece di ignorarlo in silenzio.
-        for (const char* removed : {"octave", "octave_on"}) {
-            if (d.contains(removed)) {
-                std::fprintf(stderr,
-                             "preset: drive.%s rimosso (ottava del fuzz non piu' "
-                             "supportata), ignorato\n",
-                             removed);
-            }
-        }
-    }
-
-    auto md = slot_or_empty(j, "mod");
-    if (!md.empty()) {
-        cfg.mod_on = get_bool(md, "on", cfg.mod_on);
-        if (md.contains("type") && md["type"].is_string()) {
-            cfg.mod_type = md["type"].get<std::string>();
-            // Compatibilita': il wah non e' piu' un tipo di mod. Un preset
-            // vecchio con "wah" diventa tremolo spento, senza fallire; i
-            // parametri del wah si leggono dal blocco "filter".
-            if (cfg.mod_type == "wah") {
-                std::fprintf(stderr,
-                             "preset: mod.type \"wah\" non piu' supportato, "
-                             "uso tremolo spento (il wah sta nel blocco filter)\n");
-                cfg.mod_type = "tremolo";
-                cfg.mod_on = false;
-            }
-        }
-        namzero::load_mod_params(
-            md,
-            namzero::mod_type_index(cfg.mod_type) >= 0 ? cfg.mod_type : "tremolo",
-            cfg.mod_params);
-        // mod.position e' la posizione nella catena. I preset vecchi avevano
-        // qui un numero (la posizione del pedale wah): si ignora.
-        if (md.contains("position") && md["position"].is_string()) {
-            cfg.mod_position = md["position"].get<std::string>();
-        }
-    }
-
-    // FILTER (wah) fisso prima del drive. Il flag on del file viene ignorato:
-    // si accende solo l'auto-engage dell'espressione.
-    auto fl = slot_or_empty(j, "filter");
-    if (!fl.empty()) {
-        // Il whammy e il suo range sono stati rimossi: il filter resta wah.
-        // Un preset vecchio con questi campi non deve fallire, ma va avvisato.
-        if (fl.contains("type")) {
-            if (!fl["type"].is_string() || fl["type"].get<std::string>() != "wah") {
-                std::fprintf(stderr,
-                             "preset: filter.type non piu' supportato (solo wah), "
-                             "uso wah\n");
-            }
-        }
-        if (fl.contains("range")) {
-            std::fprintf(stderr,
-                         "preset: filter.range rimosso (era del whammy), ignorato\n");
-        }
-        cfg.filter_rate_hz = get_num(fl, "rate_hz", get_num(fl, "rate", cfg.filter_rate_hz));
-        cfg.filter_depth = get_num(fl, "depth", cfg.filter_depth);
-        cfg.filter_q = get_num(fl, "q", cfg.filter_q);
-        cfg.filter_mix = get_num(fl, "mix", cfg.filter_mix);
-        cfg.filter_low_hz = get_num(fl, "low_hz", cfg.filter_low_hz);
-        cfg.filter_high_hz = get_num(fl, "high_hz", cfg.filter_high_hz);
-        cfg.filter_position = get_num(fl, "position", cfg.filter_position);
-    }
-    cfg.filter_on = false;
-
-    auto amp = slot_or_empty(j, "amp");
-    if (!amp.empty()) {
-        cfg.amp_on = get_bool(amp, "on", cfg.amp_on);
-        if (get_str(amp, "file", cfg.amp_file)) cfg.amp_on = true;
-        cfg.amp_slim = get_num(amp, "slim", cfg.amp_slim);
-        cfg.amp_trim_db = get_num(amp, "trim_db", cfg.amp_trim_db);
-        cfg.amp_input_db = get_num(amp, "input_db", cfg.amp_input_db);
-    }
-
-    auto ir = slot_or_empty(j, "ir");
-    if (!ir.empty()) {
-        cfg.ir_on = get_bool(ir, "on", cfg.ir_on);
-        // Il file da solo accendeva l'IR: serviva ai preset vecchi, che non
-        // avevano "on". Ma cosi' un "on": false esplicito veniva ignorato, e
-        // l'IR tornava accesa a ogni ricaricamento del preset. Ora il campo
-        // "on", se c'e', vince; il file accende solo in sua assenza.
-        const bool ir_has_on = ir.contains("on") && ir["on"].is_boolean();
-        if (get_str(ir, "file", cfg.ir_file) && !ir_has_on) cfg.ir_on = true;
-        if (ir.contains("taps") && ir["taps"].is_number_integer()) {
-            cfg.ir_taps = ir["taps"].get<unsigned>();
-        }
-        cfg.ir_output_db = get_num(ir, "output_db", cfg.ir_output_db);
-    }
-
-    auto dl = slot_or_empty(j, "delay");
-    if (!dl.empty()) {
-        cfg.delay_on = get_bool(dl, "on", cfg.delay_on);
-        if (dl.contains("mode") && dl["mode"].is_string()) {
-            cfg.delay_mode = dl["mode"].get<std::string>();
-        } else if (get_bool(dl, "ping_pong", false)) {
-            cfg.delay_mode = "ping_pong";  // compatibilita' con la prima versione
-        }
-        namzero::load_delay_params(
-            dl,
-            namzero::delay_mode_index(cfg.delay_mode) >= 0 ? cfg.delay_mode
-                                                           : "stereo",
-            cfg.delay_params);
-    }
-
-    auto rv = slot_or_empty(j, "reverb");
-    if (!rv.empty()) {
-        cfg.reverb_on = get_bool(rv, "on", cfg.reverb_on);
-        cfg.reverb_mix = get_num(rv, "mix", cfg.reverb_mix);
-        cfg.reverb_size = get_num(rv, "size", cfg.reverb_size);
-        cfg.reverb_damp = get_num(rv, "damp", cfg.reverb_damp);
-    }
-
-    // La mappa MIDI non si legge dai preset: vive in midi.json. Se un preset
-    // vecchio la contiene lo diciamo, invece di ignorarla in silenzio.
-    if (j.contains("midi")) {
-        std::fprintf(stderr,
-                     "preset: blocco \"midi\" ignorato (la mappa sta in config/midi.json)\n");
-    }
-
-    if (j.contains("stats") && j["stats"].is_boolean()) {
-        cfg.stats = j["stats"].get<bool>();
-    }
-    return true;
-}
-
-// Riscrive il preset aggiornando gli stati on/off e il volume dell'ampli (trim),
-// preservando nome e campi che non conosciamo: un salvataggio non deve
-// distruggere il file.
-// gear_type: se non nullo, viene scritto nel blocco amp (viene dal modello
-// caricato). Parametro e non stato globale perche' save_preset e' una funzione
-// libera, chiamata anche dove lo slot ampli non esiste.
-bool save_preset(const std::string& path, const Config& cfg, std::string& err,
-                 const std::string* gear_type = nullptr) {
-    nlohmann::json j = nlohmann::json::object();
-    {
-        std::ifstream in(path);
-        if (in) {
-            try {
-                in >> j;
-            } catch (...) {
-                j = nlohmann::json::object();
-            }
-        }
-    }
-    if (!j.is_object()) j = nlohmann::json::object();
-    j["version"] = 1;
-    if (!j.contains("slots") || !j["slots"].is_object()) j["slots"] = nlohmann::json::object();
-
-    // Salvataggio completo: tutto lo stato live, non solo gli on/off. La UI
-    // modifica i parametri dal vivo (socket di controllo) e poi salva qui.
-    auto& slots = j["slots"];
-    slots["gate"]["on"] = cfg.gate_on;
-    slots["comp"]["on"] = cfg.comp_on;
-    slots["comp"]["threshold_db"] = cfg.comp_threshold_db;
-    slots["comp"]["ratio"] = cfg.comp_ratio;
-    slots["comp"]["attack_ms"] = cfg.comp_attack_ms;
-    slots["comp"]["release_ms"] = cfg.comp_release_ms;
-    slots["comp"]["makeup_db"] = cfg.comp_makeup_db;
-    slots["drive"]["on"] = cfg.drive_on;
-    slots["drive"]["type"] = cfg.drive_type;
-    // Tutti i set, uno per tipo: e' quello che lo switch dal vivo applica e che
-    // deve sopravvivere al riavvio. I campi storici al primo livello spariscono,
-    // altrimenti sarebbero una seconda copia che puo' divergere da "params".
-    for (const char* legacy : {"amount", "tone", "level_db", "blend", "mid_db",
-                               "low_db"}) {
-        slots["drive"].erase(legacy);
-    }
-    slots["drive"]["params"] = namzero::save_drive_params(cfg.drive_params);
-    // Un salvataggio pulisce anche i campi delle feature rimosse, cosi' i
-    // preset vecchi non se li trascinano per sempre.
-    slots["drive"].erase("octave");
-    slots["drive"].erase("octave_on");
-    slots["mod"]["on"] = cfg.mod_on;
-    slots["mod"]["type"] = cfg.mod_type;
-    slots["mod"]["position"] = cfg.mod_position;
-    for (const char* legacy : {"rate_hz", "depth", "fx_mix", "feedback",
-                               "level_db"}) {
-        slots["mod"].erase(legacy);
-    }
-    slots["mod"]["params"] = namzero::save_mod_params(cfg.mod_params);
-    // Il filter si salva sempre spento: si accende solo col pedale.
-    slots["filter"]["on"] = false;
-    slots["filter"].erase("type");
-    slots["filter"].erase("range");
-    slots["filter"]["rate_hz"] = cfg.filter_rate_hz;
-    slots["filter"]["depth"] = cfg.filter_depth;
-    slots["filter"]["q"] = cfg.filter_q;
-    slots["filter"]["mix"] = cfg.filter_mix;
-    slots["filter"]["low_hz"] = cfg.filter_low_hz;
-    slots["filter"]["high_hz"] = cfg.filter_high_hz;
-    slots["filter"]["position"] = cfg.filter_position;
-    slots["amp"]["on"] = cfg.amp_on;
-    slots["amp"]["file"] = cfg.amp_file;
-    if (gear_type != nullptr && !gear_type->empty()) {
-        // Conservato nel preset: cosi' la UI sa se la cassa e' inclusa anche
-        // senza ricaricare il modello, e il dato sopravvive al salvataggio.
-        slots["amp"]["gear_type"] = *gear_type;
-    } else {
-        slots["amp"].erase("gear_type");
-    }
-    slots["amp"]["slim"] = cfg.amp_slim;
-    slots["amp"]["trim_db"] = cfg.amp_trim_db;
-    slots["amp"]["input_db"] = cfg.amp_input_db;
-    slots["ir"]["on"] = cfg.ir_on;
-    slots["ir"]["file"] = cfg.ir_file;
-    slots["ir"]["output_db"] = cfg.ir_output_db;
-    // I tap vanno salvati: senza, un cambio dalla manopola si applicava al
-    // processo in memoria ma il file restava al valore vecchio, e la modifica
-    // spariva al riavvio successivo.
-    slots["ir"]["taps"] = cfg.ir_taps;
-    slots["delay"]["on"] = cfg.delay_on;
-    slots["delay"]["mode"] = cfg.delay_mode;
-    for (const char* legacy : {"time_ms", "feedback", "mix", "tone"}) {
-        slots["delay"].erase(legacy);
-    }
-    slots["delay"]["params"] = namzero::save_delay_params(cfg.delay_params);
-    slots["reverb"]["on"] = cfg.reverb_on;
-    slots["reverb"]["mix"] = cfg.reverb_mix;
-    slots["reverb"]["size"] = cfg.reverb_size;
-    slots["reverb"]["damp"] = cfg.reverb_damp;
-
-    std::ofstream out(path);
-    if (!out) {
-        err = "impossibile scrivere " + path;
-        return false;
-    }
-    out << j.dump(2) << "\n";
-    return true;
-}
 
 // --- riga di comando ------------------------------------------------------
 
@@ -1938,215 +1438,38 @@ int main(int argc, char** argv) {
     std::atomic<bool> pending_reload_after_save{false};
 
     // Ordine della catena: gate -> comp -> drive -> amp -> ir -> reverb.
-    // Gli indici si memorizzano man mano: gli slot opzionali sposterebbero gli altri.
+    // La costruzione e' in engine/chain_build.cpp: il wiring riporta indici e
+    // puntatori con gli stessi nomi che aveva la fabbrica inline, cosi' il
+    // resto del file non cambia.
     namzero::Chain chain;
+    namzero::ChainWiring w;
+    build_chain(cfg, chain, w, err);
 
-    // I parametri vanno applicati allo slot: senza queste chiamate il gate (e
-    // il comp) restavano sui default compilati, qualunque cosa dicesse il preset.
-    const std::size_t i_gate = chain.size();
-    namzero::GateSlot* gate_ptr = nullptr;
-    {
-        auto gt = std::make_unique<namzero::GateSlot>();
-        gate_ptr = gt.get();
-        gt->set_threshold_db(static_cast<float>(cfg.gate_threshold_db));
-        gt->set_attack_ms(static_cast<float>(cfg.gate_attack_ms));
-        gt->set_release_ms(static_cast<float>(cfg.gate_release_ms));
-        chain.add(std::move(gt));
-    }
-    const std::size_t i_comp = chain.size();
-    namzero::CompSlot* comp_ptr = nullptr;
-    {
-        auto cp = std::make_unique<namzero::CompSlot>();
-        comp_ptr = cp.get();
-        cp->set_threshold_db(static_cast<float>(cfg.comp_threshold_db));
-        cp->set_ratio(static_cast<float>(cfg.comp_ratio));
-        cp->set_attack_ms(static_cast<float>(cfg.comp_attack_ms));
-        cp->set_release_ms(static_cast<float>(cfg.comp_release_ms));
-        cp->set_makeup_db(static_cast<float>(cfg.comp_makeup_db));
-        chain.add(std::move(cp));
-    }
-    // FILTER (wah) fisso: seconda istanza di ModSlot, sempre in catena.
-    // Nei preset e' spento (lo accende solo l'auto-engage dell'espressione), ma
-    // esiste da subito cosi' il pedale puo' comandarlo in qualunque momento.
-    const std::size_t i_filter = chain.size();
-    namzero::ModSlot* filter_ptr = nullptr;
-    {
-        auto fl = std::make_unique<namzero::ModSlot>();
-        filter_ptr = fl.get();
-        fl->set_type(namzero::ModSlot::Type::kWah);
-        fl->set_rate_hz(static_cast<float>(cfg.filter_rate_hz));
-        fl->set_depth(static_cast<float>(cfg.filter_depth));
-        fl->set_wah_q(static_cast<float>(cfg.filter_q));
-        fl->set_wah_mix(static_cast<float>(cfg.filter_mix));
-        fl->set_wah_low_hz(static_cast<float>(cfg.filter_low_hz));
-        fl->set_wah_high_hz(static_cast<float>(cfg.filter_high_hz));
-        fl->set_position(static_cast<float>(cfg.filter_position));
-        chain.add(std::move(fl));
-    }
-
-    const std::size_t i_drive = chain.size();
-    namzero::DriveSlot* drive_ptr = nullptr;
-    {
-        auto dr = std::make_unique<namzero::DriveSlot>();
-        drive_ptr = dr.get();
-        dr->set_type(drive_type_enum(namzero::drive_type_index(cfg.drive_type)));
-        dr->set_drive(static_cast<float>(cfg.drive_cur().amount));
-        dr->set_tone(static_cast<float>(cfg.drive_cur().tone));
-        dr->set_level_db(static_cast<float>(cfg.drive_cur().level_db));
-        dr->set_blend(static_cast<float>(cfg.drive_cur().blend));
-        dr->set_mid_db(static_cast<float>(cfg.drive_cur().mid_db));
-        dr->set_low_db(static_cast<float>(cfg.drive_cur().low_db));
-        chain.add(std::move(dr));
-    }
-
-    // Il mod sta prima dell'amplificatore (default) o dopo la IR: la catena si
-    // costruisce all'avvio, quindi la scelta si applica caricando il preset.
+    const std::size_t i_gate = w.i_gate;
+    const std::size_t i_comp = w.i_comp;
+    const std::size_t i_filter = w.i_filter;
+    const std::size_t i_drive = w.i_drive;
+    const std::size_t i_mod = w.i_mod;
+    const std::size_t i_amp = w.i_amp;
+    const std::size_t i_ir = w.i_ir;
+    const std::size_t i_delay = w.i_delay;
+    const std::size_t i_reverb = w.i_reverb;
+    const std::size_t i_eq = w.i_eq;
+    namzero::GateSlot* const gate_ptr = w.gate;
+    namzero::CompSlot* const comp_ptr = w.comp;
+    namzero::ModSlot* const filter_ptr = w.filter;
+    namzero::DriveSlot* const drive_ptr = w.drive;
+    namzero::ModSlot* const mod_ptr = w.mod;
+    namzero::NamSlot* const amp_ptr = w.amp;
+    namzero::IrSlot* const ir_ptr = w.ir;
+    namzero::DelaySlot* const delay_slot = w.delay;
+    namzero::ReverbSlot* const reverb_ptr = w.reverb;
+    namzero::LooperSlot* const looper_ptr = w.looper;
+    namzero::EqSlot* const eq_ptr = w.eq;
+    const std::string* amp_gear = w.amp_gear;
+    const bool has_amp = w.has_amp;
+    const bool has_ir = w.has_ir;
     const bool mod_pre_amp = cfg.mod_position == "pre_amp";
-    std::size_t i_mod = kNoSlot;
-    namzero::ModSlot* mod_ptr = nullptr;
-    auto add_mod = [&]() {
-        i_mod = chain.size();
-        auto mod = std::make_unique<namzero::ModSlot>();
-        mod_ptr = mod.get();
-        mod->set_type(mod_type_enum(namzero::mod_type_index(cfg.mod_type)));
-        mod->set_rate_hz(static_cast<float>(cfg.mod_cur().rate_hz));
-        mod->set_depth(static_cast<float>(cfg.mod_cur().depth));
-        mod->set_fx_mix(static_cast<float>(cfg.mod_cur().fx_mix));
-        mod->set_feedback(static_cast<float>(cfg.mod_cur().feedback));
-        mod->set_level_db(static_cast<float>(cfg.mod_cur().level_db));
-        chain.add(std::move(mod));
-    };
-    if (mod_pre_amp) add_mod();
-
-    const std::size_t i_amp = chain.size();
-    namzero::NamSlot* amp_ptr = nullptr;
-    // gear_type del modello caricato: serve allo stato live e al salvataggio
-    // del preset. Puntatore e non copia, cosi' e' nullptr quando l'amp non e'
-    // caricato (modello assente -> slot in bypass).
-    const std::string* amp_gear = nullptr;
-    const bool has_amp = cfg.amp_on && !cfg.amp_file.empty();
-    // slim effettivo: con "Run A2 Full" si chiede sempre la taglia massima,
-    // qualunque valore abbia il preset. 1.0 e' il massimo per contratto di
-    // SlimmableModel, quindi vale per ogni A2 slimmable.
-    const double amp_slim_eff = cfg.nam_full ? 1.0 : cfg.amp_slim;
-    if (has_amp) {
-        auto amp = std::make_unique<namzero::NamSlot>();
-        if (!amp->load(cfg.amp_file, amp_slim_eff, err)) {
-            // Un modello assente non deve fermare il motore. Uscire con errore
-            // lasciava la web UI senza socket di controllo: finestra aperta,
-            // controlli muti, e nessun indizio che il problema fosse un file
-            // mancante. Si prosegue con lo slot in bypass: la catena resta
-            // usabile e la UI puo' caricare il modello o cambiare preset.
-            std::fprintf(stderr,
-                         "amp: %s\n"
-                         "     lo slot ampli e' in BYPASS: carica il modello "
-                         "(Impostazioni > File) o\n"
-                         "     scegli un preset il cui modello esista.\n",
-                         err.c_str());
-            chain.add(std::make_unique<namzero::GainSlot>(0.0f));
-        } else {
-            amp_ptr = amp.get();
-            amp_gear = &amp->gear_type();
-            amp->set_output_db(cfg.amp_trim_db);
-            amp->set_input_db(cfg.amp_input_db);
-            if (!amp->gear_type().empty()) {
-                std::printf("amp: gear_type=%s\n", amp->gear_type().c_str());
-            }
-            std::printf("amp: %s | slim %.2f%s%s | gain modello %.2f | trim %+.1f dB\n",
-                        cfg.amp_file.c_str(), amp_slim_eff,
-                        cfg.nam_full ? " (A2 Full)" : "",
-                        amp->slimmable() ? "" : " (non slimmable)", amp->model_gain(),
-                        cfg.amp_trim_db);
-            chain.add(std::move(amp));
-        }
-    } else {
-        chain.add(std::make_unique<namzero::GainSlot>(0.0f));
-    }
-
-    std::size_t i_ir = kNoSlot;
-    namzero::IrSlot* ir_ptr = nullptr;
-    const bool has_ir = cfg.ir_on && !cfg.ir_file.empty();
-    if (has_ir) {
-        i_ir = chain.size();
-        auto ir = std::make_unique<namzero::IrSlot>();
-        ir_ptr = ir.get();
-        if (!ir->load(cfg.ir_file, cfg.ir_taps, err)) {
-            // Stesso criterio del modello ampli: si avvisa e si va avanti senza
-            // IR, invece di far morire il motore per un file mancante.
-            std::fprintf(stderr,
-                         "IR: %s\n"
-                         "     lo slot IR e' disattivato per questo preset.\n",
-                         err.c_str());
-            i_ir = kNoSlot;
-        } else {
-            ir->set_output_db(cfg.ir_output_db);
-            std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz) | out %+.1f dB\n",
-                        cfg.ir_file.c_str(), ir->taps(),
-                        static_cast<double>(ir->taps()) * 1000.0 / 48000.0,
-                        cfg.ir_output_db);
-            chain.add(std::move(ir));
-        }
-    }
-
-    if (!mod_pre_amp) add_mod();
-
-    // Delay e riverbero esistono sempre, anche se spenti: cosi' il tasto di
-    // bypass funziona con qualunque preset, invece di non fare nulla in silenzio.
-    const std::size_t i_delay = chain.size();
-    namzero::DelaySlot* delay_slot = nullptr;
-    {
-        auto dl = std::make_unique<namzero::DelaySlot>();
-        delay_slot = dl.get();
-        dl->set_time_ms(static_cast<float>(cfg.delay_cur().time_ms));
-        dl->set_feedback(static_cast<float>(cfg.delay_cur().feedback));
-        dl->set_mix(static_cast<float>(cfg.delay_cur().mix));
-        dl->set_tone(static_cast<float>(cfg.delay_cur().tone));
-        if (cfg.delay_mode == "ping_pong") {
-            dl->set_mode(namzero::DelaySlot::Mode::kPingPong);
-        } else if (cfg.delay_mode == "ping_pong_stereo") {
-            dl->set_mode(namzero::DelaySlot::Mode::kPingPongStereo);
-        } else {
-            dl->set_mode(namzero::DelaySlot::Mode::kStereo);
-        }
-        chain.add(std::move(dl));
-    }
-
-    const std::size_t i_reverb = chain.size();
-    namzero::ReverbSlot* reverb_ptr = nullptr;
-    {
-        auto rv = std::make_unique<namzero::ReverbSlot>();
-        reverb_ptr = rv.get();
-        rv->set_wet(static_cast<float>(cfg.reverb_mix));
-        rv->set_room_size(static_cast<float>(cfg.reverb_size));
-        rv->set_damp(static_cast<float>(cfg.reverb_damp));
-        chain.add(std::move(rv));
-    }
-
-    // Looper a fine catena: buffer preallocato all'avvio (default 60 s stereo,
-    // configurabile con looper.max_seconds). Autostart e soglia sono opzioni
-    // globali lette da presets.json e modificabili dal vivo.
-    namzero::LooperSlot* looper_ptr = nullptr;
-    {
-        auto lp = std::make_unique<namzero::LooperSlot>(cfg.looper_max_seconds);
-        looper_ptr = lp.get();
-        looper_ptr->set_autostart(cfg.looper_autostart);
-        looper_ptr->set_autostart_threshold_db(cfg.looper_autostart_threshold_db);
-        chain.add(std::move(lp));
-    }
-
-    // EQ globale a 5 bande: sempre presente, ultimo stadio della catena (dopo
-    // riverbero e looper), prima del gain master/boost. L'on/off passa da
-    // chain.set_enabled come gli altri slot.
-    const std::size_t i_eq = chain.size();
-    namzero::EqSlot* eq_ptr = nullptr;
-    {
-        auto eq = std::make_unique<namzero::EqSlot>();
-        eq_ptr = eq.get();
-        for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
-            eq->set_gain(static_cast<int>(i), static_cast<float>(cfg.eq_gains[i]));
-        }
-        chain.add(std::move(eq));
-    }
 
 
     // --print-config: valori letti DAGLI SLOT, non dal Config. E' la verifica

@@ -68,6 +68,16 @@ endif()
 
 set(NAM_DIR "" CACHE PATH "Checkout di NeuralAmpModelerCore (abilita lo slot amp)")
 
+# Motore separato dalla shell del standalone (PIANO_PLUGIN.md, passo 1):
+# catena, stato del preset e comandi. Nessuna dipendenza dai backend
+# audio/MIDI: il plugin linkera' la stessa libreria.
+add_library(namzero_engine STATIC
+  src/engine/preset_io.cpp
+  src/engine/chain_build.cpp
+)
+target_include_directories(namzero_engine PUBLIC src third_party)
+target_compile_features(namzero_engine PRIVATE cxx_std_17)
+
 add_executable(namzero-lite
   src/main.cpp
   ${NAMZERO_AUDIO_SOURCES}
@@ -85,7 +95,7 @@ add_executable(namzero-lite
 )
 
 target_include_directories(namzero-lite PRIVATE src third_party ${NAMZERO_AUDIO_INCLUDES})
-target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads)
+target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads namzero_engine)
 if(WIN32 AND NAMZERO_HAVE_IAUDIOCLIENT3)
   target_compile_definitions(namzero-lite PRIVATE NAMZERO_HAVE_IAUDIOCLIENT3=1)
 endif()
