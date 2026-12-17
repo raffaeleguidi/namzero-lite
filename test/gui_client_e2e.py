@@ -156,6 +156,12 @@ def main():
                 swapped = True
                 break
         check("cambio preset in-process (slot 1, drive off)", swapped is True)
+        # I globali di presets.json (apply_globals_from_file) seguono il
+        # cambio: nam.full e' true nel file del test? No: default false. La
+        # verifica qui e' il volume EQ del blocco globale (6.0 di default).
+        check("globali allineati dopo lo swap",
+              abs(st["eq"]["volume"] - 6.0) < 1e-6,
+              "eq.volume=%s" % st["eq"]["volume"])
         check("audio ancora vivo dopo lo swap",
               st["audio"]["open"] is True and st["audio"]["device"] == "host")
         # e ritorno al preset 0

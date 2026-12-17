@@ -14,6 +14,7 @@
 
 #include "engine/data_root.h"
 #include "engine/preset_io.h"
+#include "engine/preset_json.h"
 #include "json.hpp"
 
 namespace namzero {
@@ -1029,6 +1030,114 @@ void apply_enables(Chain& chain, const Config& cfg, const ChainWiring& w) {
 
 }  // namespace
 
+void Engine::apply_globals_from_file() {
+    // Le opzioni generali vivono in presets.json: stesso file, stessa
+    // precedenza del standalone (il valore del file vince sui default; i
+    // valori scritti male si avvisano e si usano i default). Il percorso e'
+    // risolto con la root dati (nel plugin la cwd non e' nostra).
+    const std::string path = resolve_data("config/presets.json");
+    nlohmann::json j;
+    {
+        std::ifstream in(path);
+        if (!in) return;
+        try {
+            in >> j;
+        } catch (...) {
+            return;  // il JSON rotto e' gia' segnalato dal caricamento slot
+        }
+    }
+    if (!j.is_object()) return;
+
+    // Gate globale
+    if (j.contains("gate") && j["gate"].is_object()) {
+        const auto& g = j["gate"];
+        cfg.gate_threshold_db = get_num(g, "threshold_db", cfg.gate_threshold_db);
+        cfg.gate_attack_ms = get_num(g, "attack_ms", cfg.gate_attack_ms);
+        cfg.gate_release_ms = get_num(g, "release_ms", cfg.gate_release_ms);
+    }
+    // Boost (e la sua db)
+    if (j.contains("boost") && j["boost"].is_object()) {
+        const auto& b = j["boost"];
+        boost_on = b.value("on", boost_on);
+        midi_cfg.boost_db = b.value("db", midi_cfg.boost_db);
+    }
+    // Auto-engage del wah
+    if (j.contains("autoengage") && j["autoengage"].is_object()) {
+        const auto& a = j["autoengage"];
+        midi_cfg.wah_threshold = get_num(a, "threshold", midi_cfg.wah_threshold);
+        midi_cfg.wah_release_threshold =
+            get_num(a, "release_threshold", midi_cfg.wah_release_threshold);
+        midi_cfg.wah_engage_ms = static_cast<int>(
+            get_num(a, "engage_ms", midi_cfg.wah_engage_ms));
+        midi_cfg.wah_release_ms = static_cast<int>(
+            get_num(a, "release_ms", midi_cfg.wah_release_ms));
+        if (a.contains("invert") && a["invert"].is_boolean()) {
+            midi_cfg.wah_invert = a["invert"].get<bool>();
+        }
+        ae_rev.fetch_add(1, std::memory_order_relaxed);
+    }
+    // "Run A2 Full": opzione generale, vince sullo slim del preset.
+    if (j.contains("nam") && j["nam"].is_object()) {
+        const auto& n = j["nam"];
+        if (n.contains("full") && n["full"].is_boolean()) {
+            cfg.nam_full = n["full"].get<bool>();
+        }
+    }
+    // EQ globale
+    if (j.contains("eq") && j["eq"].is_object()) {
+        const auto& eq = j["eq"];
+        cfg.eq_on = get_bool(eq, "on", cfg.eq_on);
+        cfg.eq_volume_db = std::clamp(get_num(eq, "volume_db", cfg.eq_volume_db),
+                                      kVolumeMinDb, kVolumeMaxDb);
+        if (eq.contains("gains") && eq["gains"].is_array()) {
+            for (std::size_t i = 0; i < cfg.eq_gains.size() && i < eq["gains"].size(); ++i) {
+                if (eq["gains"][i].is_number()) {
+                    cfg.eq_gains[i] = std::clamp(
+                        eq["gains"][i].get<double>(),
+                        static_cast<double>(EqSlot::kMinDb),
+                        static_cast<double>(EqSlot::kMaxDb));
+                }
+            }
+        }
+    }
+    volume_db.store(static_cast<float>(cfg.eq_volume_db),
+                    std::memory_order_relaxed);
+    // Accordatore: solo riferimento e transpose (on/mute non si persistono).
+    if (j.contains("tuner") && j["tuner"].is_object()) {
+        const auto& t = j["tuner"];
+        if (t.contains("reference_hz") && t["reference_hz"].is_number()) {
+            tuner_reference_hz.store(
+                std::clamp(t["reference_hz"].get<double>(), kTunerRefMin,
+                           kTunerRefMax),
+                std::memory_order_relaxed);
+        }
+        if (t.contains("transpose") && t["transpose"].is_number()) {
+            tuner_transpose.store(
+                std::clamp(static_cast<int>(std::lround(t["transpose"].get<double>())),
+                           kTunerTransposeMin, kTunerTransposeMax),
+                std::memory_order_relaxed);
+        }
+    }
+    // Looper: autostart, soglia, durata massima.
+    if (j.contains("looper") && j["looper"].is_object()) {
+        const auto& l = j["looper"];
+        if (l.contains("autostart") && l["autostart"].is_boolean()) {
+            cfg.looper_autostart = l["autostart"].get<bool>();
+        }
+        if (l.contains("autostart_threshold_db") &&
+            l["autostart_threshold_db"].is_number()) {
+            cfg.looper_autostart_threshold_db = std::clamp(
+                l["autostart_threshold_db"].get<double>(),
+                LooperSlot::kAutostartThresholdMinDb,
+                LooperSlot::kAutostartThresholdMaxDb);
+        }
+        if (l.contains("max_seconds") && l["max_seconds"].is_number()) {
+            cfg.looper_max_seconds = std::max(
+                1.0, l["max_seconds"].get<double>());
+        }
+    }
+}
+
 void Engine::prepare_for(double sample_rate, std::size_t max_frames) {
     current_rate_ = sample_rate;
     current_max_frames_ = max_frames;
@@ -1109,16 +1218,19 @@ void Engine::service_pending_swap() {
         log_unknown("preset " + file + ": " + err);
         return;
     }
+    // Le opzioni generali seguono il file di sempre (il valore di presets.json
+    // vince sul preset: e' la stessa precedenza dell'avvio del standalone).
+    cfg = std::move(fresh);
+    apply_globals_from_file();
     // La catena nuova si costruisce in pace (thread di controllo): i file del
     // modello/IR si caricano qui, fuori dal thread audio.
     auto next = std::make_unique<Chain>();
     ChainWiring nw;
-    build_chain(fresh, *next, nw, err, data_root_);
+    build_chain(cfg, *next, nw, err, data_root_);
     next->prepare(current_rate_, current_max_frames_);
-    apply_enables(*next, fresh, nw);
+    apply_enables(*next, cfg, nw);
     swap_.install(std::move(next));
 
-    cfg = std::move(fresh);
     w = nw;
     preset_path = file;
     current_slot.store(wanted, std::memory_order_relaxed);

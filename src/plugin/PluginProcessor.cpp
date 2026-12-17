@@ -119,6 +119,10 @@ NamzeroProcessor::NamzeroProcessor()
         }
         return static_cast<int>(cfg_now.slots.size());
     });
+    // Stessi globali del standalone (gate/boost/eq/tuner/looper/nam/
+    // autoengage da presets.json): il plugin legge lo stesso file e usa
+    // apply_globals_from_file, cosi' le due forme non divergono.
+    engine_.apply_globals_from_file();
     // La latenza dichiarata al host segue la catena (IR = un blocco).
     engine_.set_chain_changed_hook([this]() {
         setLatencySamples(static_cast<int>(engine_.chain_latency()));

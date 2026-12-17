@@ -151,11 +151,17 @@ public:
     // Processa un blocco attraverso la catena pubblicata, con il crossfade
     // se una nuova catena e' in arrivo. Solo thread audio.
     void process_chain(float* interleaved, std::size_t frames);
-    // Consuma la richiesta pendente e pubblica la catena nuova; poi ritira
-    // una catena finita per blocco (la distruzione avviene qui, fuori dal
-    // thread audio).
-    void service_pending_swap();
-    std::unique_ptr<Chain> swap_retire_one() { return swap_.collect_retired(); }
+    // slot -> file del preset (relativo o assoluto). Vuoto = slot assente.
+    void set_preset_locator(std::function<std::string(int)> fn) {
+        preset_locator_ = std::move(fn);
+    }
+
+    // Opzioni globali di presets.json: gate, boost, eq, tuner, looper, nam,
+    // autoengage. Le applica a cfg/midi_cfg/atomici con la stessa precedenza
+    // del standalone (il valore del file vince sui default compilati; on/mute
+    // del tuner NON si persistono). Chiamata dal wrapper al costruttore e a
+    // ogni cambio preset in-process (service_pending_swap).
+    void apply_globals_from_file();
     // La catena attiva dichiara la sua latenza (per setLatencySamples).
     std::size_t chain_latency() const;
     // Chiamato dal controllo dopo ogni installazione: il wrapper aggiorna
@@ -163,10 +169,11 @@ public:
     void set_chain_changed_hook(std::function<void()> fn) {
         chain_changed_ = std::move(fn);
     }
-    // slot -> file del preset (relativo o assoluto). Vuoto = slot assente.
-    void set_preset_locator(std::function<std::string(int)> fn) {
-        preset_locator_ = std::move(fn);
-    }
+    // Consuma la richiesta pendente e pubblica la catena nuova; poi ritira
+    // una catena finita per blocco (la distruzione avviene qui, fuori dal
+    // thread audio).
+    void service_pending_swap();
+    std::unique_ptr<Chain> swap_retire_one() { return swap_.collect_retired(); }
 
     // ---- protocollo ----
     // Snapshot JSON dello stato live: stessa forma di build_state.
