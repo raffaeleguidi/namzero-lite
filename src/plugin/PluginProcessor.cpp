@@ -67,7 +67,8 @@ NamzeroProcessor::NamzeroProcessor()
     // presets.json della root dati). Modello o IR mancanti non bloccano:
     // build_chain avvisa e lascia lo slot in bypass (comportamento 0.2.x).
     const std::string presets_path =
-        engine_.resolve_data("config/presets.json");    namzero::PresetsConfig pc;
+        engine_.resolve_data("config/presets.json");
+    namzero::PresetsConfig pc;
     int slot = 0;
     if (namzero::load_presets_config(presets_path, pc, err)) {
         if (pc.start_slot >= 0 && pc.start_slot < static_cast<int>(pc.slots.size())) {
@@ -91,36 +92,56 @@ NamzeroProcessor::NamzeroProcessor()
         std::fprintf(stderr, "namzero: presets: %s\n", err.c_str());
     }
 
-    namzero::build_chain(engine_.cfg, engine_.chain, engine_.w, err,
-                         engine_.data_root());
+    // Il locator degli slot (cambio preset in-process, E6): rilegge
+    // presets.json a ogni richiesta, cosi' i preset rinominati dalla UI
+    // restano aggiornati. Solo controllo-thread: lo chiama
+    // service_pending_swap.
+    engine_.set_preset_locator([this](int index) -> std::string {
+        namzero::PresetsConfig cfg_now;
+        std::string lerr;
+        if (!namzero::load_presets_config(
+                engine_.resolve_data("config/presets.json"), cfg_now, lerr)) {
+            return {};
+        }
+        if (index < 0 || index >= static_cast<int>(cfg_now.slots.size())) {
+            return {};
+        }
+        const std::string& f = cfg_now.slots[static_cast<std::size_t>(index)];
+        if (f.empty()) return {};
+        return f.front() == '/' ? f : engine_.resolve_data("config/" + f);
+    });
+    engine_.set_slot_counter([this]() -> int {
+        namzero::PresetsConfig cfg_now;
+        std::string lerr;
+        if (!namzero::load_presets_config(
+                engine_.resolve_data("config/presets.json"), cfg_now, lerr)) {
+            return 0;
+        }
+        return static_cast<int>(cfg_now.slots.size());
+    });
+    // La latenza dichiarata al host segue la catena (IR = un blocco).
+    engine_.set_chain_changed_hook([this]() {
+        setLatencySamples(static_cast<int>(engine_.chain_latency()));
+    });
+
     engine_.base_master_ =
         static_cast<float>(std::pow(10.0, engine_.cfg.gain_db / 20.0));
     engine_.update_master();
-    engine_.chain.set_enabled(engine_.w.i_gate, engine_.cfg.gate_on);
-    engine_.chain.set_enabled(engine_.w.i_comp, engine_.cfg.comp_on);
-    engine_.chain.set_enabled(engine_.w.i_filter, false);
-    engine_.chain.set_enabled(engine_.w.i_amp, engine_.w.has_amp);
-    engine_.chain.set_enabled(engine_.w.i_delay, engine_.cfg.delay_on);
-    engine_.chain.set_enabled(engine_.w.i_reverb, engine_.cfg.reverb_on);
-    engine_.chain.set_enabled(engine_.w.i_eq, engine_.cfg.eq_on);
-    if (engine_.w.i_mod != namzero::kNoSlot) {
-        engine_.chain.set_enabled(engine_.w.i_mod, engine_.cfg.mod_on);
-    }
-    if (engine_.w.i_ir != namzero::kNoSlot) {
-        engine_.chain.set_enabled(engine_.w.i_ir, engine_.cfg.ir_on);
-    }
-    engine_.chain.set_enabled(engine_.w.i_drive, engine_.cfg.drive_on);
+    // La catena si costruisce in prepareToPlay (prepare_for), non qui: e' li'
+    // che si conoscono rate e block size del host.
 }
 
 NamzeroProcessor::~NamzeroProcessor() { close_gui_channel(); }
 
 void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) {
-    // La catena si riconfigura al rate del host: a 44.1 kHz una IR 48k va in
-    // bypass (rifiuto gia' documentato in ir_slot; il ricampionamento e' I2).
-    engine_.chain.prepare(sample_rate, static_cast<std::size_t>(samples_per_block));
+    // La catena si costruisce/ricostituisce al rate del host (l'IR si
+    // ricampiona nel suo prepare). Il cambio rate richiamato dal host
+    // ricostruisce tutto. Controllo-thread: prepareToPlay non e' audio.
+    engine_.prepare_for(sample_rate,
+                        static_cast<std::size_t>(samples_per_block));
     prepared_rate_.store(sample_rate);
     scratch_.assign(static_cast<std::size_t>(samples_per_block) * 2, 0.0f);
-    setLatencySamples(static_cast<int>(engine_.chain.latency_frames()));
+    setLatencySamples(static_cast<int>(engine_.chain_latency()));
 }
 
 void NamzeroProcessor::releaseResources() { scratch_.clear(); }
@@ -154,8 +175,8 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
-    engine_.chain.process(interleaved, static_cast<std::size_t>(frames));
-
+    // Il cambio preset in-process (E6) attraversa il ChainSwap con crossfade.
+    engine_.process_chain(interleaved, static_cast<std::size_t>(frames));
     const float mg = engine_.master_gain.load(std::memory_order_relaxed);
     float* out_l = buffer.getWritePointer(0);
     float* out_r = in_ch > 1 ? buffer.getWritePointer(1) : out_l;

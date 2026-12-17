@@ -12,6 +12,7 @@
 #include <unistd.h>
 #endif
 
+#include "engine/data_root.h"
 #include "engine/preset_io.h"
 #include "json.hpp"
 
@@ -1005,6 +1006,138 @@ int Engine::self_pid() {
 #else
     return static_cast<int>(::GetCurrentProcessId());
 #endif
+}
+
+namespace {
+
+// Abilitazioni iniziali di una catena appena costruita: la stessa serie che
+// faceva il costruttore del wrapper (e main.cpp a startup). Si applica
+// PRIMA dell'installazione, quando la catena non e' ancora visibile al
+// thread audio.
+void apply_enables(Chain& chain, const Config& cfg, const ChainWiring& w) {
+    chain.set_enabled(w.i_gate, cfg.gate_on);
+    chain.set_enabled(w.i_comp, cfg.comp_on);
+    chain.set_enabled(w.i_filter, false);  // il filter parte mai acceso
+    chain.set_enabled(w.i_amp, w.has_amp);
+    chain.set_enabled(w.i_drive, cfg.drive_on);
+    if (w.i_mod != kNoSlot) chain.set_enabled(w.i_mod, cfg.mod_on);
+    if (w.i_ir != kNoSlot) chain.set_enabled(w.i_ir, cfg.ir_on);
+    chain.set_enabled(w.i_delay, cfg.delay_on);
+    chain.set_enabled(w.i_reverb, cfg.reverb_on);
+    chain.set_enabled(w.i_eq, cfg.eq_on);
+}
+
+}  // namespace
+
+void Engine::prepare_for(double sample_rate, std::size_t max_frames) {
+    current_rate_ = sample_rate;
+    current_max_frames_ = max_frames;
+    swap_.set_fade(static_cast<std::size_t>(sample_rate * 0.025));  // 25 ms
+    scratch_in_.assign(max_frames * 2, 0.0f);
+    scratch_old_.assign(max_frames * 2, 0.0f);
+
+    auto next = std::make_unique<Chain>();
+    std::string err;
+    ChainWiring nw;
+    build_chain(cfg, *next, nw, err, data_root_);
+    next->prepare(sample_rate, max_frames);
+    apply_enables(*next, cfg, nw);
+    w = nw;
+    swap_.install_immediate(std::move(next));
+    volume_db.store(static_cast<float>(cfg.eq_volume_db),
+                    std::memory_order_relaxed);
+    base_master_ = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
+    update_master();
+    if (chain_changed_) chain_changed_();
+}
+
+void Engine::process_chain(float* interleaved, std::size_t frames) {
+    Chain* started_old = swap_.audio_promote();
+    Chain* cur = swap_.audio_current();
+    if (cur == nullptr) {
+        // Nessuna catena installata (non dovrebbe: prepare_for prima del
+        // primo blocco). Silenzio esplicito invece di memoria random.
+        std::fill(interleaved, interleaved + frames * 2, 0.0f);
+        return;
+    }
+    if (!swap_.fade_active() && started_old == nullptr) {
+        cur->process(interleaved, frames);
+        return;
+    }
+    // In transizione: la vecchia va nutrita con l'input ORIGINALE, quindi si
+    // copia l'input prima che la catena nuova lo sovrascriva.
+    Chain* old = started_old != nullptr ? started_old : swap_.audio_old();
+    if (old == nullptr) {
+        cur->process(interleaved, frames);
+        return;
+    }
+    if (frames * 2 > scratch_in_.size()) {
+        // Blocco piu' grande del prepare: si ripiega sul massimo preparato
+        // (mai allocare qui). Non dovrebbe capitare.
+        frames = scratch_in_.size() / 2;
+    }
+    std::copy(interleaved, interleaved + frames * 2, scratch_in_.begin());
+    cur->process(interleaved, frames);          // il nuovo scrive in loco
+    std::copy(scratch_in_.begin(), scratch_in_.begin() + static_cast<long>(frames * 2),
+              scratch_old_.begin());
+    old->process(scratch_old_.data(), frames);  // la vecchia sul buffer suo
+
+    // Rampa lineare 0->1 sul nuovo: stessa pendenza del bypass degli slot.
+    const std::size_t len = swap_.fade_len();
+    std::size_t pos = swap_.fade_pos();
+    for (std::size_t i = 0; i < frames * 2; ++i) {
+        const float g = static_cast<float>(pos) / static_cast<float>(len);
+        interleaved[i] = interleaved[i] * g + scratch_old_[i] * (1.0f - g);
+        if (pos < len) ++pos;
+    }
+    swap_.fade_advance(frames);
+}
+
+void Engine::service_pending_swap() {
+    const int wanted = pending_preset.exchange(-1, std::memory_order_acq_rel);
+    if (wanted < 0) return;
+    const std::string file =
+        preset_locator_ ? preset_locator_(wanted) : std::string();
+    if (file.empty()) {
+        log_unknown("preset slot " + std::to_string(wanted) +
+                    " assente: resta il preset corrente");
+        return;
+    }
+    Config fresh;
+    std::string err;
+    if (!load_preset(file, fresh, err)) {
+        log_unknown("preset " + file + ": " + err);
+        return;
+    }
+    // La catena nuova si costruisce in pace (thread di controllo): i file del
+    // modello/IR si caricano qui, fuori dal thread audio.
+    auto next = std::make_unique<Chain>();
+    ChainWiring nw;
+    build_chain(fresh, *next, nw, err, data_root_);
+    next->prepare(current_rate_, current_max_frames_);
+    apply_enables(*next, fresh, nw);
+    swap_.install(std::move(next));
+
+    cfg = std::move(fresh);
+    w = nw;
+    preset_path = file;
+    current_slot.store(wanted, std::memory_order_relaxed);
+    volume_db.store(static_cast<float>(cfg.eq_volume_db),
+                    std::memory_order_relaxed);
+    base_master_ = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
+    update_master();
+    // Traccia l'ultimo slot usato, come fa il standalone (best-effort: la
+    // root dati puo' non essere scrivibile da un host sandboxato).
+    {
+        std::ofstream out(data_join(data_root_, "config/.last_slot"));
+        if (out) out << wanted << "\n";
+    }
+    if (chain_changed_) chain_changed_();
+}
+
+std::size_t Engine::chain_latency() const {
+    const Chain* c = swap_.audio_current();
+    return c != nullptr ? c->latency_frames() : 0;
 }
 
 

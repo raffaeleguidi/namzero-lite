@@ -77,6 +77,7 @@ add_library(namzero_engine STATIC
   src/engine/engine.cpp
   src/engine/data_root.cpp
   src/engine/gui_client.cpp
+  src/engine/swap.cpp
   src/control/presets_config.cpp
   # Catena DSP: la Engine costruisce e processa, quindi gli slot compilati
   # stanno qui (il plugin li riceve con la libreria; nam_slot.cpp resta nel
@@ -353,6 +354,17 @@ add_test(NAME midi_config COMMAND midi_config_test)
 add_executable(data_root_test test/data_root_test.cpp src/engine/data_root.cpp)
 target_include_directories(data_root_test PRIVATE src)
 add_test(NAME data_root COMMAND data_root_test)
+
+add_executable(engine_swap_test test/engine_swap_test.cpp src/dsp/nam_slot.cpp)
+target_include_directories(engine_swap_test PRIVATE src third_party)
+target_link_libraries(engine_swap_test PRIVATE namzero_engine)
+set_source_files_properties(src/dsp/nam_slot.cpp PROPERTIES CXX_STANDARD 20)
+if(WIN32)
+  target_link_libraries(engine_swap_test PRIVATE ws2_32)
+elseif(UNIX)
+  target_link_libraries(engine_swap_test PRIVATE Threads::Threads)
+endif()
+add_test(NAME engine_swap COMMAND engine_swap_test)
 
 # API di configurazione MIDI lato server (web/server.py): validazione dei CC e
 # fusione del patch nel midi.json. Non serve il motore: si importano le

@@ -151,6 +151,14 @@ void GuiClient::run() {
             }
             if (!alive) break;
 
+            // Cambio preset in-process (E6): consuma la richiesta pendente e
+            // pubblica la catena nuova. Il ritiro della vecchia avviene qui
+            // stesso (thread di controllo: la distruzione non tocca l'audio).
+            engine_->service_pending_swap();
+            while (auto retired = engine_->swap_retire_one()) {
+                retired.reset();  // distrutta fuori dal thread audio
+            }
+
             // Spinta di stato a ogni tick, ma solo se e' cambiato; un beat
             // minimo ogni 2 s fa distinguere al server "fermo" da "sparito".
             const auto now = std::chrono::steady_clock::now();

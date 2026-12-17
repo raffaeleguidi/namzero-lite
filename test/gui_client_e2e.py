@@ -67,8 +67,15 @@ def main():
     preset = {"version": 1, "slots": {"drive": {"on": True, "type": "klon"}}}
     with open(os.path.join(root, "config", "presets", "e2e.json"), "w") as f:
         json.dump(preset, f)
+    # Secondo preset, tutto spento: il cambio in-process (E6) deve riflettersi
+    # nello stato (drive on -> off) senza riavviare il plugin.
+    quiet = {"version": 1, "slots": {"drive": {"on": False}}}
+    with open(os.path.join(root, "config", "presets", "e2e-quiet.json"), "w") as f:
+        json.dump(quiet, f)
     with open(os.path.join(root, "config", "presets.json"), "w") as f:
-        json.dump({"version": 1, "slots": ["presets/e2e.json"], "start_slot": 0}, f)
+        json.dump({"version": 1,
+                   "slots": ["presets/e2e.json", "presets/e2e-quiet.json"],
+                   "start_slot": 0}, f)
 
     env = dict(os.environ)
     env["NAMZERO_ROOT"] = root
@@ -136,6 +143,32 @@ def main():
         st = http(base + "/api/state?instance=%d" % pid)
         check("comando applicato dentro il plugin",
               abs(st["eq"]["volume"] - 3.0) < 1e-6)
+
+        # ── cambio preset in-process (E6): il comando "slot" ricostruisce la
+        # catena SOTTO il thread audio, senza riavviare il plugin ──
+        http(base + "/api/cmd?instance=%d" % pid, method="POST",
+             body={"cmd": "slot", "n": 1})
+        swapped = None
+        for _ in range(40):  # il servizio gira nel tick del client (~250 ms)
+            time.sleep(0.3)
+            st = http(base + "/api/state?instance=%d" % pid)
+            if st["slot"] == 1 and st["slots"]["drive"]["on"] is False:
+                swapped = True
+                break
+        check("cambio preset in-process (slot 1, drive off)", swapped is True)
+        check("audio ancora vivo dopo lo swap",
+              st["audio"]["open"] is True and st["audio"]["device"] == "host")
+        # e ritorno al preset 0
+        http(base + "/api/cmd?instance=%d" % pid, method="POST",
+             body={"cmd": "slot", "n": 0})
+        back = None
+        for _ in range(40):
+            time.sleep(0.3)
+            st = http(base + "/api/state?instance=%d" % pid)
+            if st["slot"] == 0 and st["slots"]["drive"]["on"] is True:
+                back = True
+                break
+        check("ritorno al preset 0", back is True)
 
         # ── piu' istanze dello stesso processo: il manager le tiene distinte
         # per iid (il pid e' lo stesso per tutte). Due client finti con lo

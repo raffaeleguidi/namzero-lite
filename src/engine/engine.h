@@ -26,6 +26,7 @@
 #include "dsp/tuner.h"
 #include "engine/chain_build.h"
 #include "engine/gui_client.h"
+#include "engine/swap.h"
 
 namespace namzero {
 
@@ -142,6 +143,31 @@ public:
     }
     static int self_pid();
 
+    // ---- ciclo audio e cambio preset in-process (E6) ----
+    // Costruisce la catena dal cfg corrente e la installa come attiva. Chiamo
+    // al prepareToPlay del wrapper (e a ogni cambio di rate del host): la
+    // costruzione avviene fuori dal thread audio.
+    void prepare_for(double sample_rate, std::size_t max_frames);
+    // Processa un blocco attraverso la catena pubblicata, con il crossfade
+    // se una nuova catena e' in arrivo. Solo thread audio.
+    void process_chain(float* interleaved, std::size_t frames);
+    // Consuma la richiesta pendente e pubblica la catena nuova; poi ritira
+    // una catena finita per blocco (la distruzione avviene qui, fuori dal
+    // thread audio).
+    void service_pending_swap();
+    std::unique_ptr<Chain> swap_retire_one() { return swap_.collect_retired(); }
+    // La catena attiva dichiara la sua latenza (per setLatencySamples).
+    std::size_t chain_latency() const;
+    // Chiamato dal controllo dopo ogni installazione: il wrapper aggiorna
+    // setLatencySamples e qualunque cosa dipenda dalla catena.
+    void set_chain_changed_hook(std::function<void()> fn) {
+        chain_changed_ = std::move(fn);
+    }
+    // slot -> file del preset (relativo o assoluto). Vuoto = slot assente.
+    void set_preset_locator(std::function<std::string(int)> fn) {
+        preset_locator_ = std::move(fn);
+    }
+
     // ---- protocollo ----
     // Snapshot JSON dello stato live: stessa forma di build_state.
     std::string state_snapshot();
@@ -181,8 +207,18 @@ private:
     std::function<nlohmann::json()> host_state_fn_;
     std::function<int()> slot_count_fn_;
     std::function<void()> leds_fn_;
+    std::function<std::string(int)> preset_locator_;
+    std::function<void()> chain_changed_;
     std::string data_root_ = ".";
     std::string gui_iid_;
+
+    // Swap in-process (E6): le catene del plugin vivono qui, non nel membro
+    // `chain` (che resta della shell standalone).
+    ChainSwap swap_;
+    double current_rate_ = 48000.0;
+    std::size_t current_max_frames_ = 512;
+    std::vector<float> scratch_in_;   // copia dell'input per la vecchia catena
+    std::vector<float> scratch_old_;  // uscita della vecchia durante il fade
 
     // Messaggi sconosciuti (parametri e comandi) con deduplica: la UI puo'
     // ripeterli a raffica (trascinamento manopole) senza riempire il log.
