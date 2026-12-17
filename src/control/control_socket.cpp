@@ -223,6 +223,10 @@ bool ControlSocket::flush(Client& c) {
         }
         if (n < 0 && socket_util::interrupted()) continue;
         if (n < 0 && socket_util::would_block()) return true;
+        // Un client che si perde va detto: il sintomo "la GUI non si
+        // collega" non deve restare un mistero come il bind su /tmp.
+        std::fprintf(stderr, "ctl: client %d perso in invio (%s)\n", c.id,
+                     socket_util::last_error_text().c_str());
         return false;
     }
     return true;

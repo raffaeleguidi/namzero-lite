@@ -74,6 +74,11 @@ set(NAM_DIR "" CACHE PATH "Checkout di NeuralAmpModelerCore (abilita lo slot amp
 add_library(namzero_engine STATIC
   src/engine/preset_io.cpp
   src/engine/chain_build.cpp
+  src/engine/engine.cpp
+  # Il dispatcher usa la socket di controllo e la config MIDI: vivono qui,
+  # cosi' il plugin linka la libreria e basta.
+  src/control/control_socket.cpp
+  src/control/midi_config.cpp
 )
 target_include_directories(namzero_engine PUBLIC src third_party)
 target_compile_features(namzero_engine PRIVATE cxx_std_17)
@@ -88,11 +93,8 @@ add_executable(namzero-lite
   src/dsp/partitioned_convolver.cpp
   src/dsp/wav.cpp
   src/dsp/nam_slot.cpp
-  src/control/midi_config.cpp
-  src/control/control_socket.cpp
   src/control/midi_socket.cpp
-  src/control/presets_config.cpp
-)
+  src/control/presets_config.cpp)
 
 target_include_directories(namzero-lite PRIVATE src third_party ${NAMZERO_AUDIO_INCLUDES})
 target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads namzero_engine)
@@ -286,6 +288,13 @@ if(Python3_Interpreter_FOUND)
   # sotto proprio perche' non ha i vincoli di percorso degli altri.
   add_test(NAME ctl_tcp
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ctl_tcp_test.py)
+  # Protocollo end-to-end col motore vero: spawn offline, socket Unix,
+  # snapshot e comandi (set/param/eq) oltre alla sopravvivenza ai comandi
+  # sconosciuti. E' il gate del dispatcher estratto in Engine (E2 di
+  # PIANO_PLUGIN.md) e resterà il test della socket del plugin (E4/I3).
+  add_test(NAME ctl_protocol
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/ctl_protocol_test.py
+                   $<TARGET_FILE:namzero-lite>)
   # Le liste dei tipi (mod/drive/delay) vivono in tre posti: motore, menu
   # della UI e validazione del server. Il test li confronta leggendo i file.
   add_test(NAME web_types

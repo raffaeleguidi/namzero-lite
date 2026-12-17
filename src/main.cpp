@@ -95,6 +95,7 @@
 #include "json.hpp"
 #include "engine/chain_build.h"
 #include "engine/config.h"
+#include "engine/engine.h"
 #include "engine/preset_io.h"
 
 // Il resto del file e' la shell del standalone: parla dei tipi del motore
@@ -803,44 +804,6 @@ void store_max(std::atomic<uint64_t>& target, uint64_t value) {
 
 }  // namespace
 
-// Puntatore globale alla config MIDI: serve a lambda con capture list esplicita
-// (es. save) per le opzioni globali (auto-engage).
-static namzero::MidiConfig* g_midi = nullptr;
-static bool g_boost_on = false;
-
-// Ultimo evento MIDI ricevuto, per il "MIDI learn" della web UI: l'utente
-// preme Learn, muove un pedale o preme un tasto, e la UI legge da qui tipo,
-// numero e canale. Serve un contatore monotono (seq) perche' due pressioni
-// dello stesso CC/PC devono essere distinguibili: senza, la UI non saprebbe
-// che e' arrivato un evento nuovo.
-static std::atomic<uint64_t> g_midi_seq{0};
-// 0 = CC, 1 = Program Change.
-static std::atomic<int> g_midi_kind{0};
-// Il numero dell'evento (CC o PC), comune a entrambi i tipi.
-static std::atomic<int> g_midi_num{-1};
-static std::atomic<int> g_midi_value{0};
-static std::atomic<int> g_midi_channel{0};
-
-// Diagnostica: quanti eventi sono arrivati e l'ultimo che non ha comandato
-// niente. Serve a distinguere "la pedaliera non manda nulla" da "manda un
-// numero che non corrisponde", che dal di fuori sembrano identici: in entrambi
-// i casi non succede niente e prima non restava traccia. Il caso reale: un
-// tasto che manda PC 11 mentre la mappa dice PC 3.
-static std::atomic<uint64_t> g_midi_events{0};
-static std::atomic<uint64_t> g_midi_unmatched{0};
-static std::atomic<int> g_midi_unmatched_num{-1};
-static std::atomic<int> g_midi_unmatched_channel{0};
-static std::atomic<int> g_midi_unmatched_kind{0};   // 0 = CC, 1 = PC
-
-// Registra un evento arrivato che non ha comandato niente. Non logga (lo fa il
-// chiamante dove ha senso): serve alla diagnostica in /api/state.
-static void midi_note_unmatched(int num, int channel, bool is_pc) {
-    g_midi_unmatched.fetch_add(1, std::memory_order_relaxed);
-    g_midi_unmatched_num.store(num, std::memory_order_relaxed);
-    g_midi_unmatched_channel.store(channel, std::memory_order_relaxed);
-    g_midi_unmatched_kind.store(is_pc ? 1 : 0, std::memory_order_relaxed);
-}
-
 namespace {
 
 #if defined(__APPLE__)
@@ -877,6 +840,41 @@ void quiet_alsa(const char*, int, const char*, int, const char*, ...) {}
 }  // namespace
 
 int main(int argc, char** argv) {
+
+    // ---- Engine (E2 di PIANO_PLUGIN.md): il pianello di controllo vive in
+    // src/engine; qui restano i reference con gli stessi nomi di prima, cosi'
+    // il resto del file non cambia.
+    namzero::Engine engine;
+    auto& cfg = engine.cfg;
+    auto& midi_cfg = engine.midi_cfg;
+    auto& chain = engine.chain;
+    auto& w = engine.w;   // il wiring vive nella Engine: il dispatcher lo usa
+    auto g_midi = &engine.midi_cfg;   // era un puntatore globale, ora locale
+    auto& g_boost_on = engine.boost_on;
+    auto& preset_path = engine.preset_path;
+    auto& current_slot = engine.current_slot;
+    auto& switch_slot = engine.pending_preset;
+    auto& master_gain = engine.master_gain;
+    auto& volume_db = engine.volume_db;
+    auto& tuner_on = engine.tuner_on;
+    auto& tuner_muted = engine.tuner_muted;
+    auto& tuner_reference_hz = engine.tuner_reference_hz;
+    auto& tuner_transpose = engine.tuner_transpose;
+    auto& tuner_mtx = engine.tuner_mtx;
+    auto& tuner_reading = engine.tuner_reading;
+    auto& meter_level_db = engine.meter_level_db;
+    auto& meter_peak_db = engine.meter_peak_db;
+    auto& ae_rev = engine.ae_rev;
+    auto& g_midi_seq = engine.g_midi_seq;
+    auto& g_midi_kind = engine.g_midi_kind;
+    auto& g_midi_num = engine.g_midi_num;
+    auto& g_midi_value = engine.g_midi_value;
+    auto& g_midi_channel = engine.g_midi_channel;
+    auto& g_midi_events = engine.g_midi_events;
+    auto& g_midi_unmatched = engine.g_midi_unmatched;
+    auto& g_midi_unmatched_num = engine.g_midi_unmatched_num;
+    auto& g_midi_unmatched_channel = engine.g_midi_unmatched_channel;
+    auto& g_midi_unmatched_kind = engine.g_midi_unmatched_kind;    auto& ctrl_mtx = engine.ctrl_mtx;
     // Riga per riga anche quando stdout e' un file o un journal: senza questo
     // l'output resta nel buffer da 4 KB e il log sembra vuoto o in ritardo
     // proprio nel caso in cui serve (avvio che non arriva all'audio).
@@ -943,16 +941,12 @@ int main(int argc, char** argv) {
 #if !defined(__APPLE__) && !defined(_WIN32)
     snd_lib_error_set_handler(quiet_alsa);
 #endif
-    Config cfg;
     MidiCli midi_cli;
-    std::string preset_path;
     std::string err;
     bool saw_flag = false;
     bool from_slot = false;
     // Slot in uso: serve alla navigazione (prec/succ) e viene tramandato al
     // processo ri-eseguito con NAMZERO_SLOT.
-    std::atomic<int> current_slot{0};
-    std::atomic<int> ae_rev{0};  // cambia quando la UI tocca l'auto-engage
     // Identifica questa esecuzione attraverso il re-exec: la web UI aspetta un
     // boot_id diverso prima di dire "audio applicato".
     //
@@ -1166,8 +1160,6 @@ int main(int argc, char** argv) {
 
     // --- mappa MIDI: file globale, non preset ------------------------------
     // Precedenza: default compilati < midi.json < flag da riga di comando.
-    namzero::MidiConfig midi_cfg;
-    g_midi = &midi_cfg;
     {
         std::string midi_path;
         if (midi_cli.config_set) {
@@ -1272,11 +1264,7 @@ int main(int argc, char** argv) {
 
     // Boost e volume globale di fine catena: il gain master vive in un atomico
     // perche' il thread MIDI lo cambia e il thread audio lo legge a ogni blocco.
-    const float base_master = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
-    std::atomic<float> master_gain{base_master};
-    // Volume globale (eq.volume_db): vive in presets.json accanto all'EQ ma si
-    // somma SEMPRE al gain master, anche a EQ spento.
-    std::atomic<float> volume_db{static_cast<float>(cfg.eq_volume_db)};
+    engine.base_master_ = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
     // Il boost e' un'opzione generale: si ripristina da presets.json.
     {
         std::ifstream bst("config/presets.json");
@@ -1333,15 +1321,11 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::atomic<double> tuner_reference_hz{tuner_ref};
-    std::atomic<int> tuner_transpose{tuner_tr};
-    std::atomic<bool> tuner_on{false};
-    std::atomic<bool> tuner_muted{false};
+    tuner_reference_hz.store(tuner_ref, std::memory_order_relaxed);
+    tuner_transpose.store(tuner_tr, std::memory_order_relaxed);
     // Ultima lettura grezza del rilevatore: il thread di analisi la scrive, il
     // thread ctl la legge per costruire lo snapshot (nota e cent si calcolano
     // li' con il riferimento corrente, cosi' cambiarli ha effetto immediato).
-    std::mutex tuner_mtx;
-    namzero::TunerPitch tuner_reading;
     std::printf("tuner: riferimento %.1f Hz, transpose %+d\n", tuner_ref, tuner_tr);
 
     // Looper: il blocco "looper" di presets.json e' un'opzione generale, come
@@ -1417,32 +1401,12 @@ int main(int argc, char** argv) {
                 cfg.looper_autostart ? "on" : "off", cfg.looper_autostart_threshold_db,
                 cfg.looper_max_seconds);
 
-    // Unico punto che scrive master_gain: base (gain_db del preset) * volume
-    // globale * boost. Va usato da startup, comandi boost/volume e MIDI, cosi'
-    // i due guadagni non si perdono a vicenda.
-    const auto update_master = [&]() {
-        const float vol = static_cast<float>(
-            std::pow(10.0, static_cast<double>(volume_db.load(std::memory_order_relaxed)) / 20.0));
-        const float boost = g_boost_on
-                                ? static_cast<float>(std::pow(10.0, midi_cfg.boost_db / 20.0))
-                                : 1.0f;
-        master_gain.store(base_master * vol * boost, std::memory_order_relaxed);
-    };
-    update_master();
-    // Slot richiesto da tasto o Program Change: il loop audio esce e main
-    // ri-esegue il processo con il nuovo preset (buco ~300 ms).
-    std::atomic<int> switch_slot{-1};
-    // Chiede, fuori dal lock di controllo, di salvare il preset e ricaricarlo.
-    // Serve ai parametri che richiedono di ricostruire uno slot (i tap della
-    // IR): il lavoro va fatto quando ctrl_mtx e' gia' rilasciato.
-    std::atomic<bool> pending_reload_after_save{false};
+    engine.update_master();
 
     // Ordine della catena: gate -> comp -> drive -> amp -> ir -> reverb.
     // La costruzione e' in engine/chain_build.cpp: il wiring riporta indici e
     // puntatori con gli stessi nomi che aveva la fabbrica inline, cosi' il
     // resto del file non cambia.
-    namzero::Chain chain;
-    namzero::ChainWiring w;
     build_chain(cfg, chain, w, err);
 
     const std::size_t i_gate = w.i_gate;
@@ -1777,8 +1741,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    namzero::ControlSocket ctl;
-    {
+        {
         // Path per-utente. Il nome fisso in /tmp non e' sicuro: /tmp ha lo
         // sticky bit, quindi un residuo di un'altra esecuzione appartenente a
         // un ALTRO utente (tipico: la GUI lanciata una volta con sudo) non e'
@@ -1819,9 +1782,9 @@ int main(int argc, char** argv) {
         std::string cerr_;
 #if defined(_WIN32)
         std::string endpoint;
-        const bool ctl_ok = ctl.listen_loopback(ctl_path, cerr_, endpoint);
+        const bool ctl_ok = engine.open_ctl_loopback(ctl_path, cerr_, endpoint);
 #else
-        const bool ctl_ok = ctl.listen(ctl_path, cerr_);
+        const bool ctl_ok = engine.open_ctl(ctl_path, cerr_);
         const std::string& endpoint = ctl_path;
 #endif
         if (ctl_ok) {
@@ -2079,8 +2042,6 @@ int main(int argc, char** argv) {
     // veniva sospeso mentre lo teneva, il thread audio restava fermo e il
     // buffer si svuotava: un click ogni tanto, difficilissimo da attribuire.
     namzero::Meter meter;
-    std::atomic<float> meter_level_db{namzero::Meter::kFloor};
-    std::atomic<float> meter_peak_db{namzero::Meter::kFloor};
 
     // In modalita' normale il thread tace: parla solo se qualcosa non va.
     const double period_us =
@@ -2151,7 +2112,6 @@ int main(int argc, char** argv) {
     // Tastiera: toggle degli slot mentre suona, senza toccare i file.
     // stdin e' in modalita' raw, quindi i tasti arrivano senza Invio.
     // Il mutex serializza tastiera e MIDI: scrivono entrambi lo stesso stato.
-    std::mutex ctrl_mtx;
     // Stato dei LED: 4 mod (note 4,5,6,7), 3 drive (0,1,2), 1 boost (3).
     // Le note vengono da midi.json e sono INDIPENDENTI dai CC/PC in ingresso.
     // Si tiene l'ultimo valore mandato anche quando il G-Board non c'e', cosi'
@@ -2287,166 +2247,15 @@ int main(int argc, char** argv) {
     };
     apply_leds();
 
-    // Le selezioni di tipo e il boost si comandano da un CC (mappa storica) o
-    // da un trigger esplicito, che puo' essere anche un Program Change. Sono
-    // azioni diverse dagli slot: scelgono *quale* variante usare, e ripremere
-    // lo stesso tasto la spegne. Il codice sta qui in un posto solo perche' le
-    // due strade (CC e trigger) facciano esattamente la stessa cosa.
-    // Applica al DSP il set del tipo attivo. Un solo posto per lo switch di
-    // tipo, il tasto "defaults" e la UI: cosi' le tre strade non possono
-    // divergere. Il tipo va impostato prima, perche' e' lui a scegliere il set.
-    auto push_mod_params = [&]() {
-        if (mod_ptr == nullptr) return;
-        const namzero::ModParams& p = cfg.mod_cur();
-        mod_ptr->set_rate_hz(static_cast<float>(p.rate_hz));
-        mod_ptr->set_depth(static_cast<float>(p.depth));
-        mod_ptr->set_fx_mix(static_cast<float>(p.fx_mix));
-        mod_ptr->set_feedback(static_cast<float>(p.feedback));
-        mod_ptr->set_level_db(static_cast<float>(p.level_db));
-    };
-    auto push_drive_params = [&]() {
-        if (drive_ptr == nullptr) return;
-        const namzero::DriveParams& p = cfg.drive_cur();
-        drive_ptr->set_drive(static_cast<float>(p.amount));
-        drive_ptr->set_tone(static_cast<float>(p.tone));
-        drive_ptr->set_level_db(static_cast<float>(p.level_db));
-        drive_ptr->set_blend(static_cast<float>(p.blend));
-        drive_ptr->set_mid_db(static_cast<float>(p.mid_db));
-        drive_ptr->set_low_db(static_cast<float>(p.low_db));
-    };
-    auto push_delay_params = [&]() {
-        if (delay_slot == nullptr) return;
-        const namzero::DelayParams& p = cfg.delay_cur();
-        delay_slot->set_time_ms(static_cast<float>(p.time_ms));
-        delay_slot->set_feedback(static_cast<float>(p.feedback));
-        delay_slot->set_mix(static_cast<float>(p.mix));
-        delay_slot->set_tone(static_cast<float>(p.tone));
-    };
-
-    auto do_mod_select = [&](int idx, const std::string& src) {
-        std::lock_guard<std::mutex> lk(ctrl_mtx);
-        const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
-        cfg.mod_type = namzero::kModTypeNames[idx];
-        mod_ptr->set_type(mod_type_enum(idx));
-        // Il tipo nuovo porta i suoi parametri: quelli del precedente restano
-        // nel loro set e tornano quando ci si torna sopra.
-        push_mod_params();
-        cfg.mod_on = !same;
-        if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
-        apply_leds();
-        std::printf("  mod: %s %s (%s)\n", cfg.mod_type.c_str(),
-                    cfg.mod_on ? "on" : "off", src.c_str());
-        std::fflush(stdout);
-    };
-    auto do_drive_select = [&](int idx, const std::string& src) {
-        std::lock_guard<std::mutex> lk(ctrl_mtx);
-        const bool same = (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
-        cfg.drive_type = namzero::kDriveTypeNames[idx];
-        drive_ptr->set_type(drive_type_enum(idx));
-        push_drive_params();
-        cfg.drive_on = !same;
-        if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
-        apply_leds();
-        std::printf("  drive: %s %s (%s)\n", cfg.drive_type.c_str(),
-                    cfg.drive_on ? "on" : "off", src.c_str());
-        std::fflush(stdout);
-    };
-    auto do_delay_select = [&](int idx, const std::string& src) {
-        std::lock_guard<std::mutex> lk(ctrl_mtx);
-        const char* mode = namzero::kDelayModeNames[idx];
-        const bool same = (cfg.delay_mode == mode && cfg.delay_on);
-        cfg.delay_mode = mode;
-        if (delay_slot != nullptr) delay_slot->set_mode(delay_mode_enum(idx));
-        push_delay_params();
-        cfg.delay_on = !same;
-        if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
-        // Anche qui: il LED segue lo slot, e prima questa strada non lo toccava.
-        apply_leds();
-        std::printf("  delay: %s %s (%s)\n", mode,
-                    cfg.delay_on ? "on" : "off", src.c_str());
-        std::fflush(stdout);
-    };
-    auto do_boost = [&](const std::string& src) {
-        std::lock_guard<std::mutex> lk(ctrl_mtx);
-        g_boost_on = !g_boost_on;
-        update_master();
-        apply_leds();
-        std::printf("  boost: %s (%s)\n", g_boost_on ? "on" : "off", src.c_str());
-        std::fflush(stdout);
-    };
-    // Un solo ingresso per "un messaggio ha scelto questa variante", usato sia
-    // dal percorso CC sia dai trigger.
-    auto do_select = [&](int ssel, const std::string& src) {
-        if (ssel < 0) return false;
-        if (static_cast<std::size_t>(ssel) < namzero::kModTypeCount) {
-            do_mod_select(ssel, src);
-        } else if (static_cast<std::size_t>(ssel) <
-                   namzero::kModTypeCount + namzero::kDriveTypeCount) {
-            do_drive_select(ssel - static_cast<int>(namzero::kModTypeCount), src);
-        } else if (static_cast<std::size_t>(ssel) <
-                   namzero::kModTypeCount + namzero::kDriveTypeCount +
-                       namzero::kDelayModeCount) {
-            do_delay_select(ssel - static_cast<int>(namzero::kModTypeCount +
-                                                    namzero::kDriveTypeCount), src);
-        } else {
-            do_boost(src);
-        }
-        return true;
-    };
-
-    // Snapshot dello stato live per la UI: si manda intero a ogni cambiamento.
-    auto build_state = [&]() {
-        nlohmann::json s;
-        s["slot"] = current_slot.load();
-        s["preset"] = preset_path;
-        s["boost"] = g_boost_on;
-        s["boost_db"] = midi_cfg.boost_db;
-        // G-Board vista dalla UI/test: ingressi configurati e note dei LED.
-        // "leds" e' l'ultimo stato mandato (note reali, non numeri di CC).
-        {
-            nlohmann::json& gb = s["gboard"];
-            gb["mod_cc"] = midi_cfg.gboard_mod_cc;
-            gb["drive_cc"] = midi_cfg.gboard_drive_cc;
-            gb["boost_cc"] = midi_cfg.gboard_boost_cc;
-            gb["preset_pc"] = midi_cfg.gboard_preset_pc;
-            gb["pc_effects"] = midi_cfg.gboard_pc_effects;
-            gb["pc_effects_channel"] = midi_cfg.gboard_pc_effects_channel;
-            gb["pc_preset_channel"] = midi_cfg.gboard_pc_preset_channel;
-            gb["mod_led"] = midi_cfg.gboard_mod_led;
-            gb["drive_led"] = midi_cfg.gboard_drive_led;
-            gb["boost_led"] = midi_cfg.gboard_boost_led;
-            gb["leds"] = nlohmann::json::array();
-            for (const auto& l : gboard_led_state) {
-                gb["leds"].push_back({{"note", l.note}, {"on", l.on}});
-            }
-        }
-        s["autoengage"] = {{"threshold", midi_cfg.wah_threshold},
-                           {"release_threshold", midi_cfg.wah_release_threshold},
-                           {"engage_ms", midi_cfg.wah_engage_ms},
-                           {"release_ms", midi_cfg.wah_release_ms}};
-        // Opzione globale del motore: la UI la mostra come interruttore.
-        // "slim" e' quello effettivo, cosi' si vede cosa sta girando davvero.
-        s["nam"] = {{"full", cfg.nam_full},
-                    {"slim", cfg.nam_full ? 1.0 : cfg.amp_slim}};
-        s["eq"]["on"] = cfg.eq_on;
-        s["eq"]["gains"] = cfg.eq_gains;
-        // volume = gain globale in dB (volume_db), master_gain = lineare
-        // risultante (base * volume * boost): serve ai test e alla diagnostica.
-        s["eq"]["volume"] = volume_db.load(std::memory_order_relaxed);
-        s["master_gain"] = master_gain.load(std::memory_order_relaxed);
-        // Misuratore di uscita, in dBFS. "level" e' l'RMS dell'ultimo blocco,
-        // "peak" il massimo recente con decadimento lento: uniformare i preset
-        // significa guardare il peak a parita' di pennata.
-        {
-            s["meter"] = {
-                {"level_db", meter_level_db.load(std::memory_order_relaxed)},
-                {"peak_db", meter_peak_db.load(std::memory_order_relaxed)},
-            };
-        }
-        // Interfaccia audio: configurata vs realmente aperta. "fallback" e'
-        // vero quando il device configurato non si e' aperto e si sta usando
-        // "default"/"hw:XTONE"; "open" falso = motore in modalita' offline.
-        s["audio"] = {
+    // Il dispatcher (Engine) chiama questi dal suo thread, come faceva la
+    // lambda handle_ctl prima dell'estrazione: stesse identita' di thread,
+    // quindi stampe e ordine dei LED restano identici.
+    engine.set_leds_applier(apply_leds);
+    engine.set_slot_counter(slot_count);
+    // Il pezzo device dello snapshot: la Engine lo incorpora com'e'.
+    engine.set_host_provider([&]() -> nlohmann::json {
+        nlohmann::json h;
+        h["audio"] = {
             {"config_device", cfg.device},
             {"device", audio_online ? io.device() : std::string{}},
             {"open", audio_online},
@@ -2475,777 +2284,98 @@ int main(int argc, char** argv) {
             {"worst_block_ms",
              static_cast<double>(stats.worst_us.load(std::memory_order_relaxed)) / 1000.0},
         };
-        if (looper_ptr != nullptr) {
-            s["looper"]["state"] = namzero::LooperSlot::state_name(looper_ptr->state());
-            s["looper"]["pos"] = looper_ptr->position_seconds();
-            s["looper"]["len"] = looper_ptr->length_seconds();
-            s["looper"]["max"] = looper_ptr->max_seconds();
-            s["looper"]["armed"] = looper_ptr->armed();
-            s["looper"]["autostart"] = looper_ptr->autostart();
-            // threshold_db e' il nome usato da comando/UI; nel blocco
-            // presets.json la chiave e' looper.autostart_threshold_db.
-            s["looper"]["threshold_db"] = looper_ptr->autostart_threshold_db();
-            s["looper"]["autostart_threshold_db"] =
-                looper_ptr->autostart_threshold_db();
+        h["gboard_leds"] = nlohmann::json::array();
+        for (const auto& l : gboard_led_state) {
+            h["gboard_leds"].push_back({{"note", l.note}, {"on", l.on}});
         }
-        auto& sl = s["slots"];
-        sl["gate"]["on"] = cfg.gate_on;
-        sl["gate"]["threshold"] = cfg.gate_threshold_db;
-        sl["gate"]["attack"] = cfg.gate_attack_ms;
-        sl["gate"]["release"] = cfg.gate_release_ms;
-        sl["comp"]["on"] = cfg.comp_on;
-        sl["comp"]["threshold"] = cfg.comp_threshold_db;
-        sl["comp"]["ratio"] = cfg.comp_ratio;
-        sl["comp"]["makeup"] = cfg.comp_makeup_db;
-        sl["comp"]["attack"] = cfg.comp_attack_ms;
-        sl["comp"]["release"] = cfg.comp_release_ms;
-        sl["drive"]["on"] = cfg.drive_on;
-        sl["drive"]["type"] = cfg.drive_type;
-        sl["drive"]["amount"] = cfg.drive_cur().amount;
-        sl["drive"]["tone"] = cfg.drive_cur().tone;
-        sl["drive"]["blend"] = cfg.drive_cur().blend;
-        sl["drive"]["level"] = cfg.drive_cur().level_db;
-        sl["drive"]["mid"] = cfg.drive_cur().mid_db;
-        sl["drive"]["low"] = cfg.drive_cur().low_db;
-        sl["mod"]["on"] = cfg.mod_on;
-        sl["mod"]["type"] = cfg.mod_type;
-        sl["mod"]["rate"] = cfg.mod_cur().rate_hz;
-        sl["mod"]["depth"] = cfg.mod_cur().depth;
-        sl["mod"]["feedback"] = cfg.mod_cur().feedback;
-        sl["mod"]["fx_mix"] = cfg.mod_cur().fx_mix;
-        sl["mod"]["level"] = cfg.mod_cur().level_db;
-        sl["mod"]["position"] = cfg.mod_position;
-        sl["filter"]["on"] = cfg.filter_on;
-        sl["filter"]["rate"] = cfg.filter_rate_hz;
-        sl["filter"]["depth"] = cfg.filter_depth;
-        sl["filter"]["q"] = cfg.filter_q;
-        sl["filter"]["mix"] = cfg.filter_mix;
-        sl["filter"]["low_hz"] = cfg.filter_low_hz;
-        sl["filter"]["high_hz"] = cfg.filter_high_hz;
-        sl["filter"]["position"] = cfg.filter_position;
-        sl["amp"]["on"] = cfg.amp_on;
-        sl["amp"]["file"] = cfg.amp_file;
-        sl["amp"]["trim"] = cfg.amp_trim_db;
-        sl["amp"]["input_db"] = cfg.amp_input_db;
-        // Informazione dal file .nam, non dedotta dal nome: con un "amp_cab"
-        // la cassa e' gia' nel modello, quindi accendere anche un'IR la
-        // applicherebbe due volte. La UI lo mostra e puo' avvisare.
-        if (amp_ptr != nullptr) {
-            sl["amp"]["gear_type"] = amp_ptr->gear_type();
-            const std::string& gt = amp_ptr->gear_type();
-            sl["amp"]["has_cab"] = (gt == "amp_cab" || gt == "amp-cab" ||
-                                    gt == "full-rig" || gt == "full_rig" ||
-                                    gt == "cab");
-        }
-        sl["ir"]["on"] = cfg.ir_on;
-        sl["ir"]["file"] = cfg.ir_file;
-        sl["ir"]["output_db"] = cfg.ir_output_db;
-        // I tap effettivi (dopo il troncamento al file), non quelli richiesti:
-        // una IR piu' corta di 8192 tap non ne ha cosi' tanti, e la manopola
-        // deve mostrare quello che il motore sta usando davvero.
-        sl["ir"]["taps"] = ir_ptr != nullptr ? ir_ptr->taps() : cfg.ir_taps;
-        sl["delay"]["on"] = cfg.delay_on;
-        sl["delay"]["mode"] = cfg.delay_mode;
-        sl["delay"]["time"] = cfg.delay_cur().time_ms;
-        sl["delay"]["feedback"] = cfg.delay_cur().feedback;
-        sl["delay"]["mix"] = cfg.delay_cur().mix;
-        sl["delay"]["tone"] = cfg.delay_cur().tone;
-        sl["reverb"]["on"] = cfg.reverb_on;
-        sl["reverb"]["mix"] = cfg.reverb_mix;
-        sl["reverb"]["size"] = cfg.reverb_size;
-        sl["reverb"]["damp"] = cfg.reverb_damp;
-        // Accordatore: lo snapshot contiene il riferimento impostato e quello
-        // effettivo (base * 2^(transpose/12)). Se e' spento o non c'e' una nota
-        // stabile, note/freq/cents restano neutri: la UI mostra "—".
-        {
-            const bool on = tuner_on.load(std::memory_order_relaxed);
-            const bool muted = tuner_muted.load(std::memory_order_relaxed);
-            const double ref = tuner_reference_hz.load(std::memory_order_relaxed);
-            const int tr = tuner_transpose.load(std::memory_order_relaxed);
-            nlohmann::json& t = s["tuner"];
-            t["on"] = on;
-            t["muted"] = muted;
-            t["reference_hz"] = ref;
-            t["transpose"] = tr;
-            t["effective_reference_hz"] = namzero::tuner_effective_reference(ref, tr);
-            namzero::TunerPitch p;
-            {
-                std::lock_guard<std::mutex> lk(tuner_mtx);
-                p = tuner_reading;
-            }
-            const auto note = namzero::tuner_note_from_freq(p.freq, ref, tr);
-            if (on && p.voiced && note.valid) {
-                t["note"] = note.name + std::to_string(note.octave);
-                // 0.1 Hz / 0.1 cent: abbastanza fine per l'ago, abbastanza
-                // grossolano da non far ballare lo snapshot a ogni campione.
-                t["cents"] = std::round(note.cents * 10.0) / 10.0;
-                t["freq"] = std::round(p.freq * 10.0) / 10.0;
-                t["confidence"] = std::round(p.confidence * 100.0) / 100.0;
-            } else {
-                t["note"] = "";
-                t["cents"] = 0.0;
-                t["freq"] = 0.0;
-                t["confidence"] = 0.0;
-            }
-        }
-        // Ultimo evento MIDI ricevuto (CC o Program Change): la UI lo usa per
-        // il MIDI learn. Il campo e' assente finche' non arriva nulla, cosi'
-        // "nessun evento" si distingue da "evento con numero 0". kind dice che
-        // tipo di messaggio e' arrivato, num e' il suo numero; il campo
-        // storico cc c'e' solo per i CC (vale num), come prima.
-        {
-            const uint64_t seq = g_midi_seq.load(std::memory_order_relaxed);
-            if (seq > 0) {
-                const int kind = g_midi_kind.load(std::memory_order_relaxed);
-                const int num = g_midi_num.load(std::memory_order_relaxed);
-                nlohmann::json last = {
-                    {"seq", seq},
-                    {"kind", kind == 1 ? "pc" : "cc"},
-                    {"num", num},
-                    {"value", g_midi_value.load(std::memory_order_relaxed)},
-                    {"channel", g_midi_channel.load(std::memory_order_relaxed)},
-                };
-                // Campo storico della UI: c'e' solo per i CC, dove vale num.
-                // Per un PC non esiste un CC a cui corrisponda: meglio
-                // ometterlo che far leggere un numero finto.
-                if (kind == 0) last["cc"] = num;
-                s["midi_last"] = last;
-            }
-        }
-        // Diagnostica MIDI: quanti eventi sono arrivati e l'ultimo che non ha
-        // comandato niente. E' la risposta a "il pedale non fa nulla": o non
-        // manda niente, o manda un numero diverso da quello configurato.
-        s["midi_diag"] = {
-            {"events", g_midi_events.load(std::memory_order_relaxed)},
-            {"unmatched", g_midi_unmatched.load(std::memory_order_relaxed)},
-            {"last_unmatched", g_midi_unmatched_num.load(std::memory_order_relaxed)},
-            {"last_unmatched_channel", g_midi_unmatched_channel.load(std::memory_order_relaxed)},
-            {"last_unmatched_kind",
-             g_midi_unmatched_kind.load(std::memory_order_relaxed) == 1 ? "pc" : "cc"},
-        };
-        return s.dump();
-    };
+        return h;
+    });
 
-    // Un parametro o un comando che il motore non conosce veniva ignorato in
-    // silenzio: la UI cambiava una manopola e non succedeva niente, senza un
-    // indizio. Ora si scrive sul log. Con deduplica: la UI puo' mandare lo
-    // stesso parametro molte volte (trascinamento della manopola), e senza
-    // filtro si riempirebbe il journal di righe identiche.
-    // Ogni messaggio distinto si stampa una volta sola: la UI puo' ripetere lo
-    // stesso parametro molte volte (trascinamento della manopola) e senza
-    // filtro il journal si riempirebbe. Non un solo "ultimo messaggio": con
-    // due errori alternati si stamperebbe a ogni alternanza.
-    std::mutex unknown_mtx;
-    std::set<std::string> seen_unknown;
+    // Le selezioni di tipo e il boost si comandano da un CC (mappa storica) o
+    // da un trigger esplicito, che puo' essere anche un Program Change. Sono
+    // azioni diverse dagli slot: scelgono *quale* variante usare, e ripremere
+    // lo stesso tasto la spegne. Il codice sta qui in un posto solo perche' le
+    // due strade (CC e trigger) facciano esattamente la stessa cosa.
 
-    auto log_unknown = [&](const std::string& msg) {
-        std::lock_guard<std::mutex> lk(unknown_mtx);
-        if (!seen_unknown.insert(msg).second) return;
-        std::fprintf(stderr, "%s\n", msg.c_str());
-        std::fflush(stderr);
+    auto do_mod_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
+        cfg.mod_type = namzero::kModTypeNames[idx];
+        mod_ptr->set_type(mod_type_enum(idx));
+        // Il tipo nuovo porta i suoi parametri: quelli del precedente restano
+        // nel loro set e tornano quando ci si torna sopra.
+        engine.push_mod_params();
+        cfg.mod_on = !same;
+        if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
+        apply_leds();
+        std::printf("  mod: %s %s (%s)\n", cfg.mod_type.c_str(),
+                    cfg.mod_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
     };
-    auto unknown_param = [&](const std::string& slot, const std::string& key) {
-        log_unknown("param sconosciuto: slot=\"" + slot + "\" key=\"" + key +
-                    "\"");
+    auto do_drive_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const bool same = (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
+        cfg.drive_type = namzero::kDriveTypeNames[idx];
+        drive_ptr->set_type(drive_type_enum(idx));
+        engine.push_drive_params();
+        cfg.drive_on = !same;
+        if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
+        apply_leds();
+        std::printf("  drive: %s %s (%s)\n", cfg.drive_type.c_str(),
+                    cfg.drive_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
     };
-
-    auto handle_ctl = [&](const std::string& line) {
-        nlohmann::json j;
-        try {
-            j = nlohmann::json::parse(line);
-        } catch (...) {
-            return;
-        }
-        const std::string cmd = j.value("cmd", "");
-        if (cmd == "state") {
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            // Lo stato va a tutti: chi si e' appena collegato (o ha aperto la
-            // connessione insieme a un cambio preset) non deve aspettare.
-            ctl.broadcast(build_state());
-        } else if (cmd == "ping") {
-            // Keepalive della connessione SSE: nessuna azione, serve solo a
-            // far vedere al motore che il client e' ancora vivo (idle 10 s).
-        } else if (cmd == "tuner") {
-            // Tre forme indipendenti, combinabili in un solo messaggio:
-            // {"on":bool}, {"mute":bool}, {"reference_hz":float} (415..450),
-            // {"transpose":int} (-6..+6). Nessun re-exec: l'analisi legge gli
-            // atomici al giro successivo e lo snapshot cambia da solo.
-            if (j.contains("on")) tuner_on.store(j.value("on", false));
-            if (j.contains("mute")) tuner_muted.store(j.value("mute", false));
-            if (j.contains("reference_hz")) {
-                const double v = std::clamp(j.value("reference_hz", tuner_ref),
-                                            namzero::kTunerRefMin,
-                                            namzero::kTunerRefMax);
-                tuner_reference_hz.store(v, std::memory_order_relaxed);
-            }
-            if (j.contains("transpose")) {
-                const int v = std::clamp(
-                    static_cast<int>(std::lround(j.value("transpose", 0.0))),
-                    namzero::kTunerTransposeMin, namzero::kTunerTransposeMax);
-                tuner_transpose.store(v, std::memory_order_relaxed);
-            }
-        } else if (cmd == "slot") {
-            // Il limite era 10 (array fisso). Ora vale il numero di slot del
-            // file: oltre quello si ignora, perche' non c'e' niente da
-            // caricare e il motore ri-eseguirebbe per poi non trovare il file.
-            const int n = j.value("n", -1);
-            if (n >= 0 && n < slot_count()) {
-                switch_slot.store(n);
-                current_slot.store(n);
-            }
-        } else if (cmd == "reload") {
-            switch_slot.store(current_slot.load());
-        } else if (cmd == "save_options") {
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            try {
-                std::ifstream gin("config/presets.json");
-                if (!gin) throw std::runtime_error("presets.json non leggibile");
-                nlohmann::json gj;
-                gin >> gj;
-                gj["gate"]["threshold_db"] = cfg.gate_threshold_db;
-                gj["gate"]["attack_ms"] = cfg.gate_attack_ms;
-                gj["gate"]["release_ms"] = cfg.gate_release_ms;
-                gj["autoengage"]["threshold"] = g_midi->wah_threshold;
-                gj["autoengage"]["release_threshold"] = g_midi->wah_release_threshold;
-                gj["autoengage"]["engage_ms"] = g_midi->wah_engage_ms;
-                gj["autoengage"]["release_ms"] = g_midi->wah_release_ms;
-                gj["nam"]["full"] = cfg.nam_full;
-                gj["boost"]["on"] = g_boost_on;
-                gj["boost"]["db"] = g_midi->boost_db;
-                gj["eq"]["on"] = cfg.eq_on;
-                gj["eq"]["gains"] = cfg.eq_gains;
-                gj["eq"]["volume_db"] = cfg.eq_volume_db;
-                // Looper: autostart, soglia e durata massima sono opzioni
-                // generali, riscritte come le altre (il valore live vince).
-                gj["looper"]["autostart"] = cfg.looper_autostart;
-                gj["looper"]["autostart_threshold_db"] =
-                    cfg.looper_autostart_threshold_db;
-                gj["looper"]["max_seconds"] = cfg.looper_max_seconds;
-                // Blocco tuner: solo riferimento e transpose (on/mute non si
-                // persistono, vedi il commento all'avvio).
-                nlohmann::json tuner_json;
-                tuner_json["reference_hz"] =
-                    tuner_reference_hz.load(std::memory_order_relaxed);
-                tuner_json["transpose"] =
-                    tuner_transpose.load(std::memory_order_relaxed);
-                gj["tuner"] = tuner_json;
-                // Interfaccia audio: la config live (non il fallback usato).
-                gj["audio"] = audio_json(cfg);
-                std::ofstream gout("config/presets.json");
-                if (!gout) throw std::runtime_error("presets.json non scrivibile");
-                gout << gj.dump(2) << '\n';
-                if (!gout) throw std::runtime_error("scrittura fallita");
-                std::printf("  opzioni generali salvate\n");
-            } catch (const std::exception& e) {
-                std::printf("  opzioni: %s\n", e.what());
-            }
-            std::fflush(stdout);
-        } else if (cmd == "save") {
-            std::string e;
-            if (save_preset(preset_path, cfg, e, amp_gear)) {
-                std::printf("  preset salvato: %s\n", preset_path.c_str());
-            } else {
-                std::printf("  save: %s\n", e.c_str());
-            }
-            std::fflush(stdout);
-        } else if (cmd == "rename") {
-            std::string name = j.value("name", "");
-            std::string clean;
-            for (char ch : name) {
-                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '_') {
-                    clean += ch;
-                } else if (ch == ' ') {
-                    clean += '_';
-                }
-            }
-            if (clean.empty() || preset_path.empty()) {
-                std::printf("  rename: nome non valido\n");
-                std::fflush(stdout);
-                return;
-            }
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            const std::string old_path = preset_path;
-            const std::string old_name = old_path.substr(old_path.find_last_of('/') + 1);
-            const std::string new_path = "config/presets/" + clean + ".json";
-            std::ifstream exists(new_path);
-            if (exists.good()) {
-                std::printf("  rename: %s esiste gia'\n", new_path.c_str());
-                std::fflush(stdout);
-                return;
-            }
-            if (std::rename(old_path.c_str(), new_path.c_str()) != 0) {
-                std::printf("  rename: errore nel rinominare il file\n");
-                std::fflush(stdout);
-                return;
-            }
-            preset_path = new_path;
-            try {
-                std::ifstream gin("config/presets.json");
-                nlohmann::json pj;
-                gin >> pj;
-                for (auto& slot : pj["slots"]) {
-                    if (slot.is_string()) {
-                        const std::string v = slot.get<std::string>();
-                        if (v.size() >= old_name.size() &&
-                            v.compare(v.size() - old_name.size(), old_name.size(), old_name) == 0) {
-                            slot = "presets/" + clean + ".json";
-                        }
-                    }
-                }
-                std::ofstream gout("config/presets.json");
-                gout << pj.dump(2) << '\n';
-            } catch (...) {
-                std::printf("  rename: presets.json non aggiornato\n");
-            }
-            std::printf("  rename: %s -> %s\n", old_path.c_str(), new_path.c_str());
-            std::fflush(stdout);
-        } else if (cmd == "file") {
-            const std::string fslot = j.value("slot", "");
-            std::string file = j.value("file", "");
-            if (file.empty()) return;
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            std::string e;
-            if (fslot == "amp") {
-                if (file.find('/') == std::string::npos) file = "models/" + file;
-                namzero::NamSlot probe;  // valida PRIMA di salvare
-                // Con "Run A2 Full" la validazione deve usare la stessa
-                // taglia che usera' il motore, non lo slim del preset.
-                if (!probe.load(file, cfg.nam_full ? 1.0 : cfg.amp_slim, e)) {
-                    std::printf("  file amp: %s\n", e.c_str());
-                    std::fflush(stdout);
-                    return;
-                }
-                cfg.amp_file = file;
-            } else if (fslot == "ir") {
-                if (file.find('/') == std::string::npos) file = "irs/" + file;
-                namzero::IrSlot probe;
-                if (!probe.load(file, cfg.ir_taps, e)) {
-                    std::printf("  file ir: %s\n", e.c_str());
-                    std::fflush(stdout);
-                    return;
-                }
-                cfg.ir_file = file;
-            } else {
-                return;
-            }
-            save_preset(preset_path, cfg, e, amp_gear);  // persiste la scelta solo se valida
-            switch_slot.store(current_slot.load());  // ricarica con il nuovo file
-        } else if (cmd == "defaults") {
-            const std::string slot = j.value("slot", "");
-            Config d;  // default compilati
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            if (slot == "gate") {
-                cfg.gate_on = d.gate_on;
-                cfg.gate_threshold_db = d.gate_threshold_db;
-                cfg.gate_attack_ms = d.gate_attack_ms;
-                cfg.gate_release_ms = d.gate_release_ms;
-                gate_ptr->set_threshold_db(static_cast<float>(cfg.gate_threshold_db));
-                gate_ptr->set_attack_ms(static_cast<float>(cfg.gate_attack_ms));
-                gate_ptr->set_release_ms(static_cast<float>(cfg.gate_release_ms));
-                if (i_gate != kNoSlot) chain.set_enabled(i_gate, cfg.gate_on);
-            } else if (slot == "comp") {
-                cfg.comp_on = d.comp_on;
-                cfg.comp_threshold_db = d.comp_threshold_db;
-                cfg.comp_ratio = d.comp_ratio;
-                cfg.comp_attack_ms = d.comp_attack_ms;
-                cfg.comp_release_ms = d.comp_release_ms;
-                cfg.comp_makeup_db = d.comp_makeup_db;
-                comp_ptr->set_threshold_db(static_cast<float>(cfg.comp_threshold_db));
-                comp_ptr->set_ratio(static_cast<float>(cfg.comp_ratio));
-                comp_ptr->set_attack_ms(static_cast<float>(cfg.comp_attack_ms));
-                comp_ptr->set_release_ms(static_cast<float>(cfg.comp_release_ms));
-                comp_ptr->set_makeup_db(static_cast<float>(cfg.comp_makeup_db));
-                if (i_comp != kNoSlot) chain.set_enabled(i_comp, cfg.comp_on);
-            } else if (slot == "drive") {
-                // Il ↺ resetta il tipo attivo, quello i cui parametri sono a
-                // schermo. Gli altri set restano: non si vedono, e cambiarli di
-                // nascosto sarebbe peggio che non resettarli. Tipo e on/off non
-                // si toccano.
-                const std::size_t i = cfg.drive_cur_index();
-                cfg.drive_params[i] = namzero::kDriveParamsDefaults[i];
-                push_drive_params();
-                apply_leds();
-            } else if (slot == "mod") {
-                const std::size_t i = cfg.mod_cur_index();
-                cfg.mod_params[i] = namzero::kModParamsDefaults[i];
-                // mod_position non si ripristina: e' la posizione nella catena,
-                // non un parametro dell'effetto (e cambiarla richiede un reload).
-                push_mod_params();
-                apply_leds();
-            } else if (slot == "filter") {
-                cfg.filter_rate_hz = d.filter_rate_hz;
-                cfg.filter_depth = d.filter_depth;
-                cfg.filter_q = d.filter_q;
-                cfg.filter_mix = d.filter_mix;
-                cfg.filter_low_hz = d.filter_low_hz;
-                cfg.filter_high_hz = d.filter_high_hz;
-                cfg.filter_position = d.filter_position;
-                filter_ptr->set_type(namzero::ModSlot::Type::kWah);
-                filter_ptr->set_rate_hz(static_cast<float>(cfg.filter_rate_hz));
-                filter_ptr->set_depth(static_cast<float>(cfg.filter_depth));
-                filter_ptr->set_wah_q(static_cast<float>(cfg.filter_q));
-                filter_ptr->set_wah_mix(static_cast<float>(cfg.filter_mix));
-                filter_ptr->set_wah_low_hz(static_cast<float>(cfg.filter_low_hz));
-                filter_ptr->set_wah_high_hz(static_cast<float>(cfg.filter_high_hz));
-                filter_ptr->set_position(static_cast<float>(cfg.filter_position));
-                // filter_on resta com'e': lo comandano l'espressione e il MIDI,
-                // non l'editor dei parametri.
-            } else if (slot == "amp") {
-                cfg.amp_on = d.amp_on;
-                cfg.amp_trim_db = d.amp_trim_db;
-                cfg.amp_input_db = d.amp_input_db;
-                if (amp_ptr != nullptr) {
-                    amp_ptr->set_output_db(cfg.amp_trim_db);
-                    amp_ptr->set_input_db(cfg.amp_input_db);
-                }
-                if (i_amp != kNoSlot) chain.set_enabled(i_amp, cfg.amp_on);
-            } else if (slot == "ir") {
-                cfg.ir_on = d.ir_on;
-                cfg.ir_output_db = d.ir_output_db;
-                if (ir_ptr != nullptr) ir_ptr->set_output_db(cfg.ir_output_db);
-                if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
-            } else if (slot == "delay") {
-                const std::size_t i = cfg.delay_cur_index();
-                cfg.delay_params[i] = namzero::kDelayParamsDefaults[i];
-                push_delay_params();
-            } else if (slot == "reverb") {
-                cfg.reverb_on = d.reverb_on;
-                cfg.reverb_mix = d.reverb_mix;
-                cfg.reverb_size = d.reverb_size;
-                cfg.reverb_damp = d.reverb_damp;
-                reverb_ptr->set_wet(static_cast<float>(cfg.reverb_mix));
-                reverb_ptr->set_room_size(static_cast<float>(cfg.reverb_size));
-                reverb_ptr->set_damp(static_cast<float>(cfg.reverb_damp));
-                if (i_reverb != kNoSlot) chain.set_enabled(i_reverb, cfg.reverb_on);
-            } else if (slot == "boost") {
-                namzero::MidiConfig dm;
-                midi_cfg.boost_db = dm.boost_db;
-                update_master();
-            } else if (slot == "eq") {
-                cfg.eq_on = d.eq_on;
-                cfg.eq_gains = d.eq_gains;
-                cfg.eq_volume_db = d.eq_volume_db;
-                volume_db.store(static_cast<float>(cfg.eq_volume_db),
-                                std::memory_order_relaxed);
-                for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
-                    eq_ptr->set_gain(static_cast<int>(i), static_cast<float>(cfg.eq_gains[i]));
-                }
-                chain.set_enabled(i_eq, cfg.eq_on);
-                update_master();
-            }
-        } else if (cmd == "looper") {
-            const std::string action = j.value("action", "");
-            if (looper_ptr != nullptr) {
-                if (action == "toggle") looper_ptr->command(namzero::LooperSlot::Command::kToggle);
-                else if (action == "stop") looper_ptr->command(namzero::LooperSlot::Command::kStop);
-                else if (action == "clear") looper_ptr->command(namzero::LooperSlot::Command::kClear);
-                // Opzioni globali dell'autostart: si applicano subito allo slot
-                // e restano in cfg per "Salva opzioni"/tasto s.
-                if (j.contains("autostart")) {
-                    if (!j["autostart"].is_boolean()) {
-                        std::printf("  looper: autostart deve essere true/false\n");
-                    } else {
-                        const bool v = j["autostart"].get<bool>();
-                        {
-                            std::lock_guard<std::mutex> lk(ctrl_mtx);
-                            cfg.looper_autostart = v;
-                        }
-                        looper_ptr->set_autostart(v);
-                        std::printf("  looper: autostart %s\n", v ? "on" : "off");
-                    }
-                }
-                // threshold_db e' il nome "live" della stessa soglia: la UI e i
-                // test usano questo, il file presets.json usa
-                // looper.autostart_threshold_db (accettato come alias). Se
-                // arrivano entrambi vince threshold_db.
-                const char* thr_key = nullptr;
-                if (j.contains("threshold_db")) {
-                    thr_key = "threshold_db";
-                } else if (j.contains("autostart_threshold_db")) {
-                    thr_key = "autostart_threshold_db";
-                }
-                if (thr_key != nullptr) {
-                    if (!j[thr_key].is_number()) {
-                        std::printf("  looper: %s deve essere un numero\n", thr_key);
-                    } else {
-                        const double raw = j[thr_key].get<double>();
-                        double v = namzero::LooperSlot::kDefaultAutostartThresholdDb;
-                        if (std::isfinite(raw)) {
-                            v = std::clamp(raw,
-                                           namzero::LooperSlot::kAutostartThresholdMinDb,
-                                           namzero::LooperSlot::kAutostartThresholdMaxDb);
-                        }
-                        {
-                            std::lock_guard<std::mutex> lk(ctrl_mtx);
-                            cfg.looper_autostart_threshold_db = v;
-                        }
-                        looper_ptr->set_autostart_threshold_db(v);
-                        std::printf("  looper: soglia autostart %.1f dBFS\n", v);
-                    }
-                }
-                std::fflush(stdout);
-            }
-        } else if (cmd == "autoengage") {
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            const std::string key = j.value("key", "");
-            const double v = j.value("value", 0.0);
-            if (key == "threshold") g_midi->wah_threshold = v;
-            else if (key == "release_threshold") g_midi->wah_release_threshold = v;
-            else if (key == "engage_ms") g_midi->wah_engage_ms = static_cast<int>(v);
-            else if (key == "release_ms") g_midi->wah_release_ms = static_cast<int>(v);
-            ae_rev.fetch_add(1, std::memory_order_relaxed);
-        } else if (cmd == "boost") {
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            g_boost_on = j.value("on", g_boost_on);
-            update_master();
-            apply_leds();
-        } else if (cmd == "eq") {
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            // Tre forme: {"cmd":"eq","on":bool}, {"cmd":"eq","band":0..4,
-            // "gain":db} e {"cmd":"eq","volume":db}. Nessuna fa re-exec: lo
-            // slot e' sempre in catena e i guadagni sono atomici.
-            if (j.contains("on")) {
-                cfg.eq_on = j.value("on", cfg.eq_on);
-                chain.set_enabled(i_eq, cfg.eq_on);
-            }
-            if (j.contains("band")) {
-                const int band = j.value("band", -1);
-                if (band >= 0 && band < namzero::EqSlot::kBandCount) {
-                    const double gain = std::clamp(
-                        j.value("gain", cfg.eq_gains[static_cast<std::size_t>(band)]),
-                        static_cast<double>(namzero::EqSlot::kMinDb),
-                        static_cast<double>(namzero::EqSlot::kMaxDb));
-                    cfg.eq_gains[static_cast<std::size_t>(band)] = gain;
-                    eq_ptr->set_gain(band, static_cast<float>(gain));
-                }
-            }
-            // Terza forma: {"cmd":"eq","volume":dB}. Volume globale: clamp
-            // -24..+24 e gain master ricalcolato subito (anche a EQ spento).
-            if (j.contains("volume")) {
-                const double vol = std::clamp(
-                    j.value("volume", cfg.eq_volume_db), kVolumeMinDb, kVolumeMaxDb);
-                cfg.eq_volume_db = vol;
-                volume_db.store(static_cast<float>(vol), std::memory_order_relaxed);
-                update_master();
-            }
-        } else if (cmd == "set") {
-            const std::string slot = j.value("slot", "");
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            if (slot == "mod") {
-                if (j.contains("type")) {
-                    const std::string type = j["type"].get<std::string>();
-                    if (namzero::mod_type_index(type) >= 0) {
-                        cfg.mod_type = type;
-                        mod_ptr->set_type(mod_type_enum(namzero::mod_type_index(cfg.mod_type)));
-                        // Il tipo scelto porta i suoi parametri (non quelli
-                        // dell'effetto che si stava usando).
-                        push_mod_params();
-                    } else {
-                        std::printf("  mod: tipo \"%s\" non valido (", type.c_str());
-                        for (std::size_t i = 0; i < namzero::kModTypeCount; ++i) {
-                            std::printf("%s%s", i == 0 ? "" : "/",
-                                        namzero::kModTypeNames[i]);
-                        }
-                        std::printf(")\n");
-                        std::fflush(stdout);
-                    }
-                }
-                // La posizione nella catena si applica solo ricaricando: si
-                // salva il preset e si chiede il re-exec, come il comando file.
-                if (j.contains("position")) {
-                    const std::string position = j["position"].get<std::string>();
-                    if (position != "pre_amp" && position != "post_ir") {
-                        std::printf("  mod: posizione \"%s\" non valida (pre_amp/post_ir)\n",
-                                    position.c_str());
-                        std::fflush(stdout);
-                    } else if (position != cfg.mod_position) {
-                        cfg.mod_position = position;
-                        std::string e;
-                        if (!preset_path.empty() && save_preset(preset_path, cfg, e, amp_gear)) {
-                            std::printf("  mod: posizione %s, ricarico il preset\n",
-                                        position.c_str());
-                            std::fflush(stdout);
-                            switch_slot.store(current_slot.load());
-                        } else {
-                            std::printf("  mod: posizione %s non salvata (%s)\n",
-                                        position.c_str(),
-                                        preset_path.empty() ? "nessun preset" : e.c_str());
-                            std::fflush(stdout);
-                        }
-                    }
-                }
-                cfg.mod_on = j.value("on", cfg.mod_on);
-                if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
-                apply_leds();
-            } else if (slot == "drive") {
-                if (j.contains("type")) {
-                    cfg.drive_type = j["type"].get<std::string>();
-                    drive_ptr->set_type(drive_type_enum(namzero::drive_type_index(cfg.drive_type)));
-                    push_drive_params();
-                }
-                cfg.drive_on = j.value("on", cfg.drive_on);
-                if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
-                apply_leds();
-            } else if (slot == "gate") {
-                cfg.gate_on = j.value("on", cfg.gate_on);
-                if (i_gate != kNoSlot) chain.set_enabled(i_gate, cfg.gate_on);
-            } else if (slot == "comp") {
-                cfg.comp_on = j.value("on", cfg.comp_on);
-                if (i_comp != kNoSlot) chain.set_enabled(i_comp, cfg.comp_on);
-            } else if (slot == "amp") {
-                cfg.amp_on = j.value("on", cfg.amp_on);
-                if (i_amp != kNoSlot) chain.set_enabled(i_amp, cfg.amp_on);
-            } else if (slot == "ir") {
-                cfg.ir_on = j.value("on", cfg.ir_on);
-                if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
-            } else if (slot == "reverb") {
-                cfg.reverb_on = j.value("on", cfg.reverb_on);
-                if (i_reverb != kNoSlot) chain.set_enabled(i_reverb, cfg.reverb_on);
-            } else if (slot == "delay") {
-                if (j.contains("mode")) {
-                    cfg.delay_mode = j["mode"].get<std::string>();
-                    delay_slot->set_mode(delay_mode_enum(namzero::delay_mode_index(cfg.delay_mode)));
-                    push_delay_params();
-                }
-                cfg.delay_on = j.value("on", cfg.delay_on);
-                if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
-            }
-            // Un solo punto, fuori dai singoli casi: prima solo mod e drive
-            // aggiornavano i LED, quindi accendendo il delay dalla UI il LED
-            // restava spento. I LED riflettono lo stato degli slot, e questo
-            // comando e' l'unica strada con cui la UI li cambia.
-            apply_leds();
-        } else if (cmd == "param") {
-            const std::string slot = j.value("slot", "");
-            const std::string key = j.value("key", "");
-            // Il valore puo' essere numerico (manopole) o stringa (type del
-            // filter): si legge solo se e' un numero, cosi' nlohmann non lancia.
-            const double v = (j.contains("value") && j["value"].is_number())
-                                 ? j["value"].get<double>()
-                                 : 0.0;
-            std::lock_guard<std::mutex> lk(ctrl_mtx);
-            if (slot == "boost") {
-                // Il boost non e' uno slot della catena: e' un guadagno del
-                // master. Il parametro arriva dalla manopola della web UI.
-                if (key == "db") {
-                    midi_cfg.boost_db = std::clamp(v, 0.0, 24.0);
-                    update_master();
-                }
-            } else if (slot == "gate") {
-                if (key == "threshold") { cfg.gate_threshold_db = v; gate_ptr->set_threshold_db(static_cast<float>(v)); }
-                else if (key == "attack") { cfg.gate_attack_ms = v; gate_ptr->set_attack_ms(static_cast<float>(v)); }
-                else if (key == "release") { cfg.gate_release_ms = v; gate_ptr->set_release_ms(static_cast<float>(v)); }
-            } else if (slot == "comp") {
-                if (key == "threshold") { cfg.comp_threshold_db = v; comp_ptr->set_threshold_db(static_cast<float>(v)); }
-                else if (key == "ratio") { cfg.comp_ratio = v; comp_ptr->set_ratio(static_cast<float>(v)); }
-                else if (key == "makeup") { cfg.comp_makeup_db = v; comp_ptr->set_makeup_db(static_cast<float>(v)); }
-                else if (key == "attack") { cfg.comp_attack_ms = v; comp_ptr->set_attack_ms(static_cast<float>(v)); }
-                else if (key == "release") { cfg.comp_release_ms = v; comp_ptr->set_release_ms(static_cast<float>(v)); }
-            } else if (slot == "drive") {
-                if (key == "amount") { cfg.drive_cur().amount = v; drive_ptr->set_drive(static_cast<float>(v)); }
-                else if (key == "tone") { cfg.drive_cur().tone = v; drive_ptr->set_tone(static_cast<float>(v)); }
-                else if (key == "blend") { cfg.drive_cur().blend = v; drive_ptr->set_blend(static_cast<float>(v)); }
-                else if (key == "level") { cfg.drive_cur().level_db = v; drive_ptr->set_level_db(static_cast<float>(v)); }
-                else if (key == "mid") { cfg.drive_cur().mid_db = v; drive_ptr->set_mid_db(static_cast<float>(v)); }
-                else if (key == "low") { cfg.drive_cur().low_db = v; drive_ptr->set_low_db(static_cast<float>(v)); }
-            } else if (slot == "mod") {
-                if (key == "rate") { cfg.mod_cur().rate_hz = v; mod_ptr->set_rate_hz(static_cast<float>(v)); }
-                else if (key == "depth") { cfg.mod_cur().depth = v; mod_ptr->set_depth(static_cast<float>(v)); }
-                else if (key == "feedback") { cfg.mod_cur().feedback = v; mod_ptr->set_feedback(static_cast<float>(v)); }
-                else if (key == "fx_mix") { cfg.mod_cur().fx_mix = v; mod_ptr->set_fx_mix(static_cast<float>(v)); }
-                else if (key == "level") {
-                    cfg.mod_cur().level_db = std::clamp(v, -24.0, 24.0);
-                    mod_ptr->set_level_db(static_cast<float>(cfg.mod_cur().level_db));
-                }
-            } else if (slot == "filter") {
-                if (key == "rate") { cfg.filter_rate_hz = v; filter_ptr->set_rate_hz(static_cast<float>(v)); }
-                else if (key == "depth") { cfg.filter_depth = v; filter_ptr->set_depth(static_cast<float>(v)); }
-                else if (key == "q") { cfg.filter_q = v; filter_ptr->set_wah_q(static_cast<float>(v)); }
-                else if (key == "mix") {
-                    cfg.filter_mix = std::clamp(v, 0.0, 1.0);
-                    filter_ptr->set_wah_mix(static_cast<float>(cfg.filter_mix));
-                }
-                else if (key == "low_hz") { cfg.filter_low_hz = v; filter_ptr->set_wah_low_hz(static_cast<float>(v)); }
-                else if (key == "high_hz") { cfg.filter_high_hz = v; filter_ptr->set_wah_high_hz(static_cast<float>(v)); }
-                else if (key == "position") { cfg.filter_position = v; filter_ptr->set_position(static_cast<float>(v)); }
-            } else if (slot == "amp") {
-                // amp_ptr e' null quando il modello non si e' caricato (slot in
-                // bypass): i valori vanno comunque salvati nella config, ma non
-                // c'e' uno slot a cui applicarli.
-                if (key == "trim" || key == "output_db") {
-                    cfg.amp_trim_db = v;
-                    if (amp_ptr != nullptr) amp_ptr->set_output_db(v);
-                } else if (key == "input_db") {
-                    cfg.amp_input_db = v;
-                    if (amp_ptr != nullptr) amp_ptr->set_input_db(v);
-                } else {
-                    unknown_param(slot, key);
-                }
-            } else if (slot == "ir") {
-                if (key == "output_db") {
-                    cfg.ir_output_db = v;
-                    if (ir_ptr != nullptr) ir_ptr->set_output_db(v);
-                } else if (key == "taps") {
-                    // I tap cambiano la lunghezza del convolutore, quindi il
-                    // filtro va ricostruito: non e' un parametro applicabile
-                    // a caldo come il volume. Ricostruirlo mentre il thread
-                    // audio processa sarebbe una corsa, e il costo (FFT e
-                    // allocazioni) non puo' stare nel loop.
-                    //
-                    // Si salva e si ri-esegue, come per il cambio di file IR:
-                    // il processo nuovo carica la IR con la nuova lunghezza.
-                    // La UI manda questo valore solo al rilascio della
-                    // manopola, non durante il trascinamento, altrimenti
-                    // sarebbe un re-exec ogni 60 ms.
-                    const unsigned taps = static_cast<unsigned>(
-                        std::clamp(v, 64.0, 8192.0));
-                    cfg.ir_taps = taps;
-                    // Fuori dal lock: save_preset e il re-exec non vanno fatti
-                    // mentre si tiene ctrl_mtx (il processo nuovo lo ricrea).
-                    pending_reload_after_save.store(true);
-                } else {
-                    unknown_param(slot, key);
-                }
-            } else if (slot == "delay") {
-                if (key == "time") { cfg.delay_cur().time_ms = v; delay_slot->set_time_ms(static_cast<float>(v)); }
-                else if (key == "feedback") { cfg.delay_cur().feedback = v; delay_slot->set_feedback(static_cast<float>(v)); }
-                else if (key == "mix") { cfg.delay_cur().mix = v; delay_slot->set_mix(static_cast<float>(v)); }
-                else if (key == "tone") { cfg.delay_cur().tone = v; delay_slot->set_tone(static_cast<float>(v)); }
-            } else if (slot == "reverb") {
-                if (key == "mix") { cfg.reverb_mix = v; reverb_ptr->set_wet(static_cast<float>(v)); }
-                else if (key == "size") { cfg.reverb_size = v; reverb_ptr->set_room_size(static_cast<float>(v)); }
-                else if (key == "damp") { cfg.reverb_damp = v; reverb_ptr->set_damp(static_cast<float>(v)); }
-                else unknown_param(slot, key);
-            } else {
-                unknown_param(slot, key);
-            }
+    auto do_delay_select = [&](int idx, const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        const char* mode = namzero::kDelayModeNames[idx];
+        const bool same = (cfg.delay_mode == mode && cfg.delay_on);
+        cfg.delay_mode = mode;
+        if (delay_slot != nullptr) delay_slot->set_mode(delay_mode_enum(idx));
+        engine.push_delay_params();
+        cfg.delay_on = !same;
+        if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
+        // Anche qui: il LED segue lo slot, e prima questa strada non lo toccava.
+        apply_leds();
+        std::printf("  delay: %s %s (%s)\n", mode,
+                    cfg.delay_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    auto do_boost = [&](const std::string& src) {
+        std::lock_guard<std::mutex> lk(ctrl_mtx);
+        g_boost_on = !g_boost_on;
+        engine.update_master();
+        apply_leds();
+        std::printf("  boost: %s (%s)\n", g_boost_on ? "on" : "off", src.c_str());
+        std::fflush(stdout);
+    };
+    // Un solo ingresso per "un messaggio ha scelto questa variante", usato sia
+    // dal percorso CC sia dai trigger.
+    auto do_select = [&](int ssel, const std::string& src) {
+        if (ssel < 0) return false;
+        if (static_cast<std::size_t>(ssel) < namzero::kModTypeCount) {
+            do_mod_select(ssel, src);
+        } else if (static_cast<std::size_t>(ssel) <
+                   namzero::kModTypeCount + namzero::kDriveTypeCount) {
+            do_drive_select(ssel - static_cast<int>(namzero::kModTypeCount), src);
+        } else if (static_cast<std::size_t>(ssel) <
+                   namzero::kModTypeCount + namzero::kDriveTypeCount +
+                       namzero::kDelayModeCount) {
+            do_delay_select(ssel - static_cast<int>(namzero::kModTypeCount +
+                                                    namzero::kDriveTypeCount), src);
         } else {
-            // Comando che il motore non conosce: prima veniva ignorato in
-            // silenzio, e un refuso della UI sembrava un comando che non aveva
-            // effetto. Con la deduplica sul messaggio (sotto) non si riempie il
-            // journal se la UI lo ripete.
-            log_unknown("comando sconosciuto: \"" + cmd + "\"");
+            do_boost(src);
         }
-        // Dopo il rilascio di ctrl_mtx (il lock del ramo param e' locale): i
-        // parametri che richiedono di ricostruire uno slot si applicano qui.
-        if (pending_reload_after_save.exchange(false)) {
-            std::string e;
-            {
-                // Il lock e' per save_preset (legge cfg e amp_gear), non per il
-                // re-exec: switch_slot lo legge il thread principale.
-                std::lock_guard<std::mutex> lk(ctrl_mtx);
-                save_preset(preset_path, cfg, e, amp_gear);
-            }
-            switch_slot.store(current_slot.load());
-        }
+        return true;
     };
+
+
+
     // Il filter non ha un tasto on/off: lo comanda solo l'auto-engage
     // dell'espressione. Qui la tastiera ne regola al massimo la posizione.
     std::thread kb_thread([&chain, &cfg, &preset_path, &ctrl_mtx, &switch_slot, &current_slot, &apply_leds, looper_ptr,
                            drive_ptr, amp_ptr, amp_gear, i_gate, i_comp, i_drive, i_mod,
                            i_delay, i_ir, i_reverb, mod_ptr, filter_ptr, delay_slot,
-                           &push_mod_params, &push_drive_params, &push_delay_params,
+                           &engine, &g_midi, &g_boost_on,
                            &tuner_reference_hz, &tuner_transpose]() {
 #if defined(_WIN32)
         // Su Windows non ci sono termios ne' poll: la tastiera e' la console
@@ -3318,7 +2448,7 @@ int main(int argc, char** argv) {
                     idx = (idx + 1) % static_cast<int>(namzero::kDriveTypeCount);
                     cfg.drive_type = namzero::kDriveTypeNames[idx];
                     drive_ptr->set_type(drive_type_enum(idx));
-                    push_drive_params();
+                    engine.push_drive_params();
                     apply_leds();
                     std::printf("  drive: %s\n", cfg.drive_type.c_str());
                     std::fflush(stdout);
@@ -3337,7 +2467,7 @@ int main(int argc, char** argv) {
                         cfg.delay_mode = "stereo";
                         delay_slot->set_mode(namzero::DelaySlot::Mode::kStereo);
                     }
-                    push_delay_params();
+                    engine.push_delay_params();
                     std::printf("  delay: %s\n", cfg.delay_mode.c_str());
                     std::fflush(stdout);
                     break;
@@ -3413,7 +2543,7 @@ int main(int argc, char** argv) {
                     if (next < 0 || next >= static_cast<int>(namzero::kModTypeCount)) next = 0;
                     cfg.mod_type = namzero::kModTypeNames[next];
                     mod_ptr->set_type(mod_type_enum(next));
-                    push_mod_params();
+                    engine.push_mod_params();
                     apply_leds();
                     std::printf("  mod: %s (rate %.1f Hz)\n", cfg.mod_type.c_str(),
                                 cfg.mod_cur().rate_hz);
@@ -3519,38 +2649,12 @@ int main(int argc, char** argv) {
 #endif
     });
 
+    // Il thread di controllo e la logica di broadcast sono in Engine (E2):
+    // qui resta solo l'avvio, dopo che catena, provider e wiring sono pronti.
+    engine.start_ctl_loop();
+
     // MIDI: assegnazioni fisse, uguali in ogni preset.
 
-    std::thread ctl_thread([&]() {
-        std::string last;
-        std::uint64_t seen_clients = 0;
-        while (g_running.load()) {
-            std::vector<namzero::CtlLine> lines;
-            ctl.poll(lines);
-            for (const auto& in : lines) {
-                try {
-                    handle_ctl(in.line);
-                } catch (const std::exception& e) {
-                    std::fprintf(stderr, "ctl: %s\n", e.what());
-                }
-            }
-            std::string snap;
-            {
-                std::lock_guard<std::mutex> lk(ctrl_mtx);
-                snap = build_state();
-            }
-            // Broadcast: snapshot a TUTTI i client, anche a chi si e' appena
-            // collegato (accepted_total cambia anche se il client e' gia'
-            // uscito) e a ogni cambiamento di stato.
-            const std::uint64_t accepted = ctl.accepted_total();
-            if (ctl.connected() && (accepted != seen_clients || snap != last)) {
-                ctl.broadcast(snap);
-                last = snap;
-            }
-            seen_clients = accepted;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-    });
 
     // Accordatore: thread dedicato (~15 Hz). Analizza il DRY e pubblica la
     // lettura con isteresi: lo snapshot cambia solo quando serve, cosi' il
@@ -3658,7 +2762,7 @@ int main(int argc, char** argv) {
             const bool same = (cfg.mod_type == namzero::kModTypeNames[idx] && cfg.mod_on);
             cfg.mod_type = namzero::kModTypeNames[idx];
             mod_ptr->set_type(mod_type_enum(idx));
-            push_mod_params();
+            engine.push_mod_params();
             cfg.mod_on = !same;
             if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
             apply_leds();
@@ -3672,7 +2776,7 @@ int main(int argc, char** argv) {
                 (cfg.drive_type == namzero::kDriveTypeNames[idx] && cfg.drive_on);
             cfg.drive_type = namzero::kDriveTypeNames[idx];
             drive_ptr->set_type(drive_type_enum(idx));
-            push_drive_params();
+            engine.push_drive_params();
             cfg.drive_on = !same;
             if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
             apply_leds();
@@ -3683,7 +2787,7 @@ int main(int argc, char** argv) {
         auto gboard_boost = [&](const char* kind, int number) {
             std::lock_guard<std::mutex> lk(ctrl_mtx);
             g_boost_on = !g_boost_on;
-            update_master();
+            engine.update_master();
             apply_leds();
             std::printf("  boost: %s (%s%d)\n", g_boost_on ? "on" : "off", kind, number);
             std::fflush(stdout);
@@ -3967,10 +3071,10 @@ int main(int argc, char** argv) {
                         } else if (route.action == namzero::GboardPcAction::kBoost) {
                             gboard_boost("PC", e.cc);
                         } else {
-                            midi_note_unmatched(e.cc, ch, true);
+                            engine.midi_note_unmatched(e.cc, ch, true);
                         }
                     } else {
-                        midi_note_unmatched(e.cc, ch, true);
+                        engine.midi_note_unmatched(e.cc, ch, true);
                     }
                     continue;
                 }
@@ -4286,7 +3390,7 @@ int main(int argc, char** argv) {
     if (stats_thread.joinable()) stats_thread.join();
     if (kb_thread.joinable()) kb_thread.join();
     if (midi_thread.joinable()) midi_thread.join();
-    if (ctl_thread.joinable()) ctl_thread.join();
+    engine.stop_ctl();
     if (tuner_thread.joinable()) tuner_thread.join();
     for (auto& m : midis) m->close();
 
