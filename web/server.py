@@ -75,10 +75,11 @@ def _default_ctl_path():
 
 CTL = os.environ.get("NAMZERO_CTL_SOCKET") or _default_ctl_path()
 
-# Istanza plugin bersaglio (pid): None = percorso fisso storico (device). La
-# sceglie ?instance=<pid> su ogni richiesta HTTP (Handler._pick_instance).
+# Istanza plugin bersaglio: iid "pid-N", pid intero (legacy, univoco solo se
+# il pid ha una istanza sola), "last" (l'editor aperto piu' di recente) o None
+# (default: "last", e senza istanze collegate il percorso fisso storico). La
+# sceglie ?instance=... su ogni richiesta HTTP (Handler._pick_instance).
 _INSTANCE_PID = None
-
 # ── server GUI: la porta fissa dove le istanze plugin si agganciano ─────────
 # Convenzione senza variabili d'ambiente (src/engine/gui_client.h): chi ha una
 # GUI da servire (questo server o l'app desktop) sta in listen su
@@ -103,6 +104,7 @@ class _PluginCtx:
         self.conn = conn
         self.f = f  # lettura: hello e spinte di stato
         self.w = w  # scrittura: i comandi della web UI
+        self.iid = ""  # identita' stabile "pid-N" (piu' istanze per processo)
         self.pid = 0
         self.kind = "plugin"
         self.label = ""
@@ -118,10 +120,38 @@ class _PluginCtx:
 _PLUGINS = {}
 _PLUGINS_LOCK = threading.Lock()
 
+# L'istanza agganciata piu' di recente (hello piu' recente vince). E' il
+# bersaglio di default della UI: con piu' istanze, l'utente lavora su quella
+# con l'editor aperto per ultimo — la scelta esplicita resta ?instance=<iid>.
+_LAST_OPENED = [None]  # iid; in lista per poterlo cambiare senza global
 
-def _plugin_ctx(pid):
+
+def _last_opened():
     with _PLUGINS_LOCK:
-        return _PLUGINS.get(pid)
+        return _LAST_OPENED[0]
+
+
+def _plugin_ctx(key):
+    """Ricerca dell'istanza per chiave. key puo' essere:
+    - "last": l'istanza agganciata piu' di recente (None se non ce ne sono);
+    - un iid "pid-N" (il modo corretto, unico per istanza);
+    - un pid intero (legacy): va bene finche' sul pid c'e' una istanza sola,
+      altrimenti e' ambiguo e lo si dice (la UI deve usare l'iid)."""
+    with _PLUGINS_LOCK:
+        if key == "last":
+            last = _LAST_OPENED[0]
+            return _PLUGINS.get(last) if last else None
+        if isinstance(key, str) and not key.isdigit():
+            return _PLUGINS.get(key)
+        pid = int(key)
+        hits = [c for c in _PLUGINS.values() if c.pid == pid]
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            raise LookupError("pid %d ha %d istanze collegate: usa "
+                              "?instance=<iid> (elenco su /api/instances)"
+                              % (pid, len(hits)))
+        return None
 
 
 def _manager_reader(conn):
@@ -145,12 +175,20 @@ def _manager_reader(conn):
                 pid = obj.get("pid")
                 if not isinstance(pid, int) or pid <= 0:
                     continue
+                iid = obj.get("iid")
+                # Client senza iid (binario piu' vecchio del manager): il pid
+                # fa da chiave, con la sola limitazione di una istanza per
+                # processo che il vecchio comportamento aveva comunque.
+                if not isinstance(iid, str) or not iid:
+                    iid = str(pid)
+                ctx.iid = iid
                 ctx.pid = pid
                 ctx.kind = str(obj.get("kind", "plugin"))
                 ctx.label = str(obj.get("label", ""))
                 with _PLUGINS_LOCK:
-                    old = _PLUGINS.get(pid)
-                    _PLUGINS[pid] = ctx
+                    old = _PLUGINS.get(iid)
+                    _PLUGINS[iid] = ctx
+                    _LAST_OPENED[0] = iid  # l'ultimo hello: bersaglio default
                 # Riconnessione della stessa istanza: la connessione vecchia
                 # (mezza morta) si chiude, cosi' il suo reader la ritira.
                 if old is not None and old is not ctx:
@@ -176,8 +214,12 @@ def _manager_reader(conn):
         except OSError:
             pass
         with _PLUGINS_LOCK:
-            if ctx.pid and _PLUGINS.get(ctx.pid) is ctx:
-                del _PLUGINS[ctx.pid]
+            if ctx.iid and _PLUGINS.get(ctx.iid) is ctx:
+                del _PLUGINS[ctx.iid]
+                # La scomparsa del bersaglio default toglie il nome: la
+                # selezione esplicita (?instance=<iid>) resta com'e'.
+                if _LAST_OPENED[0] == ctx.iid:
+                    _LAST_OPENED[0] = None
 
 
 def _manager_accept(sock):
@@ -208,11 +250,15 @@ def _start_gui_manager():
     threading.Thread(target=_manager_accept, args=(sock,), daemon=True).start()
 
 
-def _plugin_once(pid, payload):
-    ctx = _plugin_ctx(pid)
+def _plugin_once(key, payload):
+    try:
+        ctx = _plugin_ctx(key)
+    except LookupError as exc:
+        raise OSError(str(exc))
     if ctx is None:
-        raise OSError("istanza %d non collegata al server GUI (apri la "
-                      "finestra del plugin)" % pid)
+        raise OSError("istanza %s non collegata al server GUI (apri la "
+                      "finestra del plugin; elenco su /api/instances)"
+                      % (key,))
     with ctx.op_lock:
         # payload None = "manda lo stato": per il client e' un comando vero,
         # non la riga "null" (che il dispatcher scarterebbe).
@@ -360,9 +406,14 @@ def ctl(payload):
     # Istanza plugin non collegata = risposta definitiva, non un momento di
     # transizione: si esce subito invece di consumare la finestra di retry
     # (che e' pensata per il re-exec del motore fisso).
-    if _INSTANCE_PID is not None and _plugin_ctx(_INSTANCE_PID) is None:
-        raise OSError("istanza %d non collegata al server GUI (apri la "
-                      "finestra del plugin)" % _INSTANCE_PID)
+    if _INSTANCE_PID is not None:
+        try:
+            missing = _plugin_ctx(_INSTANCE_PID) is None
+        except LookupError as exc:
+            raise OSError(str(exc))
+        if missing:
+            raise OSError("istanza %s non collegata al server GUI (apri la "
+                          "finestra del plugin)" % _INSTANCE_PID)
     # Il cambio preset rilancia il motore (~300-500 ms): la socket sparisce e
     # ricompare, e la connessione puo' cadere anche dopo il connect se l'exec
     # avviene nel mezzo. Si ripete per ~4 s invece di rispondere 503: la UI
@@ -1793,22 +1844,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=WEB, **kwargs)
 
     def _pick_instance(self):
-        """Selettore del bersaglio. Appiccicoso: l'ultimo ?instance=<pid> visto
+        """Selettore del bersaglio. Appiccicoso: l'ultimo ?instance= visto
         resta valido anche per le richieste successive che non lo riportano —
         la pagina carica ?instance nell'URL iniziale ma le sue chiamate JS
         (/api/cmd, /api/events) non lo propagano, e senza memoria il comando
         finiva sul percorso legacy (Errno 2). Un valore esplicito cambia
-        bersaglio; alla prima richiesta del processo vale NAMZERO_INSTANCE."""
+        bersaglio; alla prima richiesta del processo vale NAMZERO_INSTANCE.
+        Con ?instance=last (o senza selezione mai fatta) il bersaglio e'
+        l'istanza agganciata per ultima: la web UI comanda di default quella
+        con l'editor aperto piu' di recente, senza URL costruiti a mano."""
         global _INSTANCE_PID
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         if "instance" in q:
             raw = q["instance"][0]
-            _INSTANCE_PID = int(raw) if raw.isdigit() else None
+            # "last" = l'ultima agganciata; iid "pid-N" = istanza precisa; un
+            # pid intero va bene legacy (univoco solo se il pid ha una sola
+            # istanza, altrimenti l'errore consiglia l'iid).
+            _INSTANCE_PID = raw if not raw.isdigit() or raw == "last" \
+                else int(raw)
             return
         if _INSTANCE_PID is None:
             env_instance = os.environ.get("NAMZERO_INSTANCE")
             if env_instance and env_instance.isdigit():
                 _INSTANCE_PID = int(env_instance)
+            else:
+                # Default: la piu' recente. Se non ce ne sono, il fallback
+                # resta il percorso fisso (device/standalone storici) e la
+                # risposta chiarisce perche'.
+                _INSTANCE_PID = "last"
 
     def log_message(self, *args):
         pass
@@ -1925,7 +1988,10 @@ a{color:#4fd1c5}
         last_beat = time.time()
         try:
             while True:
-                ctx = _plugin_ctx(pid)
+                try:
+                    ctx = _plugin_ctx(pid)
+                except LookupError:
+                    ctx = None  # ambiguo: come assente, lo stream resta in attesa
                 if ctx is None:
                     # Istanza non collegata: si resta in attesa (l'editor puo'
                     # aprirsi dopo) senza far morire lo stream.
@@ -2060,6 +2126,20 @@ a{color:#4fd1c5}
                 self._sse()
             return
         path = self.path.split("?", 1)[0]
+        if path == "/api/instances":
+            # Elenco delle istanze plugin collegate al manager (la "tabella
+            # del registro"): per aprire la UI sull'istanza giusta con
+            # ?instance=<iid>. Con piu' istanze dello stesso host e' l'unico
+            # modo per distinguerle (il pid e' lo stesso per tutte).
+            try:
+                with _PLUGINS_LOCK:
+                    rows = [{"iid": c.iid, "pid": c.pid, "kind": c.kind,
+                             "label": c.label} for c in _PLUGINS.values()]
+            except Exception as exc:
+                self._json({"error": str(exc)}, 500)
+                return
+            self._json({"instances": rows})
+            return
         if path == "/api/audio/devices":
             try:
                 self._json(audio_devices())

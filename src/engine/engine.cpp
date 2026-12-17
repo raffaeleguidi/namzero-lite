@@ -17,6 +17,16 @@
 
 namespace namzero {
 
+Engine::Engine() {
+    // Identita' stabile per il canale GUI: pid del processo + contatore
+    // in-process. Due istanze nello stesso host condividono il pid, quindi
+    // il manager le distingue per iid: a riapertura dell'editor (o
+    // riconnessione) l'iid resta lo stesso e la connessione si sostituisce
+    // in modo pulito.
+    static std::atomic<unsigned> seq{0};
+    gui_iid_ = std::to_string(self_pid()) + "-" + std::to_string(++seq);
+}
+
 // ---- injection: il pezzo device dello snapshot (audio + LED) arriva dalla
 // shell; il plugin fornisce il suo (device "host", rate del processo...).
 

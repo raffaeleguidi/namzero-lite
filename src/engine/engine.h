@@ -31,7 +31,12 @@ namespace namzero {
 
 class Engine {
 public:
-    Engine() = default;
+    Engine();
+
+    // Identita' stabile dell'istanza per il canale GUI: "pid-N" con N =
+    // contatore in-process. Il pid da solo non basta a distinguere due
+    // Engine nello stesso host (il processo e' uno, le istanze sono N).
+    const std::string& gui_iid() const { return gui_iid_; }
 
     // ---- stato condiviso con la shell (reference locali in main.cpp) ----
     Config cfg;
@@ -177,6 +182,7 @@ private:
     std::function<int()> slot_count_fn_;
     std::function<void()> leds_fn_;
     std::string data_root_ = ".";
+    std::string gui_iid_;
 
     // Messaggi sconosciuti (parametri e comandi) con deduplica: la UI puo'
     // ripeterli a raffica (trascinamento manopole) senza riempire il log.

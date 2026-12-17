@@ -106,12 +106,13 @@ void GuiClient::run() {
             continue;
         }
 
-        // Annuncio: il server lo mette nell'elenco delle istanze (il
-        // "registro" e' la tabella delle connessioni vive).
+        // Annuncio: il manager tiene una connessione per iid (due istanze
+        // nello stesso host hanno lo stesso pid ma iid diversi).
         const std::string hello =
             "{\"op\":\"hello\",\"pid\":" + std::to_string(Engine::self_pid()) +
-            ",\"kind\":\"plugin\",\"label\":\"istanza " +
-            std::to_string(Engine::self_pid()) + "\",\"proto\":1}\n";
+            ",\"iid\":\"" + engine_->gui_iid() + "\"" +
+            ",\"kind\":\"plugin\",\"label\":\"istanza " + engine_->gui_iid() +
+            "\",\"proto\":1}\n";
         if (!send_all(fd, hello)) {
             ::close(fd);
             continue;

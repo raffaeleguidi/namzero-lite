@@ -132,6 +132,59 @@ def main():
         check("comando applicato dentro il plugin",
               abs(st["eq"]["volume"] - 3.0) < 1e-6)
 
+        # ── piu' istanze dello stesso processo: il manager le tiene distinte
+        # per iid (il pid e' lo stesso per tutte). Due client finti con lo
+        # stesso pid e iid diversi, stati diversi.
+        import socket as _socket
+        import threading as _threading
+
+        def fake_plugin(iid, volume):
+            s = _socket.create_connection(("127.0.0.1", gui_port), timeout=3)
+            s.sendall(json.dumps({"op": "hello", "pid": 999777, "iid": iid,
+                                  "kind": "plugin", "label": iid,
+                                  "proto": 1}).encode() + b"\n")
+            st = {"audio": {"open": True, "device": "host"},
+                  "eq": {"volume": volume}, "_iid": iid}
+            s.sendall(json.dumps({"op": "state", "state": st}).encode() + b"\n")
+            return s
+
+        s1 = fake_plugin("999777-1", 1.0)
+        s2 = fake_plugin("999777-2", 2.0)
+        time.sleep(0.8)
+        try:
+            el = http(base + "/api/instances")
+            iids = [r["iid"] for r in el["instances"]]
+            check("elenco istanze", "999777-1" in iids and "999777-2" in iids,
+                  str(iids))
+            st1 = http(base + "/api/state?instance=999777-1")
+            st2 = http(base + "/api/state?instance=999777-2")
+            check("due istanze distinti per iid",
+                  abs(st1["eq"]["volume"] - 1.0) < 1e-6 and
+                  abs(st2["eq"]["volume"] - 2.0) < 1e-6)
+            # "last" = l'ultima agganciata: il finto plugin due si e' collegato
+            # dopo il uno, quindi ?instance=last risolve al due.
+            stl = http(base + "/api/state?instance=last")
+            check("?instance=last = l'ultima agganciata",
+                  abs(stl["eq"]["volume"] - 2.0) < 1e-6,
+                  "volume last=%s" % stl["eq"]["volume"])
+            # Il default (nessun ?instance su questa richiesta) e' "last":
+            # qui pero' la selezione e' gia' appiccicosa sui fake, quindi il
+            # default lo si prova col valore esplicito qui sopra.
+            # pid legacy ambiguo: errore immediato che consiglia l'iid
+            try:
+                http(base + "/api/state?instance=999777", timeout=4)
+                check("pid ambiguo rifiutato", False, "ha risposto")
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode()
+                check("pid ambiguo rifiutato",
+                      exc.code == 503 and "999777" in body, body[:80])
+        finally:
+            s1.close()
+            s2.close()
+            time.sleep(0.5)
+        check("istanza sparisce alla disconnessione",
+              all(r["iid"] not in ("999777-1", "999777-2")
+                  for r in http(base + "/api/instances")["instances"]))
         # chiusura del plugin: l'istanza esce dalla tabella delle connessioni
         app.terminate()
         app.wait(timeout=10)

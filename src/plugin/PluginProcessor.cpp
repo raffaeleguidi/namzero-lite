@@ -207,8 +207,8 @@ bool NamzeroProcessor::open_gui_channel() {
         if (v > 0 && v < 65536) port = static_cast<unsigned>(v);
     }
     engine_.start_gui_client(port);
-    gui_uri_ = "client -> 127.0.0.1:" + std::to_string(namzero::kGuiPort) +
-               " (istanza PID " + std::to_string(namzero::Engine::self_pid()) + ")";
+    gui_uri_ = "client -> 127.0.0.1:" + std::to_string(port) +
+               " (istanza " + engine_.gui_iid() + ")";
     gui_online_.store(true);
     return true;
 }
