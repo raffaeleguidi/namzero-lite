@@ -51,6 +51,10 @@ public:
     // Vuoto se il file non lo dice (modelli vecchi o non TONE3000).
     const std::string& gear_type() const;
 
+    // Latenza aggiunta dal resampling attorno al modello (0 se il modello
+    // gira al rate del host). Da sommare a quella dichiarata dallo slot.
+    std::size_t resampler_latency() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

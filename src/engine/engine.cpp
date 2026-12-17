@@ -1249,7 +1249,11 @@ void Engine::service_pending_swap() {
 
 std::size_t Engine::chain_latency() const {
     const Chain* c = swap_.audio_current();
-    return c != nullptr ? c->latency_frames() : 0;
+    std::size_t latency = c != nullptr ? c->latency_frames() : 0;
+    // Il resampling attorno al modello (I2) aggiunge latenza propria: va
+    // dichiarata al host insieme a quella del convolutore.
+    if (w.amp != nullptr) latency += w.amp->resampler_latency();
+    return latency;
 }
 
 

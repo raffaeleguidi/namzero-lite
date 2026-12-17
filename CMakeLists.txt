@@ -184,7 +184,10 @@ if(NAM_DIR)
   target_include_directories(nam_core PUBLIC
     "${NAM_DIR}"
     "${NAM_DIR}/Dependencies/eigen"
-    "${NAM_DIR}/Dependencies/nlohmann")
+    "${NAM_DIR}/Dependencies/nlohmann"
+    # Il ResamplingContainer (Lanczos) di AudioDSPTools: nam_slot lo usa per
+    # far girare il modello al suo rate di training (I2 di PIANO_PLUGIN.md).
+    "${NAM_DIR}/Dependencies/AudioDSPTools/dsp/ResamplingContainer")
   target_compile_features(nam_core PUBLIC cxx_std_20)
   # Stessi flag del build ufficiale: con Eigen e le espressioni template,
   # -Ofast e LTO valgono molto piu' dei punti percentuali.
@@ -365,6 +368,22 @@ elseif(UNIX)
   target_link_libraries(engine_swap_test PRIVATE Threads::Threads)
 endif()
 add_test(NAME engine_swap COMMAND engine_swap_test)
+
+# I2: modello al rate di training con il host a un rate diverso. Richiede un
+# modello .nam reale (i test girano dalla root del repository) e NAM abilitato.
+if(NAM_DIR)
+  add_executable(nam_resample_test test/nam_resample_test.cpp src/dsp/nam_slot.cpp)
+  target_include_directories(nam_resample_test PRIVATE src third_party "${NAM_DIR}")
+  target_link_libraries(nam_resample_test PRIVATE nam_core Threads::Threads)
+  target_compile_definitions(nam_resample_test PRIVATE NAMZERO_HAVE_NAM=1)
+  target_compile_features(nam_resample_test PRIVATE cxx_std_20)
+  if(APPLE)
+    target_link_libraries(nam_resample_test PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  endif()
+  add_test(NAME nam_resample
+           COMMAND nam_resample_test
+           WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()
 
 # API di configurazione MIDI lato server (web/server.py): validazione dei CC e
 # fusione del patch nel midi.json. Non serve il motore: si importano le
