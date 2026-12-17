@@ -1793,19 +1793,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=WEB, **kwargs)
 
     def _pick_instance(self):
-        """?instance=<pid> sceglie il bersaglio di questa richiesta (istanza
-        plugin via registro). Con la HTTPServer sequenziale il globale e'
-        sicuro; alla prima richiesta senza il parametro si torna al default."""
+        """Selettore del bersaglio. Appiccicoso: l'ultimo ?instance=<pid> visto
+        resta valido anche per le richieste successive che non lo riportano —
+        la pagina carica ?instance nell'URL iniziale ma le sue chiamate JS
+        (/api/cmd, /api/events) non lo propagano, e senza memoria il comando
+        finiva sul percorso legacy (Errno 2). Un valore esplicito cambia
+        bersaglio; alla prima richiesta del processo vale NAMZERO_INSTANCE."""
         global _INSTANCE_PID
-        env_instance = os.environ.get("NAMZERO_INSTANCE")
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         if "instance" in q:
             raw = q["instance"][0]
             _INSTANCE_PID = int(raw) if raw.isdigit() else None
-        elif env_instance and env_instance.isdigit():
-            _INSTANCE_PID = int(env_instance)
-        else:
-            _INSTANCE_PID = None
+            return
+        if _INSTANCE_PID is None:
+            env_instance = os.environ.get("NAMZERO_INSTANCE")
+            if env_instance and env_instance.isdigit():
+                _INSTANCE_PID = int(env_instance)
 
     def log_message(self, *args):
         pass
