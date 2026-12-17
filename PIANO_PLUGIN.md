@@ -5,21 +5,22 @@
 > architettura discusse a voce sono qui fissate. Le fasi sono ordinate, con gate
 > verificabili; le stime restano giudizi, non misure.**
 >
-> **Avanzamento (17-12-2026):** E1–E4 eseguite e commitate; I1–I3 e I5
-> raggiunti e **validati in GarageBand sul vivo**: plugin AU (auval PASS)
-> con la Engine dentro, canale GUI in forma client (porta fissa 51717,
-> manager in web/server.py, niente file/registro/env), stato spinto dal
-> plugin e comandi applicati dentro l'host a 44,1 kHz; IR ricampionata
-> (1881 tap da 2048 @48k), preset dal container sandbox. Le manopole della
-> web UI muovono il suono della traccia; la connessione resta viva anche a
-> finestra editor chiusa (GB non distrugge l'editor: comportamento osservato,
-> voluto per l'uso; auval resta senza client). Decisa sul campo la forma
-> "semplice": plugin sempre CLIENT verso il server GUI (il listener nella
-> sandbox di GB era irraggiungibile); il registro-file dell'E4 e' stato
-> rimosso — il "registro" e' la tabella delle connessioni vive del manager.
-> Test: ctest 29/29 incluso e2e gui_client_e2e.
-> Resta: E6 (swap in-process, cambio preset dalla UI), meter/tuner nel
-> processBlock (I2 completo), I4 (bottone/URL), I6 (altri host).
+> **Avanzamento (17-12-2026):** E1–E6 e I1–I5 eseguite e commitate.
+> **Validato in GarageBand sul vivo**: plugin AU (auval PASS) con la Engine
+> dentro, canale GUI client (porta fissa 51717), stato spinto dal plugin,
+> comandi e **cambio preset in-process con crossfade** applicati dentro
+> l'host a 44,1 kHz; IR e **modello NAM ricampionati al rate del host**
+> (il modello resta al suo rate di training con Lanczos sui bordi);
+> globali di presets.json allineati; multi-istanza per iid con bersaglio
+> default = ultima GUI aperta; **I4**: bottone nel plugin ->
+> namzero://instance/<iid> -> app desktop avviata da LaunchServices ->
+> manager -> il plugin si riaggancia da solo -> web UI sull'istanza
+> (validato dal vivo con l'app chiusa: LaunchServices la avvia). Il
+> registro-file dell'E4 e' stato rimosso — il "registro" e' la tabella
+> delle connessioni vive del manager. Test: ctest 31/31, e2e 18/18,
+> auval PASS.
+> Resta: I6 (Reaper/Logic, build universal, Windows rimandato), il
+> riavvio manuale di GarageBand per caricare il binario col bottone.
 >
 > Ipotesi ridotta a due passi, concordati:
 > 1. **Estrazione Engine** da `main.cpp`, senza cambiare comportamento.
