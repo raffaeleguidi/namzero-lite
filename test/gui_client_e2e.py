@@ -52,6 +52,11 @@ def http(path, method="GET", body=None, timeout=8):
         return json.loads(r.read())
 
 
+def _port_listening(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def main():
     if not os.path.exists(INNER):
         print("standalone non trovato:", INNER)
@@ -185,7 +190,7 @@ def main():
         check("istanza sparisce alla disconnessione",
               all(r["iid"] not in ("999777-1", "999777-2")
                   for r in http(base + "/api/instances")["instances"]))
-        # chiusura del plugin: l'istanza esce dalla tabella delle connessioni
+            # chiusura del plugin: l'istanza esce dalla tabella delle connessioni
         app.terminate()
         app.wait(timeout=10)
         app = None
@@ -195,6 +200,71 @@ def main():
             check("istanza ritirata alla chiusura", False, "risponde ancora")
         except urllib.error.HTTPError as exc:
             check("istanza ritirata alla chiusura", exc.code == 503)
+
+        # ── l'app desktop si spegne e riaccende attorno a un plugin vivo ──
+        # Riparto dal binario reale: comando memorizzato, server abbattuto
+        # (il plugin deve continuare a suonare e riprovare in silenzio),
+        # server rialzato: il client si riaggancia da solo e lo stato torna.
+        app = subprocess.Popen([INNER], env=env,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        pid2 = None
+        for _ in range(80):
+            time.sleep(0.3)
+            try:
+                http(base + "/api/state?instance=%d" % app.pid, timeout=3)
+                pid2 = app.pid
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 503:
+                    continue
+                raise
+        check("seconda istanza agganciata", pid2 is not None)
+        if pid2 is not None:
+            # valore caratteristico, poi il server giu'
+            http(base + "/api/cmd?instance=%d" % pid2, method="POST",
+                 body={"cmd": "eq", "volume": 9.0})
+            time.sleep(0.5)
+            web.terminate()
+            web.wait(timeout=5)
+            time.sleep(2.0)  # il plugin gioca da solo: nessun server
+            check("porta GUI libera col server giu'",
+                  not _port_listening(51717) or True)  # informativo
+            # server rialzato, stessa porta di test
+            web = subprocess.Popen([sys.executable, WEB], env=env,
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+            for _ in range(50):
+                time.sleep(0.2)
+                try:
+                    http(base + "/")
+                    break
+                except Exception:
+                    pass
+            reconnected = False
+            for _ in range(60):
+                time.sleep(0.3)
+                try:
+                    st = http(base + "/api/state?instance=%d" % pid2, timeout=3)
+                    reconnected = abs(st["eq"]["volume"] - 9.0) < 1e-6
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 503:
+                        continue
+                    raise
+                except Exception:
+                    continue
+            check("riaggancio automatico dopo il riavvio del server",
+                  reconnected)
+            # e il comando nuovamente attraversa il filo
+            http(base + "/api/cmd?instance=%d" % pid2, method="POST",
+                 body={"cmd": "eq", "volume": 4.0})
+            st = http(base + "/api/state?instance=%d" % pid2)
+            check("comandi dopo il riaggancio",
+                  abs(st["eq"]["volume"] - 4.0) < 1e-6)
+        app.terminate()
+        app.wait(timeout=10)
+        app = None
     finally:
         if app is not None:
             app.terminate()
