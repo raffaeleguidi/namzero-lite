@@ -15,9 +15,14 @@ namespace namzero {
 // dichiara: e' il prezzo per accettare periodi non multipli del blocco, che su
 // WASAPI sono la norma (il periodo lo impone il sistema, 480 frame = 7,5
 // blocchi).
+//
+// Il file si carica al suo rate nativo (qualunque) e si ricampiona in
+// prepare() al rate del motore: in un DAW a 44,1 kHz le IR a 48 kHz non
+// venivano piu' caricate (PIANO_PLUGIN.md I2). A 48 kHz e' identita', quindi
+// il comportamento del standalone non cambia.
 class IrSlot final : public Slot {
 public:
-    // Carica un WAV e ne tronca la lunghezza a max_taps.
+    // Carica un WAV e ne tronca la lunghezza a max_taps (al rate del file).
     bool load(const std::string& path, std::size_t max_taps, std::string& err);
 
     void prepare(double sample_rate, std::size_t max_frames) override;
@@ -48,6 +53,12 @@ private:
     double output_db_ = 0.0;
     std::size_t block_ = 0;
     std::size_t capacity_ = 0;
+
+    // Campioni grezzi del file e loro rate: la convoluzione si costruisce in
+    // prepare(), sul ricampionamento al rate del motore (identita' a 48 kHz).
+    std::vector<float> source_;
+    double source_rate_ = 48000.0;
+    double prepared_rate_ = 0.0;
 
     PartitionedConvolver left_;
     PartitionedConvolver right_;

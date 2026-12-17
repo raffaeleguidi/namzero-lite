@@ -73,6 +73,14 @@ def main():
     port = s_free.getsockname()[1]
     s_free.close()
     env["NAMZERO_WEB_PORT"] = str(port)
+    # Porta GUI propria: il server GUI reale (lancio manuale) tiene la 51717
+    # e sarebbe lui ad agganciare il plugin del test, rendendolo invisibile
+    # alla web port di quest'istanza.
+    s_free2 = socket.socket()
+    s_free2.bind(("127.0.0.1", 0))
+    gui_port = s_free2.getsockname()[1]
+    s_free2.close()
+    env["NAMZERO_GUI_PORT"] = str(gui_port)
     env.pop("NAMZERO_INSTANCE", None)
     base = "http://127.0.0.1:%d" % port
 

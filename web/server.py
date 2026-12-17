@@ -91,6 +91,9 @@ _INSTANCE_PID = None
 # non c'e' piu'.
 
 GUI_PORT = 51717  # kGuiPort in src/engine/gui_client.h: parte del contratto
+# Override SOLO per test/CI (piu' manager sulla stessa macchina): in
+# produzione la porta e' fissa per convenzione.
+GUI_PORT = int(os.environ.get("NAMZERO_GUI_PORT") or GUI_PORT)
 
 
 class _PluginCtx:

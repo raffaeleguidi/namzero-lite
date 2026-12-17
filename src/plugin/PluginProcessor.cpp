@@ -200,7 +200,13 @@ bool NamzeroProcessor::open_gui_channel() {
     if (gui_online_) return true;
     // Il plugin e' client del server GUI (porta fissa, gui_client.h): la
     // connessione si riconnette da sola se il server riparte.
-    engine_.start_gui_client();
+    unsigned port = namzero::kGuiPort;
+    if (const char* env = std::getenv("NAMZERO_GUI_PORT");
+        env != nullptr && *env != '\0') {
+        const long v = std::strtol(env, nullptr, 10);
+        if (v > 0 && v < 65536) port = static_cast<unsigned>(v);
+    }
+    engine_.start_gui_client(port);
     gui_uri_ = "client -> 127.0.0.1:" + std::to_string(namzero::kGuiPort) +
                " (istanza PID " + std::to_string(namzero::Engine::self_pid()) + ")";
     gui_online_.store(true);

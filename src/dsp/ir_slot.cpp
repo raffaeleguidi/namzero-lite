@@ -1,5 +1,6 @@
 #include "dsp/ir_slot.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "dsp/wav.h"
@@ -12,37 +13,62 @@ bool IrSlot::load(const std::string& path, std::size_t max_taps, std::string& er
         err = f.error;
         return false;
     }
-    if (f.sample_rate != 0 && f.sample_rate != 48000) {
-        err = "IR a " + std::to_string(f.sample_rate) +
-              " Hz: servono 48 kHz (ricampionare a parte)";
-        return false;
-    }
-    if (max_taps > 0 && f.samples.size() > max_taps) {
-        f.samples.resize(max_taps);
-    }
     if (f.samples.empty()) {
         err = "IR vuota";
         return false;
     }
-
-    if (!left_.init(f.samples, kBlock) || !right_.init(f.samples, kBlock)) {
-        err = "inizializzazione della convoluzione fallita";
-        return false;
+    // Il rate del file e' accettato qualunque: la conversione avviene in
+    // prepare(), dove si conosce il rate del motore. Prima si rifiutava
+    // tutto cio' che non fosse 48 kHz, e in un DAW a 44,1 kHz l'IR non
+    // partiva mai (PIANO_PLUGIN.md 2.3/I2).
+    if (f.sample_rate > 0) source_rate_ = f.sample_rate;
+    if (max_taps > 0 && f.samples.size() > max_taps) {
+        f.samples.resize(max_taps);
     }
-
-    taps_ = f.samples.size();
-    block_ = left_.block_size();
+    source_ = std::move(f.samples);
+    // taps_ sara' sovrascritto dalla preparazione; finche' non si prepara, il
+    // valore del file e' quello onesto da mostrare.
+    taps_ = source_.size();
+    prepared_rate_ = 0.0;  // forza il ricampionamento al prossimo prepare
     reset();
     return true;
 }
 
-void IrSlot::prepare(double /*sample_rate*/, std::size_t max_frames) {
+void IrSlot::prepare(double sample_rate, std::size_t max_frames) {
     if (max_frames > capacity_) {
         capacity_ = max_frames;
         in_l_.resize(capacity_);
         in_r_.resize(capacity_);
         out_l_.resize(capacity_);
         out_r_.resize(capacity_);
+    }
+    // Il convolutore si costruisce qui, non in load: solo ora si conosce il
+    // rate del motore. Con rate cambiato (o primo prepare) si ricampiona.
+    if (prepared_rate_ != sample_rate && !source_.empty()) {
+        prepared_rate_ = sample_rate;
+        if (std::fabs(sample_rate - source_rate_) < 1.0) {
+            left_.init(source_, kBlock);
+            right_.init(source_, kBlock);
+            taps_ = source_.size();
+        } else {
+            // Ricampionamento lineare: per un nucleo di IR e' accettabile
+            // (smear leggero sulle alte); il resampling rigoroso e' I2.
+            const double ratio = source_rate_ / sample_rate;
+            const std::size_t out_n = static_cast<std::size_t>(
+                static_cast<double>(source_.size()) / ratio);
+            std::vector<float> resampled(out_n);
+            for (std::size_t i = 0; i < out_n; ++i) {
+                const double pos = static_cast<double>(i) * ratio;
+                const auto i0 = static_cast<std::size_t>(pos);
+                const std::size_t i1 = std::min(i0 + 1, source_.size() - 1);
+                const float frac = static_cast<float>(pos - static_cast<double>(i0));
+                resampled[i] = source_[i0] + (source_[i1] - source_[i0]) * frac;
+            }
+            left_.init(resampled, kBlock);
+            right_.init(resampled, kBlock);
+            taps_ = out_n;
+        }
+        block_ = left_.block_size();
     }
     reset();
 }
