@@ -4,10 +4,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
+#include "engine/instances_registry.h"
 #include "engine/preset_io.h"
 #include "json.hpp"
 
@@ -91,29 +97,29 @@ void Engine::push_delay_params() {
 
     // Snapshot dello stato live per la UI: si manda intero a ogni cambiamento.
 std::string Engine::state_snapshot() {
-    const std::size_t i_gate = w.i_gate;
-    const std::size_t i_comp = w.i_comp;
-    const std::size_t i_filter = w.i_filter;
-    const std::size_t i_drive = w.i_drive;
-    const std::size_t i_mod = w.i_mod;
-    const std::size_t i_amp = w.i_amp;
-    const std::size_t i_ir = w.i_ir;
-    const std::size_t i_delay = w.i_delay;
-    const std::size_t i_reverb = w.i_reverb;
-    const std::size_t i_eq = w.i_eq;
+    [[maybe_unused]] const std::size_t i_gate = w.i_gate;
+    [[maybe_unused]] const std::size_t i_comp = w.i_comp;
+    [[maybe_unused]] const std::size_t i_filter = w.i_filter;
+    [[maybe_unused]] const std::size_t i_drive = w.i_drive;
+    [[maybe_unused]] const std::size_t i_mod = w.i_mod;
+    [[maybe_unused]] const std::size_t i_amp = w.i_amp;
+    [[maybe_unused]] const std::size_t i_ir = w.i_ir;
+    [[maybe_unused]] const std::size_t i_delay = w.i_delay;
+    [[maybe_unused]] const std::size_t i_reverb = w.i_reverb;
+    [[maybe_unused]] const std::size_t i_eq = w.i_eq;
     // Alias dei puntatori della catena: i corpi spostati da main.cpp usano
     // questi nomi, che ora vivono in ChainWiring.
-    GateSlot* const gate_ptr = w.gate;
-    CompSlot* const comp_ptr = w.comp;
-    ModSlot* const filter_ptr = w.filter;
-    DriveSlot* const drive_ptr = w.drive;
-    ModSlot* const mod_ptr = w.mod;
-    NamSlot* const amp_ptr = w.amp;
-    IrSlot* const ir_ptr = w.ir;
-    DelaySlot* const delay_slot = w.delay;
-    ReverbSlot* const reverb_ptr = w.reverb;
-    LooperSlot* const looper_ptr = w.looper;
-    EqSlot* const eq_ptr = w.eq;
+    [[maybe_unused]] GateSlot* const gate_ptr = w.gate;
+[[maybe_unused]] CompSlot* const comp_ptr = w.comp;
+[[maybe_unused]] ModSlot* const filter_ptr = w.filter;
+[[maybe_unused]] DriveSlot* const drive_ptr = w.drive;
+[[maybe_unused]] ModSlot* const mod_ptr = w.mod;
+[[maybe_unused]] NamSlot* const amp_ptr = w.amp;
+[[maybe_unused]] IrSlot* const ir_ptr = w.ir;
+[[maybe_unused]] DelaySlot* const delay_slot = w.delay;
+[[maybe_unused]] ReverbSlot* const reverb_ptr = w.reverb;
+[[maybe_unused]] LooperSlot* const looper_ptr = w.looper;
+[[maybe_unused]] EqSlot* const eq_ptr = w.eq;
     nlohmann::json host;
     if (host_state_fn_) host = host_state_fn_();
         nlohmann::json s;
@@ -323,29 +329,29 @@ std::string Engine::state_snapshot() {
 }
 
 void Engine::handle_command(const std::string& line) {
-    const std::size_t i_gate = w.i_gate;
-    const std::size_t i_comp = w.i_comp;
-    const std::size_t i_filter = w.i_filter;
-    const std::size_t i_drive = w.i_drive;
-    const std::size_t i_mod = w.i_mod;
-    const std::size_t i_amp = w.i_amp;
-    const std::size_t i_ir = w.i_ir;
-    const std::size_t i_delay = w.i_delay;
-    const std::size_t i_reverb = w.i_reverb;
-    const std::size_t i_eq = w.i_eq;
+    [[maybe_unused]] const std::size_t i_gate = w.i_gate;
+    [[maybe_unused]] const std::size_t i_comp = w.i_comp;
+    [[maybe_unused]] const std::size_t i_filter = w.i_filter;
+    [[maybe_unused]] const std::size_t i_drive = w.i_drive;
+    [[maybe_unused]] const std::size_t i_mod = w.i_mod;
+    [[maybe_unused]] const std::size_t i_amp = w.i_amp;
+    [[maybe_unused]] const std::size_t i_ir = w.i_ir;
+    [[maybe_unused]] const std::size_t i_delay = w.i_delay;
+    [[maybe_unused]] const std::size_t i_reverb = w.i_reverb;
+    [[maybe_unused]] const std::size_t i_eq = w.i_eq;
     // Alias dei puntatori della catena: i corpi spostati da main.cpp usano
     // questi nomi, che ora vivono in ChainWiring.
-    GateSlot* const gate_ptr = w.gate;
-    CompSlot* const comp_ptr = w.comp;
-    ModSlot* const filter_ptr = w.filter;
-    DriveSlot* const drive_ptr = w.drive;
-    ModSlot* const mod_ptr = w.mod;
-    NamSlot* const amp_ptr = w.amp;
-    IrSlot* const ir_ptr = w.ir;
-    DelaySlot* const delay_slot = w.delay;
-    ReverbSlot* const reverb_ptr = w.reverb;
-    LooperSlot* const looper_ptr = w.looper;
-    EqSlot* const eq_ptr = w.eq;
+    [[maybe_unused]] GateSlot* const gate_ptr = w.gate;
+[[maybe_unused]] CompSlot* const comp_ptr = w.comp;
+[[maybe_unused]] ModSlot* const filter_ptr = w.filter;
+[[maybe_unused]] DriveSlot* const drive_ptr = w.drive;
+[[maybe_unused]] ModSlot* const mod_ptr = w.mod;
+[[maybe_unused]] NamSlot* const amp_ptr = w.amp;
+[[maybe_unused]] IrSlot* const ir_ptr = w.ir;
+[[maybe_unused]] DelaySlot* const delay_slot = w.delay;
+[[maybe_unused]] ReverbSlot* const reverb_ptr = w.reverb;
+[[maybe_unused]] LooperSlot* const looper_ptr = w.looper;
+[[maybe_unused]] EqSlot* const eq_ptr = w.eq;
         nlohmann::json j;
         try {
             j = nlohmann::json::parse(line);
@@ -977,6 +983,68 @@ void Engine::stop_ctl() {
     ctl_stop_.store(true, std::memory_order_relaxed);
     if (ctl_thread_.joinable()) ctl_thread_.join();
     ctl.close();
+}
+
+int Engine::self_pid() {
+#if !defined(_WIN32)
+    return static_cast<int>(::getpid());
+#else
+    return static_cast<int>(::GetCurrentProcessId());
+#endif
+}
+
+Engine::GuiEndpoint Engine::open_for_gui(const std::string& port_file,
+                                         const std::string& kind,
+                                         const std::string& label) {
+    GuiEndpoint out;
+    std::string err;
+    std::string endpoint;
+    // Prima si chiude il precedente: due open di fila non devono lasciare due
+    // listener (l'editor della UI puo' aprirsi e chiudersi piu' volte).
+    stop_ctl();
+    if (gui_open_) {
+        InstancesRegistry reg;
+        (void)reg.withdraw(self_pid(), err);
+        gui_open_ = false;
+        port_file_.clear();
+    }
+    if (!ctl.listen_loopback(port_file, err, endpoint)) {
+        out.err = err;
+        return out;
+    }
+    port_file_ = port_file;
+    out.uri = "tcp:" + endpoint;
+
+    InstancesRegistry reg;
+    InstanceInfo info;
+    info.pid = self_pid();
+    info.endpoint = out.uri;
+    info.kind = kind;
+    info.label = label;
+    info.started = static_cast<long long>(std::time(nullptr));
+    if (reg.upsert(info, err)) {
+        gui_open_ = true;
+        start_ctl_loop();
+        out.ok = true;
+    } else {
+        out.err = err;
+        // La socket vive lo stesso: chi ha un client diretto puo' usarla.
+        start_ctl_loop();
+        out.ok = true;
+    }
+    return out;
+}
+
+void Engine::close_for_gui() {
+    stop_ctl();
+    if (gui_open_) {
+        InstancesRegistry reg;
+        std::string err;
+        (void)reg.withdraw(self_pid(), err);
+        gui_open_ = false;
+    }
+    std::remove(port_file_.c_str());
+    port_file_.clear();
 }
 
 

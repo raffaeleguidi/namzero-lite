@@ -75,6 +75,8 @@ add_library(namzero_engine STATIC
   src/engine/preset_io.cpp
   src/engine/chain_build.cpp
   src/engine/engine.cpp
+  src/engine/data_root.cpp
+  src/engine/instances_registry.cpp
   # Il dispatcher usa la socket di controllo e la config MIDI: vivono qui,
   # cosi' il plugin linka la libreria e basta.
   src/control/control_socket.cpp
@@ -274,6 +276,15 @@ endif()
 add_executable(midi_config_test test/midi_config_test.cpp src/control/midi_config.cpp)
 target_include_directories(midi_config_test PRIVATE src third_party)
 add_test(NAME midi_config COMMAND midi_config_test)
+
+add_executable(data_root_test test/data_root_test.cpp src/engine/data_root.cpp)
+target_include_directories(data_root_test PRIVATE src)
+add_test(NAME data_root COMMAND data_root_test)
+
+add_executable(instances_registry_test test/instances_registry_test.cpp
+  src/engine/instances_registry.cpp)
+target_include_directories(instances_registry_test PRIVATE src third_party)
+add_test(NAME instances_registry COMMAND instances_registry_test)
 
 # API di configurazione MIDI lato server (web/server.py): validazione dei CC e
 # fusione del patch nel midi.json. Non serve il motore: si importano le

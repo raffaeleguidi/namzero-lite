@@ -112,6 +112,21 @@ public:
                                                          : data_root_ + "/" + rel;
     }
 
+    // ---- socket per la GUI (E4) ----
+    // Apre la socket di controllo su TCP loopback effimero (tutti i OS) e
+    // iscrive l'istanza nel registro. uri e' la forma da mettere nel registro
+    // ("tcp:127.0.0.1:P").
+    struct GuiEndpoint {
+        bool ok = false;
+        std::string uri;
+        std::string err;
+    };
+    GuiEndpoint open_for_gui(const std::string& port_file, const std::string& kind,
+                             const std::string& label);
+    // Ferma il thread di controllo e ritira l'istanza dal registro.
+    void close_for_gui();
+    static int self_pid();
+
     // ---- protocollo ----
     // Snapshot JSON dello stato live: stessa forma di build_state.
     std::string state_snapshot();
@@ -146,6 +161,8 @@ private:
     ControlSocket ctl;
     std::thread ctl_thread_;
     std::atomic<bool> ctl_stop_{false};
+    bool gui_open_ = false;   // iscrizione attiva nel registro
+    std::string port_file_;
 
     std::function<nlohmann::json()> host_state_fn_;
     std::function<int()> slot_count_fn_;
