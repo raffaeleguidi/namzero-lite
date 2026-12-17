@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -24,6 +25,7 @@
 #include "dsp/meter.h"
 #include "dsp/tuner.h"
 #include "engine/chain_build.h"
+#include "engine/gui_client.h"
 
 namespace namzero {
 
@@ -113,19 +115,26 @@ public:
                                                          : data_root_ + "/" + rel;
     }
 
-    // ---- socket per la GUI (E4) ----
-    // Apre la socket di controllo su TCP loopback effimero (tutti i OS) e
-    // iscrive l'istanza nel registro. uri e' la forma da mettere nel registro
-    // ("tcp:127.0.0.1:P").
-    struct GuiEndpoint {
-        bool ok = false;
-        std::string uri;
-        std::string err;
-    };
-    GuiEndpoint open_for_gui(const std::string& port_file, const std::string& kind,
-                             const std::string& label);
-    // Ferma il thread di controllo e ritira l'istanza dal registro.
-    void close_for_gui();
+    // ---- socket per la GUI ----
+    // Il plugin e' sempre CLIENT verso il server GUI (porta fissa kGuiPort,
+    // vedi gui_client.h): sulla stessa connessione passano lo stato spinto e
+    // i comandi. Funziona dentro gli host sandboxati, dove il listener non e'
+    // possibile (GarageBand: connessioni rifiutate, 2026-12-17).
+    void start_gui_client(unsigned port = kGuiPort) {
+        if (!gui_client_) {
+            gui_client_ = std::make_unique<GuiClient>();
+            gui_client_->start(this, port);
+        }
+    }
+    void stop_gui_client() {
+        if (gui_client_) {
+            gui_client_->stop();
+            gui_client_.reset();
+        }
+    }
+    bool gui_client_connected() const {
+        return gui_client_ && gui_client_->connected();
+    }
     static int self_pid();
 
     // ---- protocollo ----
@@ -162,8 +171,7 @@ private:
     ControlSocket ctl;
     std::thread ctl_thread_;
     std::atomic<bool> ctl_stop_{false};
-    bool gui_open_ = false;   // iscrizione attiva nel registro
-    std::string port_file_;
+    std::unique_ptr<GuiClient> gui_client_;
 
     std::function<nlohmann::json()> host_state_fn_;
     std::function<int()> slot_count_fn_;

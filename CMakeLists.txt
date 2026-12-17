@@ -76,7 +76,7 @@ add_library(namzero_engine STATIC
   src/engine/chain_build.cpp
   src/engine/engine.cpp
   src/engine/data_root.cpp
-  src/engine/instances_registry.cpp
+  src/engine/gui_client.cpp
   src/control/presets_config.cpp
   # Catena DSP: la Engine costruisce e processa, quindi gli slot compilati
   # stanno qui (il plugin li riceve con la libreria; nam_slot.cpp resta nel
@@ -151,8 +151,19 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
     target_link_libraries(namzero_plugin PRIVATE nam_core)
     target_compile_definitions(namzero_plugin PRIVATE NAMZERO_HAVE_NAM=1)
     target_include_directories(namzero_plugin PRIVATE "${NAM_DIR}")
+    # I parser del core si registrano con inizializzatori statici: serve
+    # tenere tutto (force_load, come nel target standalone). Su un target
+    # JUCE il flag va in LINK_OPTIONS: in LIBRARIES il generatore viene
+    # avvolto in $<LINK_ONLY> e non evalua.
     if(APPLE)
-      target_link_libraries(namzero_plugin PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+      target_link_options(namzero_plugin PRIVATE
+        "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+    elseif(MSVC)
+      target_link_options(namzero_plugin PRIVATE
+        "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
+    else()
+      target_link_options(namzero_plugin PRIVATE
+        "-Wl,--whole-archive,$<TARGET_FILE:nam_core>,--no-whole-archive")
     endif()
   endif()
 
@@ -343,11 +354,6 @@ add_executable(data_root_test test/data_root_test.cpp src/engine/data_root.cpp)
 target_include_directories(data_root_test PRIVATE src)
 add_test(NAME data_root COMMAND data_root_test)
 
-add_executable(instances_registry_test test/instances_registry_test.cpp
-  src/engine/instances_registry.cpp)
-target_include_directories(instances_registry_test PRIVATE src third_party)
-add_test(NAME instances_registry COMMAND instances_registry_test)
-
 # API di configurazione MIDI lato server (web/server.py): validazione dei CC e
 # fusione del patch nel midi.json. Non serve il motore: si importano le
 # funzioni e la config e' puntata a una directory temporanea.
@@ -381,6 +387,13 @@ if(Python3_Interpreter_FOUND AND NOT WIN32)
   # perde il resto di presets.json.
   add_test(NAME nam_api
            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/nam_api_test.py)
+endif()
+
+# E2E del canale GUI client (porta fissa 51717): richiede il target
+# Standalone del plugin (esiste solo con JUCE in third_party) e macOS.
+if(TARGET namzero_plugin_Standalone AND APPLE)
+  add_test(NAME gui_client_e2e
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/gui_client_e2e.py)
 endif()
 
 # Componente manopola (web/knob.js): geometria (angoli, arco, taper) e contratto

@@ -97,7 +97,6 @@
 #include "engine/config.h"
 #include "engine/engine.h"
 #include "engine/data_root.h"
-#include "engine/instances_registry.h"
 #include "engine/preset_io.h"
 
 // Il resto del file e' la shell del standalone: parla dei tipi del motore
@@ -1418,7 +1417,7 @@ int main(int argc, char** argv) {
     // La costruzione e' in engine/chain_build.cpp: il wiring riporta indici e
     // puntatori con gli stessi nomi che aveva la fabbrica inline, cosi' il
     // resto del file non cambia.
-    build_chain(cfg, chain, w, err);
+    build_chain(cfg, chain, w, err, engine.data_root());
 
     const std::size_t i_gate = w.i_gate;
     const std::size_t i_comp = w.i_comp;
@@ -1800,21 +1799,6 @@ int main(int argc, char** argv) {
 #endif
         if (ctl_ok) {
             std::printf("ctl: %s (JSON per la UI)\n", endpoint.c_str());
-            // Il standalone si iscrive anche lui nel registro (E4): il
-            // discovery della GUI diventa uno per tutto il locale. Il device
-            // continua a parlare AF_UNIX come sempre: endpoint in forma URI.
-            namzero::InstancesRegistry reg;
-            namzero::InstanceInfo self;
-            self.pid = namzero::Engine::self_pid();
-            self.endpoint = "unix:" + endpoint;
-            self.kind = "standalone";
-            self.label = "namzero-lite";
-            self.started = static_cast<long long>(std::time(nullptr));
-            std::string reg_err;
-            if (!reg.upsert(self, reg_err)) {
-                std::fprintf(stderr, "ctl: registro istanze non aggiornato (%s)\n",
-                             reg_err.c_str());
-            }
         } else {
             // Non e' un errore da poco: senza questo canale la web UI mostra i
             // controlli ma non possono funzionare. Va detto, non nascosto.
@@ -3417,16 +3401,6 @@ int main(int argc, char** argv) {
     if (kb_thread.joinable()) kb_thread.join();
     if (midi_thread.joinable()) midi_thread.join();
     engine.stop_ctl();
-    {
-        // Il standalone si ritira dal registro (se era iscritto). Best-effort:
-        // se il file non c'e' o il pid e' gia' sparito, non c'e' nulla da fare.
-        namzero::InstancesRegistry reg;
-        std::string reg_err;
-        if (!reg.withdraw(namzero::Engine::self_pid(), reg_err) && !reg_err.empty()) {
-            std::fprintf(stderr, "ctl: ritiro dal registro fallito (%s)\n",
-                         reg_err.c_str());
-        }
-    }
     if (tuner_thread.joinable()) tuner_thread.join();
     for (auto& m : midis) m->close();
 

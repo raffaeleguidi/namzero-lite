@@ -62,6 +62,11 @@ struct ChainWiring {
 // Costruisce la catena e applica i parametri del Config agli slot. Un modello
 // o una IR mancanti non fanno fallire la costruzione: lo slot va in bypass e
 // il motivo sta in err (comportamento del motore dal 0.2.x).
-void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& err);
+// data_root: dove risolvere i percorsi relativi di modelli e IR. Nel
+// standalone e' "." (cwd = root dati, com'era prima dell'estrazione); nel
+// plugin e' la root per-utente, perche' la cwd e' quella dell'host e non c'è
+// niente di nostro. I percorsi assoluti passano inalterati.
+void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& err,
+                 const std::string& data_root = ".");
 
 }  // namespace namzero

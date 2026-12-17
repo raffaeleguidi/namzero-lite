@@ -3,9 +3,21 @@
 #include <cstdio>
 #include <memory>
 
+#include "engine/data_root.h"
+
 namespace namzero {
 
-void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& err) {
+void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& err,
+                 const std::string& data_root) {
+    // I file citati dal preset sono relativi alla root dati (nel preset il
+    // nome resta relativo, cosi' e' portabile fra macchine): qui si converte
+    // al percorso assoluto della root passata. Con "." il comportamento e'
+    // identico a prima dell'estrazione.
+    const auto resolve = [&](const std::string& file) {
+        if (file.empty() || file[0] == '/' || data_root == ".") return file;
+        return data_join(data_root, file);
+    };
+
     // Ordine della catena: gate -> comp -> drive -> amp -> ir -> reverb.
     // Gli indici si memorizzano man mano: gli slot opzionali sposterebbero gli altri.
 
@@ -95,7 +107,8 @@ void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& e
     const double amp_slim_eff = cfg.nam_full ? 1.0 : cfg.amp_slim;
     if (has_amp) {
         auto amp = std::make_unique<namzero::NamSlot>();
-        if (!amp->load(cfg.amp_file, amp_slim_eff, err)) {
+        const std::string amp_path = resolve(cfg.amp_file);
+        if (!amp->load(amp_path, amp_slim_eff, err)) {
             // Un modello assente non deve fermare il motore. Uscire con errore
             // lasciava la web UI senza socket di controllo: finestra aperta,
             // controlli muti, e nessun indizio che il problema fosse un file
@@ -117,7 +130,7 @@ void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& e
                 std::printf("amp: gear_type=%s\n", w.amp->gear_type().c_str());
             }
             std::printf("amp: %s | slim %.2f%s%s | gain modello %.2f | trim %+.1f dB\n",
-                        cfg.amp_file.c_str(), amp_slim_eff,
+                        amp_path.c_str(), amp_slim_eff,
                         cfg.nam_full ? " (A2 Full)" : "",
                         w.amp->slimmable() ? "" : " (non slimmable)", w.amp->model_gain(),
                         cfg.amp_trim_db);
@@ -132,7 +145,8 @@ void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& e
         w.i_ir = chain.size();
         auto ir = std::make_unique<namzero::IrSlot>();
         w.ir = ir.get();
-        if (!ir->load(cfg.ir_file, cfg.ir_taps, err)) {
+        const std::string ir_path = resolve(cfg.ir_file);
+        if (!ir->load(ir_path, cfg.ir_taps, err)) {
             // Stesso criterio del modello ampli: si avvisa e si va avanti senza
             // IR, invece di far morire il motore per un file mancante.
             // (Nella fabbrica originale il puntatore restava impostato prima
@@ -147,7 +161,7 @@ void build_chain(const Config& cfg, Chain& chain, ChainWiring& w, std::string& e
         } else {
             ir->set_output_db(cfg.ir_output_db);
             std::printf("IR: %s | %zu tap (%.1f ms @ 48 kHz) | out %+.1f dB\n",
-                        cfg.ir_file.c_str(), ir->taps(),
+                        ir_path.c_str(), ir->taps(),
                         static_cast<double>(ir->taps()) * 1000.0 / 48000.0,
                         cfg.ir_output_db);
             chain.add(std::move(ir));

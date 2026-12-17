@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""E2E del canale GUI del plugin, forma "client" (gui_client.h).
+
+Il server GUI (web/server.py) sta in listen sulla porta fissa 51717; il
+plugin (Standalone JUCE, editor automatico) e' CLIENT: si aggancia, annuncia
+la sua istanza e sulla stessa connessione spinge lo stato e riceve i comandi.
+
+Verifica: aggancio entro pochi secondi, /api/state?instance=... che ritorna
+lo stato della Engine dentro il plugin, /api/cmd che lo comanda, sgancio
+quando il plugin esce.
+
+Uso: python3 test/gui_client_e2e.py [percorso-standalone-app]
+"""
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+QUI = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(QUI)
+WEB = os.path.join(REPO, "web", "server.py")
+APP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+    REPO, "build/namzero_plugin_artefacts/Release/Standalone/namzero-lite.app")
+INNER = os.path.join(APP, "Contents/MacOS/namzero-lite")
+
+falliti = []
+verifiche = 0
+
+
+def check(nome, cond, dettaglio=""):
+    global verifiche
+    verifiche += 1
+    tag = "ok  " if cond else "FAIL"
+    print("  %s %s %s" % (tag, nome, dettaglio if not cond else ""))
+    if not cond:
+        falliti.append(nome)
+
+
+def http(path, method="GET", body=None, timeout=8):
+    if body is not None:
+        req = urllib.request.Request(path, data=json.dumps(body).encode(),
+                                     method="POST")
+    else:
+        req = urllib.request.Request(path)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def main():
+    if not os.path.exists(INNER):
+        print("standalone non trovato:", INNER)
+        return 2
+    tmp = tempfile.mkdtemp(prefix="nz-gui-e2e")
+    root = os.path.join(tmp, "root")
+    os.makedirs(os.path.join(root, "config", "presets"))
+    preset = {"version": 1, "slots": {"drive": {"on": True, "type": "klon"}}}
+    with open(os.path.join(root, "config", "presets", "e2e.json"), "w") as f:
+        json.dump(preset, f)
+    with open(os.path.join(root, "config", "presets.json"), "w") as f:
+        json.dump({"version": 1, "slots": ["presets/e2e.json"], "start_slot": 0}, f)
+
+    env = dict(os.environ)
+    env["NAMZERO_ROOT"] = root
+    # Porta HTTP libera scelta al volo: server.py esce se la sua e' occupata.
+    s_free = socket.socket()
+    s_free.bind(("127.0.0.1", 0))
+    port = s_free.getsockname()[1]
+    s_free.close()
+    env["NAMZERO_WEB_PORT"] = str(port)
+    env.pop("NAMZERO_INSTANCE", None)
+    base = "http://127.0.0.1:%d" % port
+
+    web = subprocess.Popen([sys.executable, WEB], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    app = None
+    try:
+        # il server HTTP deve essere su prima di tutto
+        for _ in range(50):
+            time.sleep(0.2)
+            try:
+                http(base + "/")
+                break
+            except Exception:
+                pass
+        # il manager sulla porta fissa: parte prima di servire
+        time.sleep(0.5)
+
+        # il pid dell'app sara' anche l'id istanza (Engine::self_pid)
+        app = subprocess.Popen([INNER], env=env,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        pid = None
+        for _ in range(100):  # attesa aggancio: il client riprova da solo
+            time.sleep(0.3)
+            pid = app.pid
+            try:
+                st = http(base + "/api/state?instance=%d" % pid,
+                          timeout=4)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 503:
+                    continue
+                raise
+        else:
+            pid = None
+        check("istanza agganciata al server GUI", pid is not None)
+        if pid is None:
+            return 1
+        check("stato dal plugin (device host)",
+              st["audio"]["open"] is True and st["audio"]["device"] == "host")
+        check("preset caricato dalla root dati",
+              st["slots"]["drive"]["on"] is True)
+
+        # comando: la Engine dentro il plugin lo applica
+        http(base + "/api/cmd?instance=%d" % pid,
+             method="POST", body={"cmd": "eq", "volume": 3.0})
+        st = http(base + "/api/state?instance=%d" % pid)
+        check("comando applicato dentro il plugin",
+              abs(st["eq"]["volume"] - 3.0) < 1e-6)
+
+        # chiusura del plugin: l'istanza esce dalla tabella delle connessioni
+        app.terminate()
+        app.wait(timeout=10)
+        app = None
+        time.sleep(1.0)
+        try:
+            http(base + "/api/state?instance=%d" % pid, timeout=4)
+            check("istanza ritirata alla chiusura", False, "risponde ancora")
+        except urllib.error.HTTPError as exc:
+            check("istanza ritirata alla chiusura", exc.code == 503)
+    finally:
+        if app is not None:
+            app.terminate()
+            try:
+                app.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                app.kill()
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            web.kill()
+
+    print()
+    if falliti:
+        print("FALLITI: %d/%d -> %s" % (len(falliti), verifiche, ", ".join(falliti)))
+        return 1
+    print("tutti i %d controlli passati" % verifiche)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

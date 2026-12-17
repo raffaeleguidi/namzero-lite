@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -13,7 +12,6 @@
 #include <unistd.h>
 #endif
 
-#include "engine/instances_registry.h"
 #include "engine/preset_io.h"
 #include "json.hpp"
 
@@ -358,6 +356,7 @@ void Engine::handle_command(const std::string& line) {
         } catch (...) {
             return;
         }
+        if (!j.is_object()) return;  // "null" o simili: niente da fare
         const std::string cmd = j.value("cmd", "");
         if (cmd == "state") {
             std::lock_guard<std::mutex> lk(ctrl_mtx);
@@ -511,7 +510,11 @@ void Engine::handle_command(const std::string& line) {
             std::lock_guard<std::mutex> lk(ctrl_mtx);
             std::string e;
             if (fslot == "amp") {
-                if (file.find('/') == std::string::npos) file = resolve_data("models/" + file);
+                // Il nome senza / va nel suo directory; un percorso relativo
+                // si risolve contro la root dati (la cwd non e' nostra nel
+                // plugin, e nel standalone root="." e' la cwd com'era prima).
+                if (file.find('/') == std::string::npos) file = "models/" + file;
+                if (!file.empty() && file[0] != '/') file = resolve_data(file);
                 namzero::NamSlot probe;  // valida PRIMA di salvare
                 // Con "Run A2 Full" la validazione deve usare la stessa
                 // taglia che usera' il motore, non lo slim del preset.
@@ -522,7 +525,8 @@ void Engine::handle_command(const std::string& line) {
                 }
                 cfg.amp_file = file;
             } else if (fslot == "ir") {
-                if (file.find('/') == std::string::npos) file = resolve_data("irs/" + file);
+                if (file.find('/') == std::string::npos) file = "irs/" + file;
+                if (!file.empty() && file[0] != '/') file = resolve_data(file);
                 namzero::IrSlot probe;
                 if (!probe.load(file, cfg.ir_taps, e)) {
                     std::printf("  file ir: %s\n", e.c_str());
@@ -993,59 +997,6 @@ int Engine::self_pid() {
 #endif
 }
 
-Engine::GuiEndpoint Engine::open_for_gui(const std::string& port_file,
-                                         const std::string& kind,
-                                         const std::string& label) {
-    GuiEndpoint out;
-    std::string err;
-    std::string endpoint;
-    // Prima si chiude il precedente: due open di fila non devono lasciare due
-    // listener (l'editor della UI puo' aprirsi e chiudersi piu' volte).
-    stop_ctl();
-    if (gui_open_) {
-        InstancesRegistry reg;
-        (void)reg.withdraw(self_pid(), err);
-        gui_open_ = false;
-        port_file_.clear();
-    }
-    if (!ctl.listen_loopback(port_file, err, endpoint)) {
-        out.err = err;
-        return out;
-    }
-    port_file_ = port_file;
-    out.uri = "tcp:" + endpoint;
-
-    InstancesRegistry reg;
-    InstanceInfo info;
-    info.pid = self_pid();
-    info.endpoint = out.uri;
-    info.kind = kind;
-    info.label = label;
-    info.started = static_cast<long long>(std::time(nullptr));
-    if (reg.upsert(info, err)) {
-        gui_open_ = true;
-        start_ctl_loop();
-        out.ok = true;
-    } else {
-        out.err = err;
-        // La socket vive lo stesso: chi ha un client diretto puo' usarla.
-        start_ctl_loop();
-        out.ok = true;
-    }
-    return out;
-}
-
-void Engine::close_for_gui() {
-    stop_ctl();
-    if (gui_open_) {
-        InstancesRegistry reg;
-        std::string err;
-        (void)reg.withdraw(self_pid(), err);
-        gui_open_ = false;
-    }
-    std::remove(port_file_.c_str());
-    port_file_.clear();
-}
 
 
 }  // namespace namzero

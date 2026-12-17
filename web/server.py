@@ -75,87 +75,153 @@ def _default_ctl_path():
 
 CTL = os.environ.get("NAMZERO_CTL_SOCKET") or _default_ctl_path()
 
-# ── registro istanze (PIANO_PLUGIN.md E4/I5) ────────────────────────────────
-# Ogni motore con la socket aperta (standalone e istanze plugin) si iscrive
-# qui con {pid, endpoint, kind, label}. Il discovery della GUI e' uno per
-# tutto il locale: ?instance=<pid> sceglie il bersaglio della richiesta, e il
-# default resta il percorso fisso di sempre (device e standalone storici).
-
-def _instances_path():
-    path = os.environ.get("NAMZERO_INSTANCES")
-    if path:
-        return path
-    if _IS_WIN:
-        lad = os.environ.get("LOCALAPPDATA") or "."
-        return os.path.join(lad, "namzero", "state", "instances.json")
-    home = os.environ.get("HOME") or "/tmp"
-    return os.path.join(home, ".local", "state", "namzero", "instances.json")
-
-
-def _pid_alive(pid):
-    import errno as _errno
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError as exc:
-        # EPERM = esiste ma e' di un altro utente: e' vivo lo stesso.
-        return exc.errno == _errno.EPERM
-
-
-def _registry_instances():
-    """Elenco delle istanze vive, con spazzatura delle righe morte nel file."""
-    path = _instances_path()
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return []
-    rows = data.get("instances")
-    if not isinstance(rows, list):
-        return []
-    alive = []
-    dirty = False
-    for row in rows:
-        if not isinstance(row, dict):
-            dirty = True
-            continue
-        pid = row.get("pid", 0)
-        if not isinstance(pid, int) or not _pid_alive(pid):
-            dirty = True
-            continue
-        alive.append(row)
-    if dirty:
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump({"instances": alive}, f, indent=2)
-                f.write("\n")
-        except OSError:
-            pass  # la spazzatura e' best-effort: l'elenco resta quello visto
-    return alive
-
-
-# pid dell'istanza bersaglio: None = percorso fisso storico.
+# Istanza plugin bersaglio (pid): None = percorso fisso storico (device). La
+# sceglie ?instance=<pid> su ogni richiesta HTTP (Handler._pick_instance).
 _INSTANCE_PID = None
 
+# ── server GUI: la porta fissa dove le istanze plugin si agganciano ─────────
+# Convenzione senza variabili d'ambiente (src/engine/gui_client.h): chi ha una
+# GUI da servire (questo server o l'app desktop) sta in listen su
+# 127.0.0.1:51717 e la tiene aperta; il plugin e' SEMPRE client — funziona
+# anche dentro un host sandboxato (GarageBand), dove il listener non e'
+# possibile (connessioni rifiutate dall'esterno, provato il 2026-12-17).
+# Sulla stessa connessione passano lo stato (client -> server) e i comandi
+# (server -> client): il "registro" e' la tabella delle connessioni vive.
+# Nessun file, nessun pid da spazzare: quando la connessione cade l'istanza
+# non c'e' piu'.
 
-def _instance_endpoint(pid):
-    """(family, address) per l'istanza indicata, dal registro. OSError se
-    l'istanza non c'e' piu' (host chiuso, editor chiuso): la UI lo dice."""
-    for row in _registry_instances():
-        if row.get("pid") == pid:
-            endpoint = str(row.get("endpoint", ""))
-            if endpoint.startswith("tcp:"):
-                host, _, port = endpoint[4:].partition(":")
-                return socket.AF_INET, (host or "127.0.0.1", int(port))
-            if endpoint.startswith("unix:"):
-                if not hasattr(socket, "AF_UNIX"):
-                    raise OSError("istanza su socket Unix ma questo Python "
-                                  "non ha AF_UNIX")
-                return socket.AF_UNIX, endpoint[5:]
-            raise OSError("istanza %d: endpoint %r non riconosciuto"
-                          % (pid, endpoint))
-    raise OSError("istanza %d non nel registro (host chiuso o editor "
-                  "non aperto?)" % pid)
+GUI_PORT = 51717  # kGuiPort in src/engine/gui_client.h: parte del contratto
+
+
+class _PluginCtx:
+    """Una istanza plugin collegata: connessione, ultimo stato, versione."""
+
+    def __init__(self, conn, f, w):
+        self.conn = conn
+        self.f = f  # lettura: hello e spinte di stato
+        self.w = w  # scrittura: i comandi della web UI
+        self.pid = 0
+        self.kind = "plugin"
+        self.label = ""
+        self.last_state = None
+        self.ver = 0
+        self.cond = threading.Condition()
+        # Un comando alla volta per istanza: il send + attesa stato non vanno
+        # intrecciati fra due richieste HTTP, altrimenti la seconda legge lo
+        # stato del primo.
+        self.op_lock = threading.Lock()
+
+
+_PLUGINS = {}
+_PLUGINS_LOCK = threading.Lock()
+
+
+def _plugin_ctx(pid):
+    with _PLUGINS_LOCK:
+        return _PLUGINS.get(pid)
+
+
+def _manager_reader(conn):
+    """Legge una connessione plugin: hello, poi spinte di stato. Alla caduta
+    l'istanza esce dalla tabella (il client si riconnette da solo)."""
+    conn.settimeout(None)
+    f = conn.makefile("rb")
+    w = conn.makefile("wb")
+    ctx = _PluginCtx(conn, f, w)
+    try:
+        for raw in f:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            op = obj.get("op")
+            if op == "hello":
+                pid = obj.get("pid")
+                if not isinstance(pid, int) or pid <= 0:
+                    continue
+                ctx.pid = pid
+                ctx.kind = str(obj.get("kind", "plugin"))
+                ctx.label = str(obj.get("label", ""))
+                with _PLUGINS_LOCK:
+                    old = _PLUGINS.get(pid)
+                    _PLUGINS[pid] = ctx
+                # Riconnessione della stessa istanza: la connessione vecchia
+                # (mezza morta) si chiude, cosi' il suo reader la ritira.
+                if old is not None and old is not ctx:
+                    try:
+                        old.conn.close()
+                    except OSError:
+                        pass
+                continue
+            if op == "state" and ctx.pid:
+                st = obj.get("state")
+                if isinstance(st, dict):
+                    with ctx.cond:
+                        ctx.last_state = st
+                        ctx.ver += 1
+                        ctx.cond.notify_all()
+                continue
+            # op sconosciute: ignorate (compatibilita' in avanti)
+    except OSError:
+        pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+        with _PLUGINS_LOCK:
+            if ctx.pid and _PLUGINS.get(ctx.pid) is ctx:
+                del _PLUGINS[ctx.pid]
+
+
+def _manager_accept(sock):
+    while True:
+        try:
+            conn, _addr = sock.accept()
+        except OSError:
+            return  # listener chiuso (shutdown del processo)
+        threading.Thread(target=_manager_reader, args=(conn,),
+                         daemon=True).start()
+
+
+def _start_gui_manager():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", GUI_PORT))
+    except OSError as exc:
+        # Gia' presa: o un nostro server GUI in corsa (a cui le istanze si
+        # agganciano) o un'app estranea. Questo processo resta senza registro,
+        # ma lo dice invece di sedersi sopra un altro server.
+        print("server GUI: porta %d non disponibile (%s): questo processo "
+              "non ospita il registro plugin" % (GUI_PORT, exc), flush=True)
+        return
+    sock.listen(16)
+    print("server GUI: in ascolto su 127.0.0.1:%d (istanze plugin)"
+          % GUI_PORT, flush=True)
+    threading.Thread(target=_manager_accept, args=(sock,), daemon=True).start()
+
+
+def _plugin_once(pid, payload):
+    ctx = _plugin_ctx(pid)
+    if ctx is None:
+        raise OSError("istanza %d non collegata al server GUI (apri la "
+                      "finestra del plugin)" % pid)
+    with ctx.op_lock:
+        # payload None = "manda lo stato": per il client e' un comando vero,
+        # non la riga "null" (che il dispatcher scarterebbe).
+        cmd = payload if payload is not None else {"cmd": "state"}
+        ctx.w.write((json.dumps(cmd) + "\n").encode())
+        ctx.w.flush()
+        with ctx.cond:
+            v0 = ctx.ver
+            ctx.cond.wait(2.5)
+        if ctx.last_state is None:
+            raise OSError("istanza %d collegata ma senza stato" % pid)
+        return ctx.last_state
 
 
 def _ctl_endpoint():
@@ -169,18 +235,7 @@ def _ctl_endpoint():
     forza lo stesso percorso TCP anche qui: serve ai test, che cosi' collaudano
     il ramo Windows senza Windows.
 
-    Con un'istanza selezionata (?instance=<pid> o NAMZERO_INSTANCE) il
-    bersaglio viene dal registro istanze: la socket e' quella della Engine
-    dentro il plugin, aperta con l'editor (D2 di PIANO_PLUGIN.md).
     """
-    global _INSTANCE_PID
-    if _INSTANCE_PID is None:
-        env_instance = os.environ.get("NAMZERO_INSTANCE")
-        if env_instance and env_instance.isdigit():
-            _INSTANCE_PID = int(env_instance)
-    if _INSTANCE_PID is not None:
-        return _instance_endpoint(_INSTANCE_PID)
-
     port_file = os.environ.get("NAMZERO_CTL_PORT_FILE")
     if _IS_WIN or port_file:
         path = port_file or CTL
@@ -255,6 +310,8 @@ _RETRYABLE = {"state", "slot", "reload", "param", "set", "file", "save",
 
 
 def _ctl_once(payload):
+    if _INSTANCE_PID is not None:
+        return _plugin_once(_INSTANCE_PID, payload)
     s = _ctl_open()
     try:
         f = s.makefile("rwb")
@@ -297,6 +354,12 @@ def _ctl_once(payload):
 
 
 def ctl(payload):
+    # Istanza plugin non collegata = risposta definitiva, non un momento di
+    # transizione: si esce subito invece di consumare la finestra di retry
+    # (che e' pensata per il re-exec del motore fisso).
+    if _INSTANCE_PID is not None and _plugin_ctx(_INSTANCE_PID) is None:
+        raise OSError("istanza %d non collegata al server GUI (apri la "
+                      "finestra del plugin)" % _INSTANCE_PID)
     # Il cambio preset rilancia il motore (~300-500 ms): la socket sparisce e
     # ricompare, e la connessione puo' cadere anche dopo il connect se l'exec
     # avviene nel mezzo. Si ripete per ~4 s invece di rispondere 503: la UI
@@ -1836,6 +1899,55 @@ a{color:#4fd1c5}
     # Il keepalive verso il motore ("ping") e' separato dall'heartbeat SSE:
     # il motore chiude i client che non mandano comandi da ~10 s, quindi il
     # ping parte ogni 4 s; il commento ": heartbeat" va al browser ogni 15 s.
+    def _sse_plugin(self, pid):
+        """Stream SSE di un'istanza plugin: si abbona agli spunti di stato
+        della sua connessione (il formato e' lo stesso del ramo motore)."""
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self._no_store_sent = True
+            self.send_header("Cache-Control", "no-cache, no-transform")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.wfile.write(b"retry: 1500\n\n")
+            self.wfile.flush()
+        except OSError:
+            return
+        last_ver = -1
+        last_beat = time.time()
+        try:
+            while True:
+                ctx = _plugin_ctx(pid)
+                if ctx is None:
+                    # Istanza non collegata: si resta in attesa (l'editor puo'
+                    # aprirsi dopo) senza far morire lo stream.
+                    now = time.time()
+                    if now - last_beat >= 15.0:
+                        self.wfile.write(b": heartbeat\n\n")
+                        self.wfile.flush()
+                        last_beat = now
+                    time.sleep(0.3)
+                    continue
+                with ctx.cond:
+                    if ctx.ver == last_ver:
+                        ctx.cond.wait(0.5)
+                    ver = ctx.ver
+                    st = ctx.last_state
+                if ver != last_ver and st is not None:
+                    last_ver = ver
+                    self.wfile.write(b"data: " + json.dumps(st).encode()
+                                     + b"\n\n")
+                    self.wfile.flush()
+                now = time.time()
+                if now - last_beat >= 15.0:
+                    self.wfile.write(b": heartbeat\n\n")
+                    self.wfile.flush()
+                    last_beat = now
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
     def _sse(self):
         self.close_connection = True
         try:
@@ -1936,7 +2048,10 @@ a{color:#4fd1c5}
     def do_GET(self):
         self._pick_instance()
         if self.path.split("?", 1)[0] == "/api/events":
-            self._sse()
+            if _INSTANCE_PID is not None:
+                self._sse_plugin(_INSTANCE_PID)
+            else:
+                self._sse()
             return
         path = self.path.split("?", 1)[0]
         if path == "/api/audio/devices":
@@ -2586,4 +2701,5 @@ if __name__ == "__main__":
     # permette di forzare l'uno o l'altro.
     bind = os.environ.get("NAMZERO_WEB_BIND") or ("127.0.0.1" if _IS_WIN else "0.0.0.0")
     print("namzero-web su http://%s:%d" % (bind, PORT), flush=True)
+    _start_gui_manager()
     Server((bind, PORT), Handler).serve_forever()

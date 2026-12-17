@@ -5,12 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 
-#if !defined(_WIN32)
-#include <sys/stat.h>
-#endif
 
 #include "engine/data_root.h"
-#include "engine/instances_registry.h"
 #include "engine/chain_build.h"
 #include "engine/preset_io.h"
 #include "control/presets_config.h"
@@ -71,8 +67,7 @@ NamzeroProcessor::NamzeroProcessor()
     // presets.json della root dati). Modello o IR mancanti non bloccano:
     // build_chain avvisa e lascia lo slot in bypass (comportamento 0.2.x).
     const std::string presets_path =
-        engine_.resolve_data("config/presets.json");
-    namzero::PresetsConfig pc;
+        engine_.resolve_data("config/presets.json");    namzero::PresetsConfig pc;
     int slot = 0;
     if (namzero::load_presets_config(presets_path, pc, err)) {
         if (pc.start_slot >= 0 && pc.start_slot < static_cast<int>(pc.slots.size())) {
@@ -96,7 +91,8 @@ NamzeroProcessor::NamzeroProcessor()
         std::fprintf(stderr, "namzero: presets: %s\n", err.c_str());
     }
 
-    namzero::build_chain(engine_.cfg, engine_.chain, engine_.w, err);
+    namzero::build_chain(engine_.cfg, engine_.chain, engine_.w, err,
+                         engine_.data_root());
     engine_.base_master_ =
         static_cast<float>(std::pow(10.0, engine_.cfg.gain_db / 20.0));
     engine_.update_master();
@@ -181,9 +177,11 @@ juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
             const std::string uri = p.gui_endpoint_uri();
             auto* label = new juce::Label(
                 "hint", "namzero-lite: editor aperto.\nCanale GUI: " +
-                            juce::String(uri.empty() ? "non aperto" : uri.c_str()) +
-                            "\nLa web UI (app desktop o browser) si collega "
-                            "tramite il registro istanze.");
+                            juce::String(uri.empty() ? "in attesa del server GUI"
+                                                     : uri.c_str()) +
+                            "\nAvvia il server GUI (app desktop o web/server.py):"
+                            "\nil plugin si aggancia da solo e la web UI comanda"
+                            " questa istanza con ?instance=PID.");
             addAndMakeVisible(label);
             setSize(420, 120);
         }
@@ -200,33 +198,20 @@ juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
 
 bool NamzeroProcessor::open_gui_channel() {
     if (gui_online_) return true;
-    const int pid = namzero::Engine::self_pid();
-#if !defined(_WIN32)
-    ::mkdir((engine_.data_root() + "/state").c_str(), 0755);  // EEXIST va bene
-#endif
-    // Il file-porta e' per-istanza: il registro ha l'endpoint, il file resta
-    // come riscontro per chi guarda senza la GUI.
-    const std::string port_file =
-        engine_.data_root() + "/state/namzero-plugin-" + std::to_string(pid) + ".port";
-    const auto ep = engine_.open_for_gui(port_file, "plugin",
-                                         "istanza " + std::to_string(pid));
-    if (!ep.ok) {
-        std::fprintf(stderr, "namzero: canale GUI non aperto: %s\n", ep.err.c_str());
-        return false;
-    }
-    gui_uri_ = ep.uri;
-    gui_port_file_ = port_file;
+    // Il plugin e' client del server GUI (porta fissa, gui_client.h): la
+    // connessione si riconnette da sola se il server riparte.
+    engine_.start_gui_client();
+    gui_uri_ = "client -> 127.0.0.1:" + std::to_string(namzero::kGuiPort) +
+               " (istanza PID " + std::to_string(namzero::Engine::self_pid()) + ")";
     gui_online_.store(true);
     return true;
 }
 
 void NamzeroProcessor::close_gui_channel() {
     if (!gui_online_) return;
-    engine_.close_for_gui();
+    engine_.stop_gui_client();
     gui_online_.store(false);
     gui_uri_.clear();
-    std::remove(gui_port_file_.c_str());
-    gui_port_file_.clear();
 }
 
 void NamzeroProcessor::getStateInformation(juce::MemoryBlock& dest) {

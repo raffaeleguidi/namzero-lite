@@ -64,7 +64,6 @@ private:
 
     std::atomic<bool> gui_online_{false};
     std::string gui_uri_;
-    std::string gui_port_file_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NamzeroProcessor)
 };
