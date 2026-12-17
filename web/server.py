@@ -75,6 +75,88 @@ def _default_ctl_path():
 
 CTL = os.environ.get("NAMZERO_CTL_SOCKET") or _default_ctl_path()
 
+# ── registro istanze (PIANO_PLUGIN.md E4/I5) ────────────────────────────────
+# Ogni motore con la socket aperta (standalone e istanze plugin) si iscrive
+# qui con {pid, endpoint, kind, label}. Il discovery della GUI e' uno per
+# tutto il locale: ?instance=<pid> sceglie il bersaglio della richiesta, e il
+# default resta il percorso fisso di sempre (device e standalone storici).
+
+def _instances_path():
+    path = os.environ.get("NAMZERO_INSTANCES")
+    if path:
+        return path
+    if _IS_WIN:
+        lad = os.environ.get("LOCALAPPDATA") or "."
+        return os.path.join(lad, "namzero", "state", "instances.json")
+    home = os.environ.get("HOME") or "/tmp"
+    return os.path.join(home, ".local", "state", "namzero", "instances.json")
+
+
+def _pid_alive(pid):
+    import errno as _errno
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError as exc:
+        # EPERM = esiste ma e' di un altro utente: e' vivo lo stesso.
+        return exc.errno == _errno.EPERM
+
+
+def _registry_instances():
+    """Elenco delle istanze vive, con spazzatura delle righe morte nel file."""
+    path = _instances_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = data.get("instances")
+    if not isinstance(rows, list):
+        return []
+    alive = []
+    dirty = False
+    for row in rows:
+        if not isinstance(row, dict):
+            dirty = True
+            continue
+        pid = row.get("pid", 0)
+        if not isinstance(pid, int) or not _pid_alive(pid):
+            dirty = True
+            continue
+        alive.append(row)
+    if dirty:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"instances": alive}, f, indent=2)
+                f.write("\n")
+        except OSError:
+            pass  # la spazzatura e' best-effort: l'elenco resta quello visto
+    return alive
+
+
+# pid dell'istanza bersaglio: None = percorso fisso storico.
+_INSTANCE_PID = None
+
+
+def _instance_endpoint(pid):
+    """(family, address) per l'istanza indicata, dal registro. OSError se
+    l'istanza non c'e' piu' (host chiuso, editor chiuso): la UI lo dice."""
+    for row in _registry_instances():
+        if row.get("pid") == pid:
+            endpoint = str(row.get("endpoint", ""))
+            if endpoint.startswith("tcp:"):
+                host, _, port = endpoint[4:].partition(":")
+                return socket.AF_INET, (host or "127.0.0.1", int(port))
+            if endpoint.startswith("unix:"):
+                if not hasattr(socket, "AF_UNIX"):
+                    raise OSError("istanza su socket Unix ma questo Python "
+                                  "non ha AF_UNIX")
+                return socket.AF_UNIX, endpoint[5:]
+            raise OSError("istanza %d: endpoint %r non riconosciuto"
+                          % (pid, endpoint))
+    raise OSError("istanza %d non nel registro (host chiuso o editor "
+                  "non aperto?)" % pid)
+
 
 def _ctl_endpoint():
     """(family, address) del canale di controllo.
@@ -86,7 +168,19 @@ def _ctl_endpoint():
     Su POSIX resta AF_UNIX. NAMZERO_CTL_PORT_FILE, impostata esplicitamente,
     forza lo stesso percorso TCP anche qui: serve ai test, che cosi' collaudano
     il ramo Windows senza Windows.
+
+    Con un'istanza selezionata (?instance=<pid> o NAMZERO_INSTANCE) il
+    bersaglio viene dal registro istanze: la socket e' quella della Engine
+    dentro il plugin, aperta con l'editor (D2 di PIANO_PLUGIN.md).
     """
+    global _INSTANCE_PID
+    if _INSTANCE_PID is None:
+        env_instance = os.environ.get("NAMZERO_INSTANCE")
+        if env_instance and env_instance.isdigit():
+            _INSTANCE_PID = int(env_instance)
+    if _INSTANCE_PID is not None:
+        return _instance_endpoint(_INSTANCE_PID)
+
     port_file = os.environ.get("NAMZERO_CTL_PORT_FILE")
     if _IS_WIN or port_file:
         path = port_file or CTL
@@ -1632,6 +1726,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=WEB, **kwargs)
 
+    def _pick_instance(self):
+        """?instance=<pid> sceglie il bersaglio di questa richiesta (istanza
+        plugin via registro). Con la HTTPServer sequenziale il globale e'
+        sicuro; alla prima richiesta senza il parametro si torna al default."""
+        global _INSTANCE_PID
+        env_instance = os.environ.get("NAMZERO_INSTANCE")
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if "instance" in q:
+            raw = q["instance"][0]
+            _INSTANCE_PID = int(raw) if raw.isdigit() else None
+        elif env_instance and env_instance.isdigit():
+            _INSTANCE_PID = int(env_instance)
+        else:
+            _INSTANCE_PID = None
+
     def log_message(self, *args):
         pass
 
@@ -1825,6 +1934,7 @@ a{color:#4fd1c5}
                     pass
 
     def do_GET(self):
+        self._pick_instance()
         if self.path.split("?", 1)[0] == "/api/events":
             self._sse()
             return
@@ -2073,6 +2183,7 @@ a{color:#4fd1c5}
         return super().do_GET()
 
     def do_POST(self):
+        self._pick_instance()
         n = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(n) if n else b""
         try:

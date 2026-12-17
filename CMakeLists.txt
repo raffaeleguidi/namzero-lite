@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(namzero-lite CXX)
+project(namzero-lite CXX C)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -77,6 +77,14 @@ add_library(namzero_engine STATIC
   src/engine/engine.cpp
   src/engine/data_root.cpp
   src/engine/instances_registry.cpp
+  src/control/presets_config.cpp
+  # Catena DSP: la Engine costruisce e processa, quindi gli slot compilati
+  # stanno qui (il plugin li riceve con la libreria; nam_slot.cpp resta nel
+  # target che lo usa perche' dipende da NAM_DIR).
+  src/dsp/chain.cpp
+  src/dsp/ir_slot.cpp
+  src/dsp/partitioned_convolver.cpp
+  src/dsp/wav.cpp
   # Il dispatcher usa la socket di controllo e la config MIDI: vivono qui,
   # cosi' il plugin linka la libreria e basta.
   src/control/control_socket.cpp
@@ -90,16 +98,70 @@ add_executable(namzero-lite
   ${NAMZERO_AUDIO_SOURCES}
   ${NAMZERO_MIDI_SOURCES}
   src/audio/rt.cpp
-  src/dsp/chain.cpp
-  src/dsp/ir_slot.cpp
-  src/dsp/partitioned_convolver.cpp
-  src/dsp/wav.cpp
   src/dsp/nam_slot.cpp
   src/control/midi_socket.cpp
-  src/control/presets_config.cpp)
+)
 
 target_include_directories(namzero-lite PRIVATE src third_party ${NAMZERO_AUDIO_INCLUDES})
 target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Threads namzero_engine)
+
+# ── Plugin VST3/AU (PIANO_PLUGIN.md, passo 2) ───────────────────────────────
+# Presente solo se third_party/JUCE c'e' (clonato una volta, branch 8.x): il
+# build del resto del progetto non deve richiederlo. GarageBand parla solo AU;
+# il VST3 esce dallo stesso target per Reaper e il debug.
+if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
+  add_subdirectory(third_party/JUCE)
+
+  # JUCE vuole una versione per il bundle; e' quella del progetto.
+  file(READ "${CMAKE_SOURCE_DIR}/VERSION" NAMZERO_VERSION)
+  string(STRIP "${NAMZERO_VERSION}" NAMZERO_VERSION)
+
+  juce_add_plugin(namzero_plugin
+    VERSION "${NAMZERO_VERSION}"
+    COMPANY_NAME "namzero"
+    PLUGIN_MANUFACTURER_CODE Nmzr
+    PLUGIN_CODE Nzr0
+    FORMATS AU VST3 Standalone
+    PRODUCT_NAME "namzero-lite"
+    DESCRIPTION "namzero-lite: catena NAM per chitarra"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    COPY_PLUGIN_AFTER_BUILD TRUE   # in ~/Library/Audio/Plug-Ins/Components: auval
+    VST3_CATEGORIES Fx Instrument
+    AU_MAIN kAudioUnitType_Effect)
+
+  target_sources(namzero_plugin PRIVATE
+    src/plugin/PluginProcessor.cpp
+    src/plugin/PluginProcessor.h
+    # Come per lo standalone: nam_slot compila sempre (senza NAM_DIR resta
+    # uno stub che porta lo slot amp in bypass).
+    src/dsp/nam_slot.cpp)
+  set_source_files_properties(src/dsp/nam_slot.cpp PROPERTIES CXX_STANDARD 20)
+
+  target_include_directories(namzero_plugin PRIVATE src third_party)
+  target_compile_definitions(namzero_plugin PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_compile_features(namzero_plugin PRIVATE cxx_std_17)
+  # NAM nello slot amp: come per lo standalone (nam_core con A2 fast).
+  if(NAM_DIR)
+    target_link_libraries(namzero_plugin PRIVATE nam_core)
+    target_compile_definitions(namzero_plugin PRIVATE NAMZERO_HAVE_NAM=1)
+    target_include_directories(namzero_plugin PRIVATE "${NAM_DIR}")
+    if(APPLE)
+      target_link_libraries(namzero_plugin PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+    endif()
+  endif()
+
+  target_link_libraries(namzero_plugin PRIVATE
+    namzero_engine
+    juce::juce_audio_utils
+    juce::juce_audio_processors)
+  message(STATUS "plugin abilitato (JUCE in third_party/JUCE)")
+endif()
 if(WIN32 AND NAMZERO_HAVE_IAUDIOCLIENT3)
   target_compile_definitions(namzero-lite PRIVATE NAMZERO_HAVE_IAUDIOCLIENT3=1)
 endif()

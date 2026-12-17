@@ -107,6 +107,7 @@ public:
     // Radice dei dati (modelli, IR, preset). "." = cwd, il comportamento del
     // device; il plugin passera' la sua root per-utente (E3).
     void set_data_root(const std::string& root) { data_root_ = root; }
+    const std::string& data_root() const { return data_root_; }
     std::string resolve_data(const std::string& rel) const {
         return (data_root_.empty() || data_root_ == ".") ? rel
                                                          : data_root_ + "/" + rel;

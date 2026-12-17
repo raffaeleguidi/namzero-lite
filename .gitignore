@@ -2,6 +2,10 @@ build/
 build-*/
 cmake-build-*/
 
+# JUCE (il target plugin lo trova qui; si clona una volta sola):
+#   git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git third_party/JUCE
+third_party/JUCE/
+
 # modelli e IR: pesanti, non vanno in repo
 models/*.nam
 irs/*.wav

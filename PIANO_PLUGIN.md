@@ -5,6 +5,13 @@
 > architettura discusse a voce sono qui fissate. Le fasi sono ordinate, con gate
 > verificabili; le stime restano giudizi, non misure.**
 >
+> **Avanzamento (17-12-2026):** E1–E4 eseguite e commitate; I1 parzialmente
+> raggiunto — target `namzero_plugin` (AU+VST3+Standalone) con la Engine
+> dentro, `auval` PASS, socket pigra verificata (nessun listener durante
+> auval), registro istanze e discovery in `server.py` (`?instance=<pid>`)
+> validati end-to-end con il binario del plugin. Resta: GarageBand vero
+> (passo manuale), I4 (bottone/URL), I6 (collaudo host).
+>
 > Ipotesi ridotta a due passi, concordati:
 > 1. **Estrazione Engine** da `main.cpp`, senza cambiare comportamento.
 > 2. **Interfaccia**: wrapper plugin + registro istanze + app desktop estesa.
