@@ -204,19 +204,33 @@ juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
                 "hint", "namzero-lite: editor aperto.\nCanale GUI: " +
                             juce::String(uri.empty() ? "in attesa del server GUI"
                                                      : uri.c_str()) +
-                            "\nAvvia il server GUI (app desktop o web/server.py):"
-                            "\nil plugin si aggancia da solo e la web UI comanda"
-                            " questa istanza con ?instance=PID.");
+                            "\nL'app desktop o il browser comanda questa "
+                            "istanza (I4: il bottone apre l'editor direttamente).");
             addAndMakeVisible(label);
-            setSize(420, 120);
+            // Il bottone: apre/riporta in primo piano l'app desktop sull'
+            // istanza giusta via URL scheme (namzero://instance/<iid>). Il
+            // browser non e' richiesto: se l'app non e' installata, il
+            // sistema la offre come fallback (o dice che non c'e').
+            open_.setButtonText("Apri l'editor (web UI)");
+            open_.onClick = [&p]() {
+                const juce::URL url("namzero://instance/" +
+                                    juce::String(p.engine().gui_iid().c_str()));
+                url.launchInDefaultBrowser();
+            };
+            addAndMakeVisible(open_);
+            setSize(420, 150);
         }
         void paint(juce::Graphics& g) override {
             g.fillAll(juce::Colour(0xff202024));
         }
         void resized() override {
             if (auto* l = dynamic_cast<juce::Label*>(getChildComponent(0)))
-                l->setBounds(getLocalBounds().reduced(12));
+                l->setBounds(getLocalBounds().withTrimmedBottom(44).reduced(12));
+            open_.setBounds(getLocalBounds().removeFromBottom(40).reduced(12, 6));
         }
+
+    private:
+        juce::TextButton open_;
     };
     return new Editor(*this);
 }

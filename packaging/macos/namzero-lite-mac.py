@@ -57,6 +57,32 @@ from AppKit import (  # noqa: E402
 from Foundation import NSObject, NSURL, NSURLRequest  # noqa: E402
 from WebKit import WKWebView, WKWebViewConfiguration  # noqa: E402
 
+# ── namzero:// (I4 di PIANO_PLUGIN.md) ─────────────────────────────────────
+# Il bottone del plugin apre "namzero://instance/<iid>": LaunchServices avvia
+# (o riporta in primo piano) l'app e consegna l'URL ad application:openURLs:.
+# L'app potrebbe non essere ancora pronta a parlarne: il venv si crea al
+# primo avvio (possibile rete) e il web server sale dopo. L'URL si accoda e
+# lo si risolve con tentativi: la finestra naviga a ?instance=<iid> appena
+# l'app e' up. La porta della web app non e' una costante (se la preferita e'
+# presa, il launcher ne scansce una): la vera la sa il launcher quando e' su.
+_PENDING_URLS = []
+
+
+def _open_instance_url(url: str, port: int | None = None) -> str:
+    """namzero://instance/<iid> -> URL HTTP del bersaglio; vuoto se non e' il
+    nostro formato. Iid e' la stessa identita' del canale GUI (pid-N). La
+    porta e' quella reale della web app (launcher.port): None = fallback
+    NAMZERO_WEB_PORT/8080, per i test senza launcher."""
+    prefix = "namzero://instance/"
+    if not url.startswith(prefix):
+        return ""
+    iid = url[len(prefix):].strip()
+    if not iid:
+        return ""
+    if port is None:
+        port = int(os.environ.get("NAMZERO_WEB_PORT") or "8080")
+    return "http://127.0.0.1:%d/?instance=%s" % (port, iid)
+
 # Delegate della WKWebView (dialoghi, pannello file, download): modulo a parte
 # perche' si prova da solo. Senza, alert/confirm/prompt tornano "annulla" e i
 # pulsanti che li usano sembrano rotti - in silenzio, che e' il peggio.
@@ -73,6 +99,22 @@ class AppDelegate(NSObject):
     """Chiusura finestra e Cmd+Q devono passare dalla pulizia dei figli."""
 
     launcher = None
+
+    def application_openURLs_(self, _app, urls) -> bool:
+        # L'app arrivata qui via namzero:// (avviata o riportata davanti da
+        # LaunchServices). Le URL si accodano: il ciclo di apertura (venv,
+        # motore, web server) puo' non essere ancora finito.
+        handled = False
+        for u in urls or []:
+            abs_url = u.absoluteString() if hasattr(u, "absoluteString") else str(u)
+            if abs_url.startswith("namzero://"):
+                _PENDING_URLS.append(abs_url)
+                handled = True
+                # Se la finestra web esiste gia', proviamo subito: in
+                # generale e' il caso "app gia' aperta, bottone del plugin".
+                if self.launcher is not None:
+                    self.launcher._service_pending_urls()
+        return handled
 
     def windowWillClose_(self, _notification):
         self.launcher._begin_shutdown()
@@ -97,6 +139,7 @@ class MacLauncher(gui.Launcher):
         self._signal_read = -1
         self._signal_write = -1
         self._signal_seen = False
+        self._url_probe_timer = None
 
     # ── finestra ──────────────────────────────────────────────────────────
 
@@ -163,6 +206,47 @@ class MacLauncher(gui.Launcher):
     def _load_url(self, url: str) -> None:
         self.view.loadRequest_(
             NSURLRequest.requestWithURL_(NSURL.URLWithString_(url)))
+
+    def _service_pending_urls(self) -> None:
+        """Risolve le URL namzero:// accodate: naviga alla prima utile appena
+        la web app risponde (navigare prima mostrerebbe l'errore del server
+        giu', e resterebbe sullo schermo fino al prossimo caricamento)."""
+        if not _PENDING_URLS or self.view is None:
+            return
+        if not _open_instance_url(_PENDING_URLS[0]):
+            _PENDING_URLS.pop(0)
+            return
+        if self._url_probe_timer is None:
+            self._url_probe_timer = NSTimer.scheduledTimerWithTimeInterval_(
+                0.5, self, "@selector(urlProbe:)", None, True)  # ripete
+
+    def urlProbe_(self, _timer) -> None:
+        import urllib.request
+        if not _PENDING_URLS:
+            if self._url_probe_timer is not None:
+                self._url_probe_timer.invalidate()
+                self._url_probe_timer = None
+            return
+        port = int(getattr(self.launcher, "port", 0) or 0)
+        if port <= 0:
+            return  # il server non e' ancora su: si riprova al prossimo tick
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/" % port,
+                                   timeout=1.0).read(16)
+            ready = True
+        except Exception:
+            ready = False
+        if not ready:
+            return  # si riprova al prossimo tick (il venv/server possono
+                    # volerci: primo avvio, creazione ambiente)
+        self._url_probe_timer.invalidate()
+        self._url_probe_timer = None
+        url = _open_instance_url(_PENDING_URLS.pop(0), port)
+        if url:
+            self._load_url(url)
+            NSApp.activateIgnoringOtherApps_(True)
+        if _PENDING_URLS:
+            self._service_pending_urls()
 
     # ── ciclo grafico ─────────────────────────────────────────────────────
 
@@ -308,6 +392,18 @@ class MacLauncher(gui.Launcher):
         self._build_window()          # come fa run() di GTK, prima di prepare()
         self._build_application_menu()
         app.activateIgnoringOtherApps_(True)
+        # URL namzero:// consegna alla partenza (lancio dal bottone del
+        # plugin, app chiusa): LaunchServices li passa come documenti. Si
+        # accodano e il probe li naviga quando la web app e' su.
+        args = getattr(self, "_open_args", None)
+        if not args:
+            import sys as _sys
+            args = _sys.argv[1:]
+        for a in args:
+            if a.startswith("namzero://"):
+                _PENDING_URLS.append(a)
+        if _PENDING_URLS:
+            self._service_pending_urls()
 
         if not self.prepare():
             self._main_loop()

@@ -1857,11 +1857,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
         if "instance" in q:
             raw = q["instance"][0]
-            # "last" = l'ultima agganciata; iid "pid-N" = istanza precisa; un
+            # "last" = l'ultima agganciata; "device" = il percorso fisso
+            # (standalone/device storici: il modo di tornare indietro dal
+            # vivo di un'istanza plugin); iid "pid-N" = istanza precisa; un
             # pid intero va bene legacy (univoco solo se il pid ha una sola
             # istanza, altrimenti l'errore consiglia l'iid).
-            _INSTANCE_PID = raw if not raw.isdigit() or raw == "last" \
-                else int(raw)
+            if raw == "device" or not raw:
+                _INSTANCE_PID = None
+            else:
+                _INSTANCE_PID = raw if not raw.isdigit() or raw == "last" \
+                    else int(raw)
             return
         if _INSTANCE_PID is None:
             env_instance = os.environ.get("NAMZERO_INSTANCE")

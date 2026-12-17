@@ -162,6 +162,14 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>namzero-lite legge la chitarra dall'interfaccia audio per elaborarla in tempo reale.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>net.namzero.lite</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>namzero</string></array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST
