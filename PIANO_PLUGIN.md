@@ -19,8 +19,17 @@
 > registro-file dell'E4 e' stato rimosso — il "registro" e' la tabella
 > delle connessioni vive del manager. Test: ctest 31/31, e2e 18/18,
 > auval PASS.
-> Resta: I6 (Reaper/Logic, build universal, Windows rimandato), il
-> riavvio manuale di GarageBand per caricare il binario col bottone.
+> **Deciso il 18-12 (root dati separate nel sandbox):** dentro GarageBand
+> la HOME e' rediretta al container, quindi il plugin edita
+> ~/Library/Containers/com.apple.garageband10/Data/.local/share/namzero
+> mentre standalone/app desktop editano ~/.local/share/namzero. Le due
+> radici restano VOLUTAMENTE separate (il probe ha provato che la sandbox
+> consente anche letture della root reale, ma si tiene la separazione per
+> non far sanguinare le modifiche da un contesto all'altro): allineamento
+> manuale con rsync se serve. Fuori dal sandbox (device, DAW non
+> sandboxati) i file sono gli stessi per costruzione (D7).
+> Resta: I6 (Reaper/Logic, build universal, Windows rimandato), meter/
+> tuner nel processBlock del plugin.
 >
 > Ipotesi ridotta a due passi, concordati:
 > 1. **Estrazione Engine** da `main.cpp`, senza cambiare comportamento.
