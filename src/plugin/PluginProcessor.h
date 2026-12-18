@@ -27,8 +27,11 @@ public:
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
-    juce::AudioProcessorEditor* createEditor() override;
-    bool hasEditor() const override { return true; }
+    // Niente editor (I4, forma del 18-12): la web UI e' la GUI e si apre
+    // da sola alla creazione dell'istanza (namzero:// -> app desktop). Il
+    // host non mostra nessuna finestretta.
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
 
     const juce::String getName() const override { return "namzero-lite"; }
     bool acceptsMidi() const override { return true; }
@@ -45,14 +48,18 @@ public:
     void getStateInformation(juce::MemoryBlock& dest) override;
     void setStateInformation(const void* data, int size) override;
 
-    // La socket e il registro si aprono con l'editor (D2): le istanze a
-    // riposo non espongono nulla, e auval non vede mai un listener.
+    // Canale GUI: il plugin e' client del server GUI (porta fissa) e il
+    // canale vive con l'istanza, non con una finestra: ogni istanza e'
+    // raggiungibile dalla web UI da subito.
     bool gui_online() const { return gui_online_; }
     std::string gui_endpoint_uri() const { return gui_uri_; }
-    bool open_gui_channel();
-    void close_gui_channel();
 
     namzero::Engine& engine() { return engine_; }
+
+private:
+    void start_gui_client();
+    void stop_gui_client();
+    void maybe_launch_desktop_app();
 
 private:
     namzero::Engine engine_;

@@ -131,11 +131,54 @@ NamzeroProcessor::NamzeroProcessor()
     engine_.base_master_ =
         static_cast<float>(std::pow(10.0, engine_.cfg.gain_db / 20.0));
     engine_.update_master();
-    // La catena si costruisce in prepareToPlay (prepare_for), non qui: e' li'
-    // che si conoscono rate e block size del host.
+
+    // Canale GUI sempre attivo per tutta la vita dell'istanza, e apertura
+    // automatica della web UI (I4, forma "finestra mai"): il plugin lancia
+    // namzero:// una volta per processo; l'app desktop si apre/focalizza
+    // direttamente sull'istanza.
+    start_gui_client();
+    maybe_launch_desktop_app();
 }
 
-NamzeroProcessor::~NamzeroProcessor() { close_gui_channel(); }
+NamzeroProcessor::~NamzeroProcessor() { engine_.stop_gui_client(); }
+
+void NamzeroProcessor::start_gui_client() {
+    unsigned port = namzero::kGuiPort;
+    if (const char* env = std::getenv("NAMZERO_GUI_PORT");
+        env != nullptr && *env != '\0') {
+        const long v = std::strtol(env, nullptr, 10);
+        if (v > 0 && v < 65536) port = static_cast<unsigned>(v);
+    }
+    engine_.start_gui_client(port);
+    gui_uri_ = "client -> 127.0.0.1:" + std::to_string(port) +
+               " (istanza " + engine_.gui_iid() + ")";
+    gui_online_.store(true);
+}
+
+void NamzeroProcessor::stop_gui_client() {
+    engine_.stop_gui_client();
+    gui_online_.store(false);
+    gui_uri_.clear();
+}
+
+void NamzeroProcessor::maybe_launch_desktop_app() {
+    // Una volta sola per processo: aprire l'app a ogni creazione di istanza
+    // (es. ricarica del progetto) porterebbe la finestra davanti a tutto.
+    // Sotto auval e nel JUCE Standalone non si lancia: auval e' la scansione
+    // (non deve aprire app), e lo Standalone e' gia' lui stesso un processo
+    // utente con la sua finestra.
+    static std::atomic<bool> launched{false};
+    if (launched.exchange(true)) return;
+    const char* proc = getprogname();
+    if (proc != nullptr &&
+        (std::strstr(proc, "auval") != nullptr ||
+         std::strstr(proc, "namzero") != nullptr)) {
+        return;
+    }
+    const juce::URL url("namzero://instance/" +
+                        juce::String(engine_.gui_iid().c_str()));
+    url.launchInDefaultBrowser();
+}
 
 void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) {
     // La catena si costruisce/ricostituisce al rate del host (l'IR si
@@ -189,74 +232,6 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         out_l[i] = x;
         out_r[i] = x;
     }
-}
-
-juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
-    // Apertura del canale GUI (D2): la socket e l'iscrizione nel registro
-    // valgono finche' l'editor e' aperto. La GUI vera (web app via server.py)
-    // trova l'istanza dal registro.
-    open_gui_channel();
-    class Editor : public juce::AudioProcessorEditor {
-    public:
-        explicit Editor(NamzeroProcessor& p) : juce::AudioProcessorEditor(p) {
-            const std::string uri = p.gui_endpoint_uri();
-            auto* label = new juce::Label(
-                "hint", "namzero-lite: editor aperto.\nCanale GUI: " +
-                            juce::String(uri.empty() ? "in attesa del server GUI"
-                                                     : uri.c_str()) +
-                            "\nL'app desktop o il browser comanda questa "
-                            "istanza (I4: il bottone apre l'editor direttamente).");
-            addAndMakeVisible(label);
-            // Il bottone: apre/riporta in primo piano l'app desktop sull'
-            // istanza giusta via URL scheme (namzero://instance/<iid>). Il
-            // browser non e' richiesto: se l'app non e' installata, il
-            // sistema la offre come fallback (o dice che non c'e').
-            open_.setButtonText("Apri l'editor (web UI)");
-            open_.onClick = [&p]() {
-                const juce::URL url("namzero://instance/" +
-                                    juce::String(p.engine().gui_iid().c_str()));
-                url.launchInDefaultBrowser();
-            };
-            addAndMakeVisible(open_);
-            setSize(420, 150);
-        }
-        void paint(juce::Graphics& g) override {
-            g.fillAll(juce::Colour(0xff202024));
-        }
-        void resized() override {
-            if (auto* l = dynamic_cast<juce::Label*>(getChildComponent(0)))
-                l->setBounds(getLocalBounds().withTrimmedBottom(44).reduced(12));
-            open_.setBounds(getLocalBounds().removeFromBottom(40).reduced(12, 6));
-        }
-
-    private:
-        juce::TextButton open_;
-    };
-    return new Editor(*this);
-}
-
-bool NamzeroProcessor::open_gui_channel() {
-    if (gui_online_) return true;
-    // Il plugin e' client del server GUI (porta fissa, gui_client.h): la
-    // connessione si riconnette da sola se il server riparte.
-    unsigned port = namzero::kGuiPort;
-    if (const char* env = std::getenv("NAMZERO_GUI_PORT");
-        env != nullptr && *env != '\0') {
-        const long v = std::strtol(env, nullptr, 10);
-        if (v > 0 && v < 65536) port = static_cast<unsigned>(v);
-    }
-    engine_.start_gui_client(port);
-    gui_uri_ = "client -> 127.0.0.1:" + std::to_string(port) +
-               " (istanza " + engine_.gui_iid() + ")";
-    gui_online_.store(true);
-    return true;
-}
-
-void NamzeroProcessor::close_gui_channel() {
-    if (!gui_online_) return;
-    engine_.stop_gui_client();
-    gui_online_.store(false);
-    gui_uri_.clear();
 }
 
 void NamzeroProcessor::getStateInformation(juce::MemoryBlock& dest) {
