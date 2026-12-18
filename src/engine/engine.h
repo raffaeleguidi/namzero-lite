@@ -156,6 +156,17 @@ public:
         preset_locator_ = std::move(fn);
     }
 
+    // Toggle on/off di uno slot dal dispatcher: agisce sulla catena che sta
+    // suonando (swap nel plugin; il membro `chain` nel standalone, che non
+    // usa lo swap). Il nome lungo perche' nel corpo spostato verbatim il
+    // vecchio `chain.set_enabled` e' il bug che non toccava l'audio del
+    // plugin (E6: la catena processata vive nel ChainSwap).
+    void set_enabled_on_active(std::size_t index, bool on) {
+        Chain* c = swap_.audio_current();
+        if (c == nullptr) c = &chain;
+        c->set_enabled(index, on);
+    }
+
     // Opzioni globali di presets.json: gate, boost, eq, tuner, looper, nam,
     // autoengage. Le applica a cfg/midi_cfg/atomici con la stessa precedenza
     // del standalone (il valore del file vince sui default compilati; on/mute
@@ -169,6 +180,11 @@ public:
     void set_chain_changed_hook(std::function<void()> fn) {
         chain_changed_ = std::move(fn);
     }
+    // La catena attiva (per latenza, wiring, e verifica dello stato degli
+    // slot). Nel plugin e' quella posseduta dal ChainSwap.
+    Chain* active_chain() { return swap_.audio_current(); }
+    const Chain* active_chain() const { return swap_.audio_current(); }
+
     // Consuma la richiesta pendente e pubblica la catena nuova; poi ritira
     // una catena finita per blocco (la distruzione avviene qui, fuori dal
     // thread audio).

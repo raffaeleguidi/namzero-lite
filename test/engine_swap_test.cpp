@@ -134,6 +134,16 @@ int main() {
         e.pending_preset.store(0);
         e.service_pending_swap();
         check("ritorno a p0", e.cfg.drive_on);
+
+        // I toggle del dispatcher devono agire sulla catena ATTIVA (il bug
+        // E6: agivano sul membro `chain`, vuoto nel plugin). Si accende il
+        // comp via comando e si verifica lo stato dell'attiva.
+        e.handle_command(R"({"cmd":"set","slot":"comp","on":true})");
+        check("toggle comp via comando -> attiva",
+              e.active_chain()->enabled(e.w.i_comp) == true);
+        e.handle_command(R"({"cmd":"set","slot":"comp","on":false})");
+        check("toggle comp off -> attiva",
+              e.active_chain()->enabled(e.w.i_comp) == false);
     }
 
     std::printf(failures == 0 ? "tutti i controlli passati\n" : "%d FALLITI\n",

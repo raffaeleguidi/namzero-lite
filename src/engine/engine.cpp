@@ -563,7 +563,7 @@ void Engine::handle_command(const std::string& line) {
                 gate_ptr->set_threshold_db(static_cast<float>(cfg.gate_threshold_db));
                 gate_ptr->set_attack_ms(static_cast<float>(cfg.gate_attack_ms));
                 gate_ptr->set_release_ms(static_cast<float>(cfg.gate_release_ms));
-                if (i_gate != kNoSlot) chain.set_enabled(i_gate, cfg.gate_on);
+                if (i_gate != kNoSlot) set_enabled_on_active(i_gate, cfg.gate_on);
             } else if (slot == "comp") {
                 cfg.comp_on = d.comp_on;
                 cfg.comp_threshold_db = d.comp_threshold_db;
@@ -576,7 +576,7 @@ void Engine::handle_command(const std::string& line) {
                 comp_ptr->set_attack_ms(static_cast<float>(cfg.comp_attack_ms));
                 comp_ptr->set_release_ms(static_cast<float>(cfg.comp_release_ms));
                 comp_ptr->set_makeup_db(static_cast<float>(cfg.comp_makeup_db));
-                if (i_comp != kNoSlot) chain.set_enabled(i_comp, cfg.comp_on);
+                if (i_comp != kNoSlot) set_enabled_on_active(i_comp, cfg.comp_on);
             } else if (slot == "drive") {
                 // Il ↺ resetta il tipo attivo, quello i cui parametri sono a
                 // schermo. Gli altri set restano: non si vedono, e cambiarli di
@@ -619,12 +619,12 @@ void Engine::handle_command(const std::string& line) {
                     amp_ptr->set_output_db(cfg.amp_trim_db);
                     amp_ptr->set_input_db(cfg.amp_input_db);
                 }
-                if (i_amp != kNoSlot) chain.set_enabled(i_amp, cfg.amp_on);
+                if (i_amp != kNoSlot) set_enabled_on_active(i_amp, cfg.amp_on);
             } else if (slot == "ir") {
                 cfg.ir_on = d.ir_on;
                 cfg.ir_output_db = d.ir_output_db;
                 if (ir_ptr != nullptr) ir_ptr->set_output_db(cfg.ir_output_db);
-                if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
+                if (i_ir != kNoSlot) set_enabled_on_active(i_ir, cfg.ir_on);
             } else if (slot == "delay") {
                 const std::size_t i = cfg.delay_cur_index();
                 cfg.delay_params[i] = namzero::kDelayParamsDefaults[i];
@@ -637,7 +637,7 @@ void Engine::handle_command(const std::string& line) {
                 reverb_ptr->set_wet(static_cast<float>(cfg.reverb_mix));
                 reverb_ptr->set_room_size(static_cast<float>(cfg.reverb_size));
                 reverb_ptr->set_damp(static_cast<float>(cfg.reverb_damp));
-                if (i_reverb != kNoSlot) chain.set_enabled(i_reverb, cfg.reverb_on);
+                if (i_reverb != kNoSlot) set_enabled_on_active(i_reverb, cfg.reverb_on);
             } else if (slot == "boost") {
                 namzero::MidiConfig dm;
                 midi_cfg.boost_db = dm.boost_db;
@@ -651,7 +651,7 @@ void Engine::handle_command(const std::string& line) {
                 for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
                     eq_ptr->set_gain(static_cast<int>(i), static_cast<float>(cfg.eq_gains[i]));
                 }
-                chain.set_enabled(i_eq, cfg.eq_on);
+                set_enabled_on_active(i_eq, cfg.eq_on);
                 update_master();
             }
         } else if (cmd == "looper") {
@@ -727,7 +727,7 @@ void Engine::handle_command(const std::string& line) {
             // slot e' sempre in catena e i guadagni sono atomici.
             if (j.contains("on")) {
                 cfg.eq_on = j.value("on", cfg.eq_on);
-                chain.set_enabled(i_eq, cfg.eq_on);
+                set_enabled_on_active(i_eq, cfg.eq_on);
             }
             if (j.contains("band")) {
                 const int band = j.value("band", -1);
@@ -796,7 +796,7 @@ void Engine::handle_command(const std::string& line) {
                     }
                 }
                 cfg.mod_on = j.value("on", cfg.mod_on);
-                if (i_mod != kNoSlot) chain.set_enabled(i_mod, cfg.mod_on);
+                if (i_mod != kNoSlot) set_enabled_on_active(i_mod, cfg.mod_on);
                 run_leds();
             } else if (slot == "drive") {
                 if (j.contains("type")) {
@@ -805,23 +805,23 @@ void Engine::handle_command(const std::string& line) {
                     push_drive_params();
                 }
                 cfg.drive_on = j.value("on", cfg.drive_on);
-                if (i_drive != kNoSlot) chain.set_enabled(i_drive, cfg.drive_on);
+                if (i_drive != kNoSlot) set_enabled_on_active(i_drive, cfg.drive_on);
                 run_leds();
             } else if (slot == "gate") {
                 cfg.gate_on = j.value("on", cfg.gate_on);
-                if (i_gate != kNoSlot) chain.set_enabled(i_gate, cfg.gate_on);
+                if (i_gate != kNoSlot) set_enabled_on_active(i_gate, cfg.gate_on);
             } else if (slot == "comp") {
                 cfg.comp_on = j.value("on", cfg.comp_on);
-                if (i_comp != kNoSlot) chain.set_enabled(i_comp, cfg.comp_on);
+                if (i_comp != kNoSlot) set_enabled_on_active(i_comp, cfg.comp_on);
             } else if (slot == "amp") {
                 cfg.amp_on = j.value("on", cfg.amp_on);
-                if (i_amp != kNoSlot) chain.set_enabled(i_amp, cfg.amp_on);
+                if (i_amp != kNoSlot) set_enabled_on_active(i_amp, cfg.amp_on);
             } else if (slot == "ir") {
                 cfg.ir_on = j.value("on", cfg.ir_on);
-                if (i_ir != kNoSlot) chain.set_enabled(i_ir, cfg.ir_on);
+                if (i_ir != kNoSlot) set_enabled_on_active(i_ir, cfg.ir_on);
             } else if (slot == "reverb") {
                 cfg.reverb_on = j.value("on", cfg.reverb_on);
-                if (i_reverb != kNoSlot) chain.set_enabled(i_reverb, cfg.reverb_on);
+                if (i_reverb != kNoSlot) set_enabled_on_active(i_reverb, cfg.reverb_on);
             } else if (slot == "delay") {
                 if (j.contains("mode")) {
                     cfg.delay_mode = j["mode"].get<std::string>();
@@ -829,7 +829,7 @@ void Engine::handle_command(const std::string& line) {
                     push_delay_params();
                 }
                 cfg.delay_on = j.value("on", cfg.delay_on);
-                if (i_delay != kNoSlot) chain.set_enabled(i_delay, cfg.delay_on);
+                if (i_delay != kNoSlot) set_enabled_on_active(i_delay, cfg.delay_on);
             }
             // Un solo punto, fuori dai singoli casi: prima solo mod e drive
             // aggiornavano i LED, quindi accendendo il delay dalla UI il LED
@@ -1016,6 +1016,8 @@ namespace {
 // PRIMA dell'installazione, quando la catena non e' ancora visibile al
 // thread audio.
 void apply_enables(Chain& chain, const Config& cfg, const ChainWiring& w) {
+    // Si applica alla catena NUOVA passata, prima che sia visibile al thread
+    // audio: NON al swap corrente (questo e' il figlio di E6).
     chain.set_enabled(w.i_gate, cfg.gate_on);
     chain.set_enabled(w.i_comp, cfg.comp_on);
     chain.set_enabled(w.i_filter, false);  // il filter parte mai acceso
