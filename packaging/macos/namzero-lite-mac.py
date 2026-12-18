@@ -418,9 +418,16 @@ class MacLauncher(gui.Launcher):
         menubar.addItem_(app_item)
         app_menu = NSMenu.alloc().init()
         app_menu.addItemWithTitle_action_keyEquivalent_(
+            "Avvia il motore standalone", "startEngine:", "")
+        app_menu.addItemWithTitle_action_keyEquivalent_(
             "Chiudi namzero-lite", "terminate:", "q")
         app_item.setSubmenu_(app_menu)
         NSApp.setMainMenu_(menubar)
+
+    def startEngine_(self, _sender) -> None:
+        # Il motore e' on-demand dall'era plugin (I5): l'app aperta via URL
+        # non lo avvia, per non rubare CPU al DAW.
+        self.launcher.request_engine()
 
 
 def main(argv=None) -> int:

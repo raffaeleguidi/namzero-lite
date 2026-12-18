@@ -157,21 +157,22 @@ bool NamSlot::load(const std::string& path, double slim, std::string& err) {
 void NamSlot::prepare(double sample_rate, std::size_t max_frames) {
     if (!impl_->dsp) return;
 
-    impl_->in_buf.assign(max_frames, NAM_SAMPLE(0));
-    impl_->out_buf.assign(max_frames, NAM_SAMPLE(0));
+    // I buffer del modello devono stare nei blocchi RICAMPIONATI: con il
+    // host sotto il rate del modello (44,1 -> 48) il container consegna
+    // piu' campioni del blocco esterno (ceil(N / 0.919) = 1.088N).
+    const double expected = impl_->dsp->GetExpectedSampleRate();
+    const bool host_differs = expected > 0.0 && std::fabs(sample_rate - expected) > 1.0 &&
+                              !impl_->dsp->SupportsArbitrarySampleRate();
+    const double enc_ratio = host_differs ? expected / sample_rate : 1.0;
+    const std::size_t enc_max = static_cast<std::size_t>(
+                                    std::ceil(static_cast<double>(max_frames) * enc_ratio)) + 64;
+    impl_->in_buf.assign(enc_max, NAM_SAMPLE(0));
+    impl_->out_buf.assign(enc_max, NAM_SAMPLE(0));
     impl_->in_ptrs[0] = impl_->in_buf.data();
     impl_->out_ptrs[0] = impl_->out_buf.data();
 
-    // Il modello dichiara il suo rate di training (0/-1 = sconosciuto). Se il
-    // host suona a un rate diverso e il modello non adatta da solo, il
-    // modello gira al SUO rate e i bordi passano dal Lanczos (I2).
-    const double expected = impl_->dsp->GetExpectedSampleRate();
     impl_->sample_rate =
         (expected > 0.0 && impl_->sample_rate <= 0.0) ? expected : impl_->sample_rate;
-    const bool model_known = expected > 0.0;
-    const bool host_differs =
-        model_known && std::fabs(sample_rate - expected) > 1.0 &&
-        !impl_->dsp->SupportsArbitrarySampleRate();
     impl_->host_rate = sample_rate;
     impl_->host_frames_max = max_frames;
     impl_->host_in.assign(max_frames, 0.0f);

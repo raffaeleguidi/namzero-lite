@@ -153,19 +153,25 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
     target_compile_definitions(namzero_plugin PRIVATE NAMZERO_HAVE_NAM=1)
     target_include_directories(namzero_plugin PRIVATE "${NAM_DIR}")
     # I parser del core si registrano con inizializzatori statici: serve
-    # tenere tutto (force_load, come nel target standalone). Su un target
-    # JUCE il flag va in LINK_OPTIONS: in LIBRARIES il generatore viene
-    # avvolto in $<LINK_ONLY> e non evalua.
-    if(APPLE)
-      target_link_options(namzero_plugin PRIVATE
-        "-Wl,-force_load,$<TARGET_FILE:nam_core>")
-    elseif(MSVC)
-      target_link_options(namzero_plugin PRIVATE
-        "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
-    else()
-      target_link_options(namzero_plugin PRIVATE
-        "-Wl,--whole-archive,$<TARGET_FILE:nam_core>,--no-whole-archive")
-    endif()
+    # tenere tutto (--whole-archive/force_load, come nel target standalone).
+    # Il flag va sui target FINALI (AU/VST3/Standalone): su namzero_plugin,
+    # che e' una STATIC library, le opzioni di link vengono scartate — e i
+    # generator expression verrebbero avvolti in $<LINK_ONLY> e non evalua
+    # (errore visto in configurazione).
+    foreach(_fmt AU VST3 Standalone)
+      if(TARGET namzero_plugin_${_fmt})
+        if(APPLE)
+          target_link_libraries(namzero_plugin_${_fmt} PRIVATE
+            "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+        elseif(MSVC)
+          target_link_options(namzero_plugin_${_fmt} PRIVATE
+            "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
+        else()
+          target_link_libraries(namzero_plugin_${_fmt} PRIVATE
+            "-Wl,--whole-archive" nam_core "-Wl,--no-whole-archive")
+        endif()
+      endif()
+    endforeach()
   endif()
 
   target_link_libraries(namzero_plugin PRIVATE

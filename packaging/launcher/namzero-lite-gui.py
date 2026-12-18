@@ -1089,15 +1089,26 @@ class Launcher:
         if not self.web_external:
             self._start_web()
 
-        if self.args.no_engine:
+        if getattr(self.args, "no_engine", False):
             self._note("--no-engine: motore non avviato")
-        elif engine_running():
-            self._note(
-                "motore gia' attivo (lock %s): non ne avvio un secondo" % ENGINE_LOCK
-            )
-            self._warn_engine_running()
+        elif getattr(self.args, "auto_engine", False):
+            if engine_running():
+                self._note(
+                    "motore gia' attivo (lock %s): non ne avvio un secondo"
+                    % ENGINE_LOCK
+                )
+                self._warn_engine_running()
+            else:
+                self._start_engine()
         else:
-            self._start_engine()
+            # Default dall'era plugin (PIANO_PLUGIN.md I5): l'app e' la GUI
+            # dei plugin, e un motore locale e' CPU sottratta al DAW. Il
+            # motore standalone si avvia su richiesta (menu/bottone:
+            # request_engine) — la web UI lo vede appena ascolta.
+            self._note(
+                "motore non avviato (modalita' GUI): avvialo dal menu per "
+                "suonare standalone"
+            )
 
         self._wait_deadline = time.monotonic() + WAIT_TIMEOUT_S
         return True
@@ -1242,6 +1253,21 @@ class Launcher:
         # Il motore non accetta un --root: la cwd *e'* la root dati, e i
         # percorsi relativi dei preset funzionano solo da li'.
         self.engine = self._spawn([ENGINE], os.environ.copy(), self.data, "motore")
+
+    def request_engine(self) -> None:
+        """Avvio on-demand del motore standalone (menu/bottone dell'app).
+
+        Idempotente: se e' gia' vivo non fa nulla. La web UI lo vede appena
+        la socket di controllo compare (il percorso fisso e' letto a ogni
+        connessione), senza ritocchi alla pagina."""
+        if self.engine is not None and self.engine.poll() is None:
+            self._note("motore gia' in esecuzione")
+            return
+        if engine_running():
+            self._note("motore gia' attivo (lock %s)" % ENGINE_LOCK)
+            return
+        self._note("avvio del motore standalone su richiesta")
+        self._start_engine()
 
     def _web_command(self) -> list[str]:
         """Comando che avvia web/server.py.
@@ -1476,6 +1502,14 @@ def parse_args(argv=None):
         action="store_true",
         help="non avviare il motore: usa quello gia' attivo "
         "(es. il servizio systemd namzero-lite)",
+    )
+    parser.add_argument(
+        "--engine",
+        dest="auto_engine",
+        action="store_true",
+        help="avvia il motore standalone all'apertura (il default e' NON "
+        "avviarlo: l'app e' la GUI dei plugin, e un motore locale ruba CPU "
+        "al DAW; per suonare standalone si attiva da menu/bottone)",
     )
     parser.add_argument(
         "--debug",
