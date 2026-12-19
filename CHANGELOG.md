@@ -7,6 +7,40 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [0.3.3] — 2026-12-19
+
+Release del plugin macOS: la stessa Engine del motore standalone ora gira
+dentro GarageBand (AU) e nei DAW VST3, con la web UI incorporata.
+
+### Aggiunto
+
+- **Plugin AU + VST3 macOS** (`namzero-lite.component` / `namzero-lite.vst3`) con
+  la **web UI incorporata** (JUCE WebBrowserComponent/WKWebView) e un **server
+  Python figlio** nel bundle del plugin (`Contents/Resources/server/web`,
+  runtime Python portabile in `Resources/python`). Nessuna app esterna
+  necessaria: clicchi il plugin nel DAW e la finestra del host mostra la GUI.
+- **Cambio preset in-process** nel plugin/Engine: doppia catena con crossfade
+  di 25 ms, niente re-exec; i globali di `presets.json` (gate/boost/eq/tuner/
+  looper/nam) sono allineati al standalone.
+- **Multi-istanza** nel manager GUI (iid `pid-N`, `?instance=last` di default =
+  ultima GUI aperta, `/api/instances`); **accordatore e meter** anche nel
+  plugin (tap dry lock-free + thread di analisi).
+- **Resampling** al rate del host: IR ricampionata, modello NAM al suo rate di
+  training con `ResamplingContainer` (Lanczos) e latenza dichiarata.
+- **Installer macOS `.pkg`** (Installer nativo, con logo e icona) che installa
+  app desktop/standalone, AU e VST3; `scripts/package-mac.sh`.
+
+### Corretto
+
+- Accordatore: default La4 **440 Hz** (era 415.3 in config di fabbrica),
+  comando **Muto** applicato anche nel plugin (rampa 4 ms), controlli
+  riferimento/transpose spostati nella modale dell'accordatore (via da
+  Impostazioni).
+- Standalone: il launcher riavvia il motore all'apertura; `?instance=last`
+  senza plugin collegati ricade sul device fisso.
+- Fix build Linux arm64/amd64 (plugin JUCE solo macOS, `-fsigned-char` per
+  aarch64, `--whole-archive` per `nam_resample_test`).
+
 ## [0.3.2] — 2026-12-13
 
 Seconda correzione audio, dal log di una prova reale su Windows: periodo
