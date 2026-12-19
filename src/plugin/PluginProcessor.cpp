@@ -11,10 +11,13 @@
 #include <unistd.h>
 #endif
 
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <thread>
 
 
 #include "engine/data_root.h"
@@ -150,7 +153,10 @@ NamzeroProcessor::NamzeroProcessor()
     start_gui_client();
 }
 
-NamzeroProcessor::~NamzeroProcessor() { engine_.stop_gui_client(); }
+NamzeroProcessor::~NamzeroProcessor() {
+    stop_tuner_thread();
+    engine_.stop_gui_client();
+}
 
 void NamzeroProcessor::start_gui_client() {
     unsigned port = namzero::kGuiPort;
@@ -275,6 +281,65 @@ void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) 
     prepared_rate_.store(sample_rate);
     scratch_.assign(static_cast<std::size_t>(samples_per_block) * 2, 0.0f);
     setLatencySamples(static_cast<int>(engine_.chain_latency()));
+    start_tuner_thread();
+}
+
+void NamzeroProcessor::start_tuner_thread() {
+    if (tuner_thread_.joinable()) return;
+    tuner_stop_.store(false, std::memory_order_relaxed);
+    tuner_thread_ = std::thread([this]() { tuner_loop(); });
+}
+
+void NamzeroProcessor::stop_tuner_thread() {
+    tuner_stop_.store(true, std::memory_order_relaxed);
+    if (tuner_thread_.joinable()) tuner_thread_.join();
+}
+
+void NamzeroProcessor::tuner_loop() {
+    namzero::TunerDetector detector;
+    std::array<float, namzero::TunerDetector::kWindow> window{};
+    bool was_on = false;
+    auto on_since = std::chrono::steady_clock::now();
+    auto last_analysis = std::chrono::steady_clock::now();
+    while (!tuner_stop_.load(std::memory_order_relaxed)) {
+        for (int i = 0; i < 3 && !tuner_stop_.load(std::memory_order_relaxed); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (tuner_stop_.load(std::memory_order_relaxed)) break;
+        const bool on = engine_.tuner_on.load(std::memory_order_relaxed);
+        if (!on) {
+            detector.reset();
+            was_on = false;
+            last_analysis = std::chrono::steady_clock::now();
+            continue;
+        }
+        const double rate = prepared_rate_.load(std::memory_order_relaxed);
+        if (rate <= 0.0) continue;
+        const auto now = std::chrono::steady_clock::now();
+        if (!was_on) {
+            was_on = true;
+            on_since = now;
+            last_analysis = now;
+        }
+        if (now - on_since < std::chrono::milliseconds(120)) continue;
+        tuner_tap_.read_latest(window.data(), window.size());
+        const auto t0 = std::chrono::steady_clock::now();
+        const double dt = std::chrono::duration<double>(t0 - last_analysis).count();
+        last_analysis = t0;
+        const auto p = detector.analyze(window.data(), window.size(),
+                                        static_cast<unsigned>(rate), dt);
+        {
+            std::lock_guard<std::mutex> lk(engine_.tuner_mtx);
+            const namzero::TunerPitch& pub = engine_.tuner_reading;
+            bool changed = p.voiced != pub.voiced;
+            if (!changed && p.voiced) {
+                const double df = std::fabs(p.freq - pub.freq);
+                changed = df > std::max(0.02, pub.freq * 0.0002) ||
+                          std::fabs(p.confidence - pub.confidence) > 0.05;
+            }
+            if (changed) engine_.tuner_reading = p;
+        }
+    }
 }
 
 void NamzeroProcessor::releaseResources() { scratch_.clear(); }
@@ -308,6 +373,11 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         }
     }
 
+    // Tap DRY per l'accordatore: input prima della catena, come nello
+    // standalone. Senza mutex: TunerTap e' un ring atomico.
+    if (engine_.tuner_on.load(std::memory_order_relaxed)) {
+        tuner_tap_.push(interleaved, static_cast<std::size_t>(frames));
+    }
     // Il cambio preset in-process (E6) attraversa il ChainSwap con crossfade.
     engine_.process_chain(interleaved, static_cast<std::size_t>(frames));
     const float mg = engine_.master_gain.load(std::memory_order_relaxed);
@@ -317,6 +387,19 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         const float x = soft_clip(interleaved[static_cast<std::size_t>(i) * 2] * mg);
         out_l[i] = x;
         out_r[i] = x;
+        interleaved[static_cast<std::size_t>(i) * 2] = x;
+        interleaved[static_cast<std::size_t>(i) * 2 + 1] = x;
+    }
+    // Meter di uscita: stessi due valori del standalone (livello RMS e picco
+    // recente), pubblicati per lo snapshot.
+    const double rate = prepared_rate_.load(std::memory_order_relaxed);
+    if (rate > 0.0) {
+        meter_.process(interleaved, static_cast<std::size_t>(frames),
+                       static_cast<unsigned>(rate));
+        engine_.meter_level_db.store(std::round(meter_.level_db),
+                                     std::memory_order_relaxed);
+        engine_.meter_peak_db.store(std::round(meter_.peak_db),
+                                    std::memory_order_relaxed);
     }
 }
 

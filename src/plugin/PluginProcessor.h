@@ -10,12 +10,15 @@
 
 #include <atomic>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include "engine/engine.h"
+#include "dsp/meter.h"
+#include "dsp/tuner.h"
 
 class NamzeroProcessor : public juce::AudioProcessor {
 public:
@@ -60,6 +63,9 @@ public:
 private:
     void start_gui_client();
     void stop_gui_client();
+    void start_tuner_thread();
+    void stop_tuner_thread();
+    void tuner_loop();
 
     namzero::Engine engine_;
     juce::AudioParameterBool* bypass_ = nullptr;
@@ -70,6 +76,14 @@ private:
 
     std::atomic<bool> gui_online_{false};
     std::string gui_uri_;
+
+    // Accordatore e meter: stessi pezzi del standalone, qui nel wrapper.
+    // Il tap e' lock-free (thread audio -> thread tuner); TunerDetector gira
+    // nel thread dedicato, mai nel processBlock.
+    namzero::TunerTap tuner_tap_;
+    std::atomic<bool> tuner_stop_{false};
+    std::thread tuner_thread_;
+    namzero::Meter meter_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NamzeroProcessor)
 };
