@@ -136,6 +136,8 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
   target_sources(namzero_plugin PRIVATE
     src/plugin/PluginProcessor.cpp
     src/plugin/PluginProcessor.h
+    src/plugin/PluginServer.cpp
+    src/plugin/PluginServer.h
     # Come per lo standalone: nam_slot compila sempre (senza NAM_DIR resta
     # uno stub che porta lo slot amp in bypass).
     src/dsp/nam_slot.cpp)
@@ -143,7 +145,7 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
 
   target_include_directories(namzero_plugin PRIVATE src third_party)
   target_compile_definitions(namzero_plugin PUBLIC
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
   target_compile_features(namzero_plugin PRIVATE cxx_std_17)
@@ -177,7 +179,52 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
   target_link_libraries(namzero_plugin PRIVATE
     namzero_engine
     juce::juce_audio_utils
-    juce::juce_audio_processors)
+    juce::juce_audio_processors
+    juce::juce_gui_extra)
+  if(APPLE)
+    find_library(WEBKIT_FRAMEWORK WebKit)
+    if(WEBKIT_FRAMEWORK)
+      target_link_libraries(namzero_plugin PRIVATE ${WEBKIT_FRAMEWORK})
+    endif()
+  endif()
+
+  # Il server Python e le pagine web viaggiano dentro il bundle del plugin
+  # (Contents/Resources/server/web): l'editor embedded carica la web UI dal
+  # server figlio, senza app desktop esterna. Per l'interprete Python si usa
+  # Resources/python/bin/python3 se presente (runtime incluso), altrimenti il
+  # python di sistema (vedi PluginServer::find_python).
+  foreach(_fmt AU VST3 Standalone)
+    if(TARGET namzero_plugin_${_fmt})
+      add_custom_command(TARGET namzero_plugin_${_fmt} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+          "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>/Contents/Resources/server/web"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CMAKE_SOURCE_DIR}/web"
+          "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>/Contents/Resources/server/web"
+        COMMENT "copio server web nel bundle ${_fmt}")
+      if(APPLE)
+        # Le risorse aggiunte dopo la firma JUCE invalidano la firma ad-hoc:
+        # si rifirma il bundle (per la distribuzione servira' l'identita'
+        # dello sviluppatore, non questa).
+        add_custom_command(TARGET namzero_plugin_${_fmt} POST_BUILD
+          COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>"
+          COMMENT "firmo il bundle ${_fmt} con le risorse")
+        if(_fmt STREQUAL "AU")
+          add_custom_command(TARGET namzero_plugin_${_fmt} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+              "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>"
+              "$ENV{HOME}/Library/Audio/Plug-Ins/Components/namzero-lite.component"
+            COMMENT "installo AU con il server web")
+        elseif(_fmt STREQUAL "VST3")
+          add_custom_command(TARGET namzero_plugin_${_fmt} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+              "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>"
+              "$ENV{HOME}/Library/Audio/Plug-Ins/VST3/namzero-lite.vst3"
+            COMMENT "installo VST3 con il server web")
+        endif()
+      endif()
+    endif()
+  endforeach()
   message(STATUS "plugin abilitato (JUCE in third_party/JUCE)")
 endif()
 if(WIN32 AND NAMZERO_HAVE_IAUDIOCLIENT3)

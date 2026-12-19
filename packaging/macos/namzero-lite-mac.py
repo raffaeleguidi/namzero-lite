@@ -102,19 +102,30 @@ class AppDelegate(NSObject):
 
     def application_openURLs_(self, _app, urls) -> bool:
         # L'app arrivata qui via namzero:// (avviata o riportata davanti da
-        # LaunchServices). Le URL si accodano: il ciclo di apertura (venv,
-        # motore, web server) puo' non essere ancora finito.
+        # LaunchServices). Solo accodare qui: il servizio vero gira sul main
+        # thread DOPO il ritorno (performSelector...), mai synchrono dentro
+        # l'AppleEvent — li' dentro AppKit lo ri-consegna in re-entrancy e si
+        # ottiene una raffica di decine di eventi identici.
         handled = False
         for u in urls or []:
             abs_url = u.absoluteString() if hasattr(u, "absoluteString") else str(u)
             if abs_url.startswith("namzero://"):
                 _PENDING_URLS.append(abs_url)
                 handled = True
-                # Se la finestra web esiste gia', proviamo subito: in
-                # generale e' il caso "app gia' aperta, bottone del plugin".
-                if self.launcher is not None:
-                    self.launcher._service_pending_urls()
+        if handled:
+            self.performSelectorOnMainThread_withObject_waitUntilDone_(
+                "serviceURLs:", None, False)
         return handled
+
+    def serviceURLs_(self, _arg) -> None:
+        if self.launcher is not None:
+            self.launcher._service_pending_urls()
+
+    def urlProbe_(self, _timer) -> None:
+        # Il timer ha bisogno di un target NSObject (AppDelegate), non del
+        # MacLauncher (classe Python pura): delega il tick al launcher.
+        if self.launcher is not None:
+            self.launcher._url_probe_tick()
 
     def windowWillClose_(self, _notification):
         self.launcher._begin_shutdown()
@@ -140,6 +151,8 @@ class MacLauncher(gui.Launcher):
         self._signal_write = -1
         self._signal_seen = False
         self._url_probe_timer = None
+        self._pending_target = None
+        self._shown_url = None
 
     # ── finestra ──────────────────────────────────────────────────────────
 
@@ -164,8 +177,9 @@ class MacLauncher(gui.Launcher):
 
         self.window = window
         self.view = view
-        self._delegate = AppDelegate.alloc().init()
-        self._delegate.launcher = self
+        if self._delegate is None:
+            self._delegate = AppDelegate.alloc().init()
+            self._delegate.launcher = self
         window.setDelegate_(self._delegate)
         # I delegate della vista vanno TENUTI VIVI: WKWebView.UIDelegate e'
         # una proprieta' weak, e senza un riferimento il delegato muore alla
@@ -208,26 +222,38 @@ class MacLauncher(gui.Launcher):
             NSURLRequest.requestWithURL_(NSURL.URLWithString_(url)))
 
     def _service_pending_urls(self) -> None:
-        """Risolve le URL namzero:// accodate: naviga alla prima utile appena
+        """Risolve le URL namzero:// accodate: naviga all'ultima utile appena
         la web app risponde (navigare prima mostrerebbe l'errore del server
-        giu', e resterebbe sullo schermo fino al prossimo caricamento)."""
+        giu', e resterebbe sullo schermo fino al prossimo caricamento). Con
+        piu' eventi ravvicinati vince l'ultimo (l'ultima traccia cliccata)."""
         if not _PENDING_URLS or self.view is None:
             return
-        if not _open_instance_url(_PENDING_URLS[0]):
-            _PENDING_URLS.pop(0)
+        # Collassa la coda: si naviga all'ultima richiesta.
+        self._pending_target = _PENDING_URLS[-1]
+        _PENDING_URLS.clear()
+        if not _open_instance_url(self._pending_target):
+            self._pending_target = None
             return
         if self._url_probe_timer is None:
-            self._url_probe_timer = NSTimer.scheduledTimerWithTimeInterval_(
-                0.5, self, "@selector(urlProbe:)", None, True)  # ripete
+            # Il target del timer deve essere un NSObject: l'AppDelegate
+            # (gia' vivo nel ciclo Cocoa), non MacLauncher che e' una classe
+            # Python pura.
+            target = getattr(self, "_delegate", None)
+            if target is None:
+                return
+            self._url_probe_timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+                0.5, target, "@selector(urlProbe:)", None, True)  # ripete
+        # Prova subito: se il server e' gia' su non si aspetta il primo tick.
+        self._url_probe_tick()
 
-    def urlProbe_(self, _timer) -> None:
+    def _url_probe_tick(self) -> None:
         import urllib.request
-        if not _PENDING_URLS:
+        if not self._pending_target:
             if self._url_probe_timer is not None:
                 self._url_probe_timer.invalidate()
                 self._url_probe_timer = None
             return
-        port = int(getattr(self.launcher, "port", 0) or 0)
+        port = int(getattr(self, "port", 0) or 0)
         if port <= 0:
             return  # il server non e' ancora su: si riprova al prossimo tick
         try:
@@ -239,14 +265,17 @@ class MacLauncher(gui.Launcher):
         if not ready:
             return  # si riprova al prossimo tick (il venv/server possono
                     # volerci: primo avvio, creazione ambiente)
-        self._url_probe_timer.invalidate()
-        self._url_probe_timer = None
-        url = _open_instance_url(_PENDING_URLS.pop(0), port)
-        if url:
-            self._load_url(url)
-            NSApp.activateIgnoringOtherApps_(True)
-        if _PENDING_URLS:
-            self._service_pending_urls()
+        url = _open_instance_url(self._pending_target, port)
+        self._pending_target = None
+        if self._url_probe_timer is not None:
+            self._url_probe_timer.invalidate()
+            self._url_probe_timer = None
+        if not url or url == getattr(self, "_shown_url", None):
+            return
+        self._shown_url = url
+        self._note("istanza: %s" % url)
+        self._load_url(url)
+        NSApp.activateIgnoringOtherApps_(True)
 
     # ── ciclo grafico ─────────────────────────────────────────────────────
 
@@ -385,6 +414,15 @@ class MacLauncher(gui.Launcher):
         # Prima di far comparire qualunque finestra: da qui in poi Dock e
         # Cmd-Tab leggono questa immagine.
         self._apply_bundle_icon(app)
+        # Il delegate dell'applicazione va impostato PRIMA di finishLaunching:
+        # LaunchServices consegna l'URL di avvio (kAEGetURL/openURLs) durante
+        # il finishing, e senza il delegate quell'evento va perso (la prima
+        # apertura da URL non navigava all'istanza). Va anche tenuto vivo in
+        # self._delegate.
+        if self._delegate is None:
+            self._delegate = AppDelegate.alloc().init()
+            self._delegate.launcher = self
+        app.setDelegate_(self._delegate)
         # Senza NSApplicationMain (qui non c'e': siamo uno script Python)
         # finishLaunching va chiamato a mano, altrimenti le finestre create
         # prima di run() possono non comparire sullo schermo.

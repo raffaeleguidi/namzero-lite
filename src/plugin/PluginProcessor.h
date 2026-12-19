@@ -60,13 +60,7 @@ public:
 private:
     void start_gui_client();
     void stop_gui_client();
-    void launch_instance_url();
-    // Apre (o riporta davanti) l'app desktop su QUESTA istanza. Chiamato
-    // all'apertura dell'editor, mai alla creazione: il lancio al costruttore
-    // attivava l'app durante il caricamento del progetto (trovato sul vivo:
-    // la webview sopra GarageBand lo bloccava).
 
-private:
     namzero::Engine engine_;
     juce::AudioParameterBool* bypass_ = nullptr;
     std::atomic<double> prepared_rate_{0.0};

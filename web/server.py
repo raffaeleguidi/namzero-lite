@@ -2792,5 +2792,18 @@ if __name__ == "__main__":
     # permette di forzare l'uno o l'altro.
     bind = os.environ.get("NAMZERO_WEB_BIND") or ("127.0.0.1" if _IS_WIN else "0.0.0.0")
     print("namzero-web su http://%s:%d" % (bind, PORT), flush=True)
+    # Quando il server e' figlio del plugin (webview incorporata), esce da
+    # solo se il processo padre muore: il pipe di stdin si chiude e il thread
+    # lo legge come EOF. Evita server orfani che tengono le porte.
+    if os.environ.get("NAMZERO_EXIT_ON_STDIN_CLOSE") == "1":
+        def _stdin_watch():
+            try:
+                while True:
+                    if not sys.stdin.buffer.read(1):
+                        break
+            except Exception:
+                pass
+            os._exit(0)
+        threading.Thread(target=_stdin_watch, daemon=True).start()
     _start_gui_manager()
     Server((bind, PORT), Handler).serve_forever()

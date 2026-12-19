@@ -1,5 +1,16 @@
 #include "PluginProcessor.h"
 
+#include <juce_gui_extra/juce_gui_extra.h>
+#include "PluginServer.h"
+
+#if defined(__APPLE__)
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -160,54 +171,101 @@ void NamzeroProcessor::stop_gui_client() {
     gui_uri_.clear();
 }
 
-void NamzeroProcessor::launch_instance_url() {
-    // Apri (o riporta davanti) l'app desktop su QUESTA istanza. Chiamato
-    // dall'editor al suo build, mai dal costruttore (il lancio durante il
-    // caricamento del progetto attivava l'app e la bloccava).
-    const juce::URL url("namzero://instance/" +
-                        juce::String(engine_.gui_iid().c_str()));
-    url.launchInDefaultBrowser();
+namespace {
+#if defined(__APPLE__)
+bool tcp_port_open(int port) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    const int fl = ::fcntl(fd, F_GETFL, 0);
+    (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(static_cast<uint16_t>(port));
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa));
+    if (rc != 0 && errno != EINPROGRESS) {
+        ::close(fd);
+        return false;
+    }
+    pollfd p{fd, POLLOUT, 0};
+    const int ready = rc == 0 ? 1 : ::poll(&p, 1, 100);
+    int so_err = 0;
+    socklen_t len = sizeof(so_err);
+    const bool ok = ready == 1 &&
+                    ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &len) == 0 &&
+                    so_err == 0;
+    ::close(fd);
+    return ok;
 }
+#else
+bool tcp_port_open(int) { return true; }
+#endif
+}  // namespace
+
+// Editor con la web UI incorporata (WebBrowserComponent/WKWebView): la
+// finestra del host mostra direttamente la pagina servita dal server Python
+// figlio del plugin. Niente app esterna, niente URL scheme.
+class NamzeroWebEditor : public juce::AudioProcessorEditor, private juce::Timer {
+public:
+    NamzeroWebEditor(NamzeroProcessor& p, unsigned http_port, juce::String iid)
+        : juce::AudioProcessorEditor(p),
+          port_(static_cast<int>(http_port)),
+          target_("http://127.0.0.1:" + std::to_string(http_port) +
+                  "/?instance=" + iid.toStdString()) {
+        browser_ = std::make_unique<juce::WebBrowserComponent>(
+            juce::WebBrowserComponent::Options{});
+        addAndMakeVisible(*browser_);
+        setSize(1100, 800);
+        setResizable(true, true);
+        browser_->setBounds(getLocalBounds());
+        startTimer(120);  // aspetta che il server figlio ascolti, poi naviga
+    }
+    ~NamzeroWebEditor() override { stopTimer(); }
+
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff1c1c20)); }
+    void resized() override {
+        if (browser_ != nullptr) browser_->setBounds(getLocalBounds());
+    }
+
+private:
+    void timerCallback() override {
+        if (!tcp_port_open(port_)) return;
+        stopTimer();
+        browser_->goToURL(juce::String(target_));
+    }
+
+    int port_ = 0;
+    std::string target_;
+    std::unique_ptr<juce::WebBrowserComponent> browser_;
+};
+
+class NamzeroErrorEditor : public juce::AudioProcessorEditor {
+public:
+    NamzeroErrorEditor(NamzeroProcessor& p, const std::string& msg)
+        : juce::AudioProcessorEditor(p) {
+        label_.setText("namzero-lite: server GUI non avviato.\n" + msg,
+                       juce::dontSendNotification);
+        label_.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(label_);
+        setSize(480, 160);
+    }
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff1c1c20)); }
+    void resized() override { label_.setBounds(getLocalBounds().reduced(16)); }
+
+private:
+    juce::Label label_;
+};
 
 juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
-    launch_instance_url();
-    class Editor : public juce::AudioProcessorEditor {
-    public:
-        explicit Editor(NamzeroProcessor& p) : juce::AudioProcessorEditor(p) {
-            // La finestretta la disegna il host (un AU non puo' sostituirla
-            // con l'URL): dentro le cose utili. Il bersaglio della pagina
-            // e' deciso dall'URL stessa (?instance=<iid>): con piu'
-            // istanze, ogni finestra dell'app guarda la sua.
-            iid_.setText("istanza " + juce::String(p.engine().gui_iid().c_str()),
-                         juce::dontSendNotification);
-            addAndMakeVisible(iid_);
-            state_.setText("Canale GUI: " +
-                           juce::String(p.gui_endpoint_uri().c_str()),
-                           juce::dontSendNotification);
-            addAndMakeVisible(state_);
-            reopen_.setButtonText("Apri / riporta davanti la web UI");
-            reopen_.onClick = [&p]() { p.launch_instance_url(); };
-            addAndMakeVisible(reopen_);
-            setSize(300, 96);
-        }
-        void paint(juce::Graphics& g) override {
-            g.fillAll(juce::Colour(0xff1c1c20));
-        }
-        void resized() override {
-            auto area = getLocalBounds().reduced(10);
-            iid_.setBounds(area.removeFromTop(22));
-            state_.setBounds(area.removeFromTop(22));
-            area.removeFromTop(4);
-            reopen_.setBounds(area.removeFromTop(28));
-        }
-
-    private:
-        juce::Label iid_;
-        juce::Label state_;
-        juce::TextButton reopen_;
-    };
-    return new Editor(*this);
+    const auto info = namzero_plugin::ensure_plugin_server(engine_.data_root());
+    if (info.http_port == 0) {
+        std::fprintf(stderr, "namzero: %s\n", info.error.c_str());
+        return new NamzeroErrorEditor(*this, info.error);
+    }
+    return new NamzeroWebEditor(*this, info.http_port,
+                                juce::String(engine_.gui_iid()));
 }
+
 void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) {
     // La catena si costruisce/ricostituisce al rate del host (l'IR si
     // ricampiona nel suo prepare). Il cambio rate richiamato dal host
@@ -261,6 +319,7 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         out_r[i] = x;
     }
 }
+
 
 void NamzeroProcessor::getStateInformation(juce::MemoryBlock& dest) {
     nlohmann::json j;
