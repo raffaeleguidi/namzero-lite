@@ -132,12 +132,11 @@ NamzeroProcessor::NamzeroProcessor()
         static_cast<float>(std::pow(10.0, engine_.cfg.gain_db / 20.0));
     engine_.update_master();
 
-    // Canale GUI sempre attivo per tutta la vita dell'istanza, e apertura
-    // automatica della web UI (I4, forma "finestra mai"): il plugin lancia
-    // namzero:// una volta per processo; l'app desktop si apre/focalizza
-    // direttamente sull'istanza.
+    // Canale GUI sempre attivo per tutta la vita dell'istanza. L'apertura
+    // della web UI avviene all'apertura dell'editor (il click nel host), non
+    // qui: il lancio al costruttore attivava l'app durante il caricamento
+    // del progetto e lo bloccava (trovato sul vivo, 19-12).
     start_gui_client();
-    maybe_launch_desktop_app();
 }
 
 NamzeroProcessor::~NamzeroProcessor() { engine_.stop_gui_client(); }
@@ -161,25 +160,54 @@ void NamzeroProcessor::stop_gui_client() {
     gui_uri_.clear();
 }
 
-void NamzeroProcessor::maybe_launch_desktop_app() {
-    // Una volta sola per processo: aprire l'app a ogni creazione di istanza
-    // (es. ricarica del progetto) porterebbe la finestra davanti a tutto.
-    // Sotto auval e nel JUCE Standalone non si lancia: auval e' la scansione
-    // (non deve aprire app), e lo Standalone e' gia' lui stesso un processo
-    // utente con la sua finestra.
-    static std::atomic<bool> launched{false};
-    if (launched.exchange(true)) return;
-    const char* proc = getprogname();
-    if (proc != nullptr &&
-        (std::strstr(proc, "auval") != nullptr ||
-         std::strstr(proc, "namzero") != nullptr)) {
-        return;
-    }
+void NamzeroProcessor::launch_instance_url() {
+    // Apri (o riporta davanti) l'app desktop su QUESTA istanza. Chiamato
+    // dall'editor al suo build, mai dal costruttore (il lancio durante il
+    // caricamento del progetto attivava l'app e la bloccava).
     const juce::URL url("namzero://instance/" +
                         juce::String(engine_.gui_iid().c_str()));
     url.launchInDefaultBrowser();
 }
 
+juce::AudioProcessorEditor* NamzeroProcessor::createEditor() {
+    launch_instance_url();
+    class Editor : public juce::AudioProcessorEditor {
+    public:
+        explicit Editor(NamzeroProcessor& p) : juce::AudioProcessorEditor(p) {
+            // La finestretta la disegna il host (un AU non puo' sostituirla
+            // con l'URL): dentro le cose utili. Il bersaglio della pagina
+            // e' deciso dall'URL stessa (?instance=<iid>): con piu'
+            // istanze, ogni finestra dell'app guarda la sua.
+            iid_.setText("istanza " + juce::String(p.engine().gui_iid().c_str()),
+                         juce::dontSendNotification);
+            addAndMakeVisible(iid_);
+            state_.setText("Canale GUI: " +
+                           juce::String(p.gui_endpoint_uri().c_str()),
+                           juce::dontSendNotification);
+            addAndMakeVisible(state_);
+            reopen_.setButtonText("Apri / riporta davanti la web UI");
+            reopen_.onClick = [&p]() { p.launch_instance_url(); };
+            addAndMakeVisible(reopen_);
+            setSize(300, 96);
+        }
+        void paint(juce::Graphics& g) override {
+            g.fillAll(juce::Colour(0xff1c1c20));
+        }
+        void resized() override {
+            auto area = getLocalBounds().reduced(10);
+            iid_.setBounds(area.removeFromTop(22));
+            state_.setBounds(area.removeFromTop(22));
+            area.removeFromTop(4);
+            reopen_.setBounds(area.removeFromTop(28));
+        }
+
+    private:
+        juce::Label iid_;
+        juce::Label state_;
+        juce::TextButton reopen_;
+    };
+    return new Editor(*this);
+}
 void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) {
     // La catena si costruisce/ricostituisce al rate del host (l'IR si
     // ricampiona nel suo prepare). Il cambio rate richiamato dal host

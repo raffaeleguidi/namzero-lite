@@ -27,11 +27,12 @@ public:
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
-    // Niente editor (I4, forma del 18-12): la web UI e' la GUI e si apre
-    // da sola alla creazione dell'istanza (namzero:// -> app desktop). Il
-    // host non mostra nessuna finestretta.
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool hasEditor() const override { return false; }
+    // Editor minimo con auto-apertura (I4, forma del 19-12): il click sul
+    // plugin nel host apre la web UI da sola. La finestretta la disegna il
+    // host (un AU non puo' sostituirla con un URL): la facciamo utile invece
+    // della vista generica dei parametri.
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "namzero-lite"; }
     bool acceptsMidi() const override { return true; }
@@ -59,7 +60,11 @@ public:
 private:
     void start_gui_client();
     void stop_gui_client();
-    void maybe_launch_desktop_app();
+    void launch_instance_url();
+    // Apre (o riporta davanti) l'app desktop su QUESTA istanza. Chiamato
+    // all'apertura dell'editor, mai alla creazione: il lancio al costruttore
+    // attivava l'app durante il caricamento del progetto (trovato sul vivo:
+    // la webview sopra GarageBand lo bloccava).
 
 private:
     namzero::Engine engine_;
