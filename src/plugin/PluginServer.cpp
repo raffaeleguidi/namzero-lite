@@ -115,14 +115,17 @@ std::string find_python() {
         env != nullptr && path_executable(env)) {
         return env;
     }
-    // Runtime Python incluso nel bundle (quando ci sara'): prima scelta.
+    // Runtime Python incluso nel bundle: prima scelta (indispensabile in
+    // sandbox: /usr/bin/python3 su macOS e' lo stub che chiama xcrun, vietato
+    // dentro App Sandbox — xcrun: cannot be used within an App Sandbox).
     const std::string res = plugin_resources_root();
     for (const char* rel : {"/python/bin/python3", "/python3/bin/python3"}) {
         const std::string cand = res + rel;
         if (path_executable(cand)) return cand;
     }
-    for (const char* sys : {"/usr/bin/python3", "/usr/local/bin/python3",
-                            "/opt/homebrew/bin/python3"}) {
+    // Fallback fuori sandbox (sviluppo): veri binari Homebrew, non lo stub.
+    for (const char* sys : {"/usr/local/bin/python3", "/opt/homebrew/bin/python3",
+                            "/usr/bin/python3"}) {
         if (path_executable(sys)) return sys;
     }
     return {};

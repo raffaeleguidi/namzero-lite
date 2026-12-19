@@ -67,6 +67,7 @@ else()
 endif()
 
 set(NAM_DIR "" CACHE PATH "Checkout di NeuralAmpModelerCore (abilita lo slot amp)")
+set(NAMZERO_PYTHON_RUNTIME "" CACHE PATH "Runtime Python portabile da includere nel bundle del plugin (es. python-build-standalone)")
 
 # Motore separato dalla shell del standalone (PIANO_PLUGIN.md, passo 1):
 # catena, stato del preset e comandi. Nessuna dipendenza dai backend
@@ -202,6 +203,13 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
           "${CMAKE_SOURCE_DIR}/web"
           "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>/Contents/Resources/server/web"
         COMMENT "copio server web nel bundle ${_fmt}")
+      if(NAMZERO_PYTHON_RUNTIME AND EXISTS "${NAMZERO_PYTHON_RUNTIME}/bin/python3")
+        add_custom_command(TARGET namzero_plugin_${_fmt} POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NAMZERO_PYTHON_RUNTIME}"
+            "$<TARGET_BUNDLE_DIR:namzero_plugin_${_fmt}>/Contents/Resources/python"
+          COMMENT "copio il runtime Python nel bundle ${_fmt}")
+      endif()
       if(APPLE)
         # Le risorse aggiunte dopo la firma JUCE invalidano la firma ad-hoc:
         # si rifirma il bundle (per la distribuzione servira' l'identita'
