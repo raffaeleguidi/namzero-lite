@@ -176,7 +176,11 @@ Su Mac Intel (x86_64), macOS 14.8.2, Scarlett Solo USB:
 - MIDI: verificato con una sorgente CoreMIDI virtuale che invia CC 20 (drive),
   CC 44 (boost), CC 10 (mod) - il motore reagisce come su Linux
 - `build-mac.sh`: bundle completo (motore, web UI, `config/`, modelli, IR,
-  `.icns`), firma ad-hoc, `check-web-js.sh` a posto
+  `.icns`) + bundle plugin AU/VST3 con server web e runtime Python, firma ad-hoc,
+  `check-web-js.sh` a posto
+- `package-mac.sh`: pacchetto di installazione `.pkg` (Installer nativo) con
+  app desktop + plugin AU/VST3; `pkgbuild`/`productbuild`, logo e icona nelle
+  pagine di benvenuto, postinstall che aggiorna LaunchServices
 - Icona: la `.icns` del bundle hash-a uguale a quella del repo, e NSImage la
   legge con 10 rappresentazioni (16…1024 px) prima di impostarla come icona
   del processo; l'aspetto in Dock e Cmd-Tab non è verificabile visivamente da

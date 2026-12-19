@@ -17,13 +17,31 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
 RUN_TESTS=1
-for arg in "$@"; do
-  case "$arg" in
-    --no-test) RUN_TESTS=0 ;;
+PYTHON_RUNTIME="${NAMZERO_PYTHON_RUNTIME:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-test) RUN_TESTS=0; shift ;;
+    --python-runtime)
+      [ $# -ge 2 ] || { echo "serve il percorso dopo --python-runtime" >&2; exit 2; }
+      PYTHON_RUNTIME="$2"; shift 2 ;;
+    --python-runtime=*) PYTHON_RUNTIME="${1#*=}"; shift ;;
     -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "opzione sconosciuta: $arg" >&2; exit 2 ;;
+    *) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
 done
+
+# Runtime Python portabile per il server interno del plugin (indispensabile in
+# sandbox GarageBand: /usr/bin/python3 e' uno stub xcrun vietato). Se non e'
+# indicato, si cerca un python-build-standalone di uv nella home.
+if [ -z "$PYTHON_RUNTIME" ]; then
+  for cand in "$HOME"/.local/share/uv/python/cpython-*/; do
+    [ -x "${cand}bin/python3" ] && PYTHON_RUNTIME="${cand%/}"
+  done
+fi
+if [ -n "$PYTHON_RUNTIME" ] && [ ! -x "$PYTHON_RUNTIME/bin/python3" ]; then
+  echo "errore: PYTHON_RUNTIME non valido (manca bin/python3): $PYTHON_RUNTIME" >&2
+  exit 1
+fi
 
 [ "$(uname -s)" = "Darwin" ] || { echo "questo script e' per macOS" >&2; exit 1; }
 
@@ -49,7 +67,15 @@ fi
 # ── motore ────────────────────────────────────────────────────────────────
 BUILD=build-mac
 echo "== compilo ($BUILD)"
-cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release "${NAM_ARG[@]}" >/dev/null
+PY_ARG=()
+if [ -n "$PYTHON_RUNTIME" ]; then
+  PY_ARG=(-DNAMZERO_PYTHON_RUNTIME="$PYTHON_RUNTIME")
+  echo "   runtime Python plugin: $PYTHON_RUNTIME"
+else
+  echo "   ATTENZIONE: nessun runtime Python per il plugin (usa --python-runtime);"
+  echo "   il server interno del plugin userebbe python di sistema (in sandbox GB non va)"
+fi
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release "${NAM_ARG[@]}" "${PY_ARG[@]}" >/dev/null
 cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)" | grep -Ev '^\[[0-9]+/[0-9]+\] (Building|Linking)' || true
 
 if [ "$RUN_TESTS" = 1 ]; then
@@ -184,7 +210,42 @@ if command -v codesign >/dev/null 2>&1; then
     || echo "   ATTENZIONE: firma ad-hoc non riuscita (il bundle si apre lo stesso)"
 fi
 
+# ── plugin AU/VST3 (se JUCE e' presente) ──────────────────────────────────
+if [ -d third_party/JUCE ]; then
+  echo "== assemblo i bundle plugin"
+  stage_plugin() {
+    local src="$1" dst="$2" label="$3"
+    [ -d "$src" ] || { echo "   ATTENZIONE: $label assente in $src"; return 0; }
+    rm -rf "$dst"
+    cp -R "$src" "$dst"
+    # Le risorse del plugin: server web + runtime Python portabile.
+    mkdir -p "$dst/Contents/Resources/server"
+    rsync -a --delete --exclude '__pycache__' "$REPO/web/" "$dst/Contents/Resources/server/web/"
+    if [ -n "$PYTHON_RUNTIME" ]; then
+      rm -rf "$dst/Contents/Resources/python"
+      mkdir -p "$dst/Contents/Resources/python"
+      rsync -a "$PYTHON_RUNTIME/" "$dst/Contents/Resources/python/"
+    fi
+    if [ "$(basename "$src")" = "namzero-lite.vst3" ]; then
+      # Lo struct contiene un bundle interno; la firma --deep lo copre.
+      :
+    fi
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --force --deep --sign - "$dst" >/dev/null 2>&1 || true
+    fi
+    echo "   $label: $dst ($(du -sh "$dst" | cut -f1))"
+  }
+  AU_SRC="$BUILD/namzero_plugin_artefacts/Release/AU/namzero-lite.component"
+  VST3_SRC="$BUILD/namzero_plugin_artefacts/Release/VST3/namzero-lite.vst3"
+  stage_plugin "$AU_SRC" "dist/namzero-lite.component" "AU"
+  stage_plugin "$VST3_SRC" "dist/namzero-lite.vst3" "VST3"
+else
+  echo "   third_party/JUCE assente: salto i bundle plugin (solo app desktop)"
+fi
+
 echo
 echo "pronto: $REPO/$APP"
 echo "   contenuto: $(du -sh "$APPDIR" | cut -f1) in $APPDIR"
+echo "   plugin:   dist/namzero-lite.component, dist/namzero-lite.vst3"
 echo "   installa con: ./scripts/install-mac.sh"
+echo "   pacchetto:    ./scripts/package-mac.sh"

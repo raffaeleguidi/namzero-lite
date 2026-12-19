@@ -49,13 +49,48 @@ fi
 echo "== preparo l'ambiente Python (PyObjC)"
 ./scripts/macos-venv.sh create
 
+# ── plugin AU/VST3 ────────────────────────────────────────────────────────
+install_plugin() {
+  local src="$1" dir="$2" name="$3" label="$4"
+  if [ ! -d "$src" ]; then
+    echo "   ATTENZIONE: $label assente ($src), salto: lancia prima ./scripts/build-mac.sh"
+    return 0
+  fi
+  mkdir -p "$dir"
+  rm -rf "$dir/$name"
+  cp -R "$src" "$dir/$name"
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$dir/$name" >/dev/null 2>&1 || true
+  fi
+  echo "   $label: $dir/$name"
+}
+echo "== installo i plugin"
+install_plugin "dist/namzero-lite.component" \
+  "$HOME/Library/Audio/Plug-Ins/Components" "namzero-lite.component" "AU"
+install_plugin "dist/namzero-lite.vst3" \
+  "$HOME/Library/Audio/Plug-Ins/VST3" "namzero-lite.vst3" "VST3"
+
+if command -v auval >/dev/null 2>&1 && [ -d "$HOME/Library/Audio/Plug-Ins/Components/namzero-lite.component" ]; then
+  if auval -v aufx Nzr0 Nmzr 2>/dev/null | grep -q "AU VALIDATION SUCCEEDED"; then
+    echo "   auval: PASS (il plugin AU e' valido per i DAW)"
+  else
+    echo "   ATTENZIONE: auval non ha validato l'AU (riavvia GarageBand o controlla il log)"
+  fi
+fi
+
 echo
 echo "installato: $DEST/namzero-lite.app"
 echo "avvia con:  open \"$DEST/namzero-lite.app\""
+echo "plugin:     ~/Library/Audio/Plug-Ins/Components/namzero-lite.component"
+echo "            ~/Library/Audio/Plug-Ins/VST3/namzero-lite.vst3"
 echo
 echo "Al primo avvio macOS puo' chiedere di confermare l'apertura di un'app"
 echo "non firmata da uno sviluppatore: click destro sull'app -> Apri."
+echo "In GarageBand: riavvia l'app, poi traccia -> plugin -> Audio Units ->"
+echo "Effect -> namzero -> namzero-lite. La finestra del plugin mostra la GUI."
 echo
 echo "config per-utente: ~/.config/namzero"
 echo "dati (modelli, IR): ~/.local/share/namzero"
 echo "log del launcher:  ~/.local/state/namzero/namzero-lite-gui.log"
+echo "log del server interno del plugin (in GarageBand):"
+echo "  ~/Library/Containers/com.apple.garageband10/Data/.local/share/namzero/state/plugin-server.log"

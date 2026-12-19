@@ -172,9 +172,18 @@ Stessa applicazione, stesso motore, stessa web UI: cambiano solo audio
 (CoreAudio) e MIDI (CoreMIDI). Un `.app`, nessun `sudo`, nessun servizio.
 
 ```sh
-./scripts/build-mac.sh      # compila, esegue i test, crea dist/namzero-lite.app
-./scripts/install-mac.sh    # copia in /Applications e prepara il venv (PyObjC)
+./scripts/build-mac.sh      # compila e crea dist/namzero-lite.app + plugin AU/VST3
+./scripts/install-mac.sh    # copia app e plugin per l'utente e prepara il venv
+./scripts/package-mac.sh    # crea l'installer .pkg (app desktop + plugin AU/VST3)
 ```
+
+Il pacchetto `.pkg` (`dist/namzero-lite-<versione>-macos-<arch>.pkg`) installa
+in `/Applications` l'app desktop/standalone e in `/Library/Audio/Plug-Ins` i
+plugin AU (`Components/namzero-lite.component`, per GarageBand/Logic) e VST3
+(`VST3/namzero-lite.vst3`), ciascuno con la web UI incorporata e il proprio
+server Python nel bundle. In GarageBand: riavvia, aggiungi il plugin a una
+traccia (Audio Units → Effect → namzero → namzero-lite) e la finestra del
+plugin mostra la GUI.
 
 Al primo avvio macOS chiede il permesso **microfono** (serve: è l'ingresso
 della chitarra) e, siccome il bundle è firmato ad-hoc, va aperto con click
