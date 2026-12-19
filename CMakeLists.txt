@@ -16,6 +16,13 @@ if(MSVC)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
+# Su aarch64 Linux char e' unsigned per default: l'header WDL del
+# ResamplingContainer (NAM) contiene un'asserzione che non compila in quel
+# caso. -fsigned-char allinea l'ABI del compilatore a x86/macOS; il codice
+# non dipende dalla signedness di char.
+if(UNIX AND NOT APPLE)
+  add_compile_options(-fsigned-char)
+endif()
 
 find_package(Threads REQUIRED)
 
@@ -111,7 +118,7 @@ target_link_libraries(namzero-lite PRIVATE ${NAMZERO_PLATFORM_LIBS} Threads::Thr
 # Presente solo se third_party/JUCE c'e' (clonato una volta, branch 8.x): il
 # build del resto del progetto non deve richiederlo. GarageBand parla solo AU;
 # il VST3 esce dallo stesso target per Reaper e il debug.
-if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
+if(APPLE AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
   add_subdirectory(third_party/JUCE)
 
   # JUCE vuole una versione per il bundle; e' quella del progetto.
@@ -435,11 +442,18 @@ add_test(NAME engine_swap COMMAND engine_swap_test)
 if(NAM_DIR)
   add_executable(nam_resample_test test/nam_resample_test.cpp src/dsp/nam_slot.cpp)
   target_include_directories(nam_resample_test PRIVATE src third_party "${NAM_DIR}")
-  target_link_libraries(nam_resample_test PRIVATE nam_core Threads::Threads)
+  target_link_libraries(nam_resample_test PRIVATE Threads::Threads)
   target_compile_definitions(nam_resample_test PRIVATE NAMZERO_HAVE_NAM=1)
   target_compile_features(nam_resample_test PRIVATE cxx_std_20)
   if(APPLE)
-    target_link_libraries(nam_resample_test PRIVATE "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+    target_link_libraries(nam_resample_test PRIVATE nam_core
+      "-Wl,-force_load,$<TARGET_FILE:nam_core>")
+  elseif(MSVC)
+    target_link_libraries(nam_resample_test PRIVATE nam_core)
+    target_link_options(nam_resample_test PRIVATE "/WHOLEARCHIVE:$<TARGET_FILE:nam_core>")
+  else()
+    target_link_libraries(nam_resample_test PRIVATE
+      -Wl,--whole-archive nam_core -Wl,--no-whole-archive)
   endif()
   add_test(NAME nam_resample
            COMMAND nam_resample_test
