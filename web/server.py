@@ -250,6 +250,22 @@ def _start_gui_manager():
     threading.Thread(target=_manager_accept, args=(sock,), daemon=True).start()
 
 
+def _target_instance():
+    """Bersaglio plugin per questa richiesta, o None per il percorso fisso
+    (device/standalone). ?instance=last e' il default della UI: quando non
+    c'e' nessun plugin collegato ricade sul motore fisso, altrimenti la
+    pagina dello standalone direbbe 'istanza last non collegata'."""
+    key = _INSTANCE_PID
+    if key is None:
+        return None
+    if key == "last":
+        try:
+            return key if _plugin_ctx("last") is not None else None
+        except LookupError:
+            return None
+    return key
+
+
 def _plugin_once(key, payload):
     try:
         ctx = _plugin_ctx(key)
@@ -359,8 +375,9 @@ _RETRYABLE = {"state", "slot", "reload", "param", "set", "file", "save",
 
 
 def _ctl_once(payload):
-    if _INSTANCE_PID is not None:
-        return _plugin_once(_INSTANCE_PID, payload)
+    target = _target_instance()
+    if target is not None:
+        return _plugin_once(target, payload)
     s = _ctl_open()
     try:
         f = s.makefile("rwb")
@@ -406,14 +423,15 @@ def ctl(payload):
     # Istanza plugin non collegata = risposta definitiva, non un momento di
     # transizione: si esce subito invece di consumare la finestra di retry
     # (che e' pensata per il re-exec del motore fisso).
-    if _INSTANCE_PID is not None:
+    target = _target_instance()
+    if target is not None:
         try:
-            missing = _plugin_ctx(_INSTANCE_PID) is None
+            missing = _plugin_ctx(target) is None
         except LookupError as exc:
             raise OSError(str(exc))
         if missing:
             raise OSError("istanza %s non collegata al server GUI (apri la "
-                          "finestra del plugin)" % _INSTANCE_PID)
+                          "finestra del plugin)" % target)
     # Il cambio preset rilancia il motore (~300-500 ms): la socket sparisce e
     # ricompare, e la connessione puo' cadere anche dopo il connect se l'exec
     # avviene nel mezzo. Si ripete per ~4 s invece di rispondere 503: la UI
@@ -2125,8 +2143,9 @@ a{color:#4fd1c5}
     def do_GET(self):
         self._pick_instance()
         if self.path.split("?", 1)[0] == "/api/events":
-            if _INSTANCE_PID is not None:
-                self._sse_plugin(_INSTANCE_PID)
+            target = _target_instance()
+            if target is not None:
+                self._sse_plugin(target)
             else:
                 self._sse()
             return

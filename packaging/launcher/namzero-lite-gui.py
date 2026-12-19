@@ -1091,7 +1091,11 @@ class Launcher:
 
         if getattr(self.args, "no_engine", False):
             self._note("--no-engine: motore non avviato")
-        elif getattr(self.args, "auto_engine", False):
+        else:
+            # L'app desktop e' lo standalone: il motore parte da solo
+            # all'apertura (il plugin ha la sua webview e il suo server
+            # interno, non passa piu' dall'app desktop). Se il motore e'
+            # gia' attivo (es. servizio systemd) si usa quello.
             if engine_running():
                 self._note(
                     "motore gia' attivo (lock %s): non ne avvio un secondo"
@@ -1100,15 +1104,6 @@ class Launcher:
                 self._warn_engine_running()
             else:
                 self._start_engine()
-        else:
-            # Default dall'era plugin (PIANO_PLUGIN.md I5): l'app e' la GUI
-            # dei plugin, e un motore locale e' CPU sottratta al DAW. Il
-            # motore standalone si avvia su richiesta (menu/bottone:
-            # request_engine) — la web UI lo vede appena ascolta.
-            self._note(
-                "motore non avviato (modalita' GUI): avvialo dal menu per "
-                "suonare standalone"
-            )
 
         self._wait_deadline = time.monotonic() + WAIT_TIMEOUT_S
         return True
@@ -1507,9 +1502,8 @@ def parse_args(argv=None):
         "--engine",
         dest="auto_engine",
         action="store_true",
-        help="avvia il motore standalone all'apertura (il default e' NON "
-        "avviarlo: l'app e' la GUI dei plugin, e un motore locale ruba CPU "
-        "al DAW; per suonare standalone si attiva da menu/bottone)",
+        help="compatibilita': il motore standalone ora parte sempre "
+        "all'apertura (usare --no-engine per non avviarlo)",
     )
     parser.add_argument(
         "--debug",
