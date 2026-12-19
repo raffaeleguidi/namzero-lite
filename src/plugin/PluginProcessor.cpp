@@ -280,6 +280,8 @@ void NamzeroProcessor::prepareToPlay(double sample_rate, int samples_per_block) 
                         static_cast<std::size_t>(samples_per_block));
     prepared_rate_.store(sample_rate);
     scratch_.assign(static_cast<std::size_t>(samples_per_block) * 2, 0.0f);
+    mute_coef_ = 1.0f - std::exp(-1.0f / (0.004f * static_cast<float>(sample_rate)));
+    mute_gain_ = 1.0f;
     setLatencySamples(static_cast<int>(engine_.chain_latency()));
     start_tuner_thread();
 }
@@ -381,10 +383,14 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     // Il cambio preset in-process (E6) attraversa il ChainSwap con crossfade.
     engine_.process_chain(interleaved, static_cast<std::size_t>(frames));
     const float mg = engine_.master_gain.load(std::memory_order_relaxed);
+    const float mute_target =
+        engine_.tuner_muted.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
     float* out_l = buffer.getWritePointer(0);
     float* out_r = in_ch > 1 ? buffer.getWritePointer(1) : out_l;
     for (int i = 0; i < frames; ++i) {
-        const float x = soft_clip(interleaved[static_cast<std::size_t>(i) * 2] * mg);
+        mute_gain_ += (mute_target - mute_gain_) * mute_coef_;
+        if (std::fabs(mute_target - mute_gain_) < 1e-4f) mute_gain_ = mute_target;
+        const float x = soft_clip(interleaved[static_cast<std::size_t>(i) * 2] * mg) * mute_gain_;
         out_l[i] = x;
         out_r[i] = x;
         interleaved[static_cast<std::size_t>(i) * 2] = x;

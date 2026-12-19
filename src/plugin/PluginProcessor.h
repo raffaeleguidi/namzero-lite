@@ -84,6 +84,9 @@ private:
     std::atomic<bool> tuner_stop_{false};
     std::thread tuner_thread_;
     namzero::Meter meter_;
+    // Mute dell'accordatore: rampa ~4 ms come nello standalone.
+    float mute_gain_ = 1.0f;
+    float mute_coef_ = 0.001f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NamzeroProcessor)
 };

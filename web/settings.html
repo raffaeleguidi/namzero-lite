@@ -232,8 +232,6 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
           aria-controls="panel-audio" aria-selected="false" tabindex="-1">Interfaccia audio</button>
   <button class="tab" type="button" role="tab" id="tab-wifi" data-tab="wifi"
           aria-controls="panel-wifi" aria-selected="false" tabindex="-1">WiFi</button>
-  <button class="tab" type="button" role="tab" id="tab-tuner" data-tab="tuner"
-          aria-controls="panel-tuner" aria-selected="false" tabindex="-1">Accordatore</button>
   <button class="tab" type="button" role="tab" id="tab-preset" data-tab="preset"
           aria-controls="panel-preset" aria-selected="false" tabindex="-1">Preset</button>
   <button class="tab" type="button" role="tab" id="tab-midi" data-tab="midi"
@@ -327,11 +325,6 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   è attivo viene riavviato).</p>
 </div></section>
 </div>
-<div class="panel" id="panel-tuner" role="tabpanel" aria-labelledby="tab-tuner" hidden>
-<section>
-  <h2>Accordatore</h2>
-  <div class="field"><label for="tuner-ref">Riferimento A4 (Hz)</label>
-    <input id="tuner-ref" type="number" min="415" max="450" step="0.1" value="440"></div>
   <div class="field"><label for="tuner-tr">Transpose (semitoni)</label>
     <input id="tuner-tr" type="number" min="-6" max="6" step="1" value="0"></div>
   <p id="tuner-eff" class="hint">Riferimento effettivo: 440.0 Hz</p>
@@ -831,73 +824,6 @@ function refreshAudioStatus() {
   }).catch(() => {});
 }
 setInterval(refreshAudioStatus, 5000);
-
-// ── Accordatore: riferimento/transpose ─────────────────────────────────────
-// I valori arrivano dallo stato del motore (blocco "tuner", salvato in
-// config/presets.json). Il salvataggio manda prima il comando tuner (live) e
-// poi save_options (persistenza), così dopo un riavvio vengono riletti.
-const TUNER_REF_MIN = 415;
-const TUNER_REF_MAX = 450;
-
-function $(id) { return document.getElementById(id); }
-function clampRef(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return 440;
-  return Math.min(TUNER_REF_MAX, Math.max(TUNER_REF_MIN, Math.round(n * 10) / 10));
-}
-function clampTr(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return 0;
-  return Math.min(6, Math.max(-6, Math.round(n)));
-}
-function effectiveRef(ref, tr) { return ref * Math.pow(2, tr / 12); }
-function renderTuner() {
-  const ref = clampRef($("tuner-ref").value);
-  const tr = clampTr($("tuner-tr").value);
-  $("tuner-eff").textContent = "Riferimento effettivo: " +
-    effectiveRef(ref, tr).toFixed(1) + " Hz" + (tr ? " (transpose " + (tr > 0 ? "+" : "") + tr + ")" : "");
-}
-function readTunerForm() {
-  const ref = clampRef($("tuner-ref").value);
-  const tr = clampTr($("tuner-tr").value);
-  $("tuner-ref").value = ref.toFixed(1);
-  $("tuner-tr").value = tr;
-  renderTuner();
-  return {reference_hz: ref, transpose: tr};
-}
-function saveTuner() {
-  const vals = readTunerForm();
-  $("tuner-msg").textContent = "…";
-  fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"},
-                     body:JSON.stringify({cmd:"tuner", reference_hz:vals.reference_hz, transpose:vals.transpose})})
-    .then(r => r.json()).then(j => {
-      if (j && j.error) throw new Error(j.error);
-      return fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"},
-                                body:JSON.stringify({cmd:"save_options"})});
-    })
-    .then(r => r.json()).then(j => {
-      if (j && j.error) throw new Error(j.error);
-      $("tuner-msg").textContent = "Salvato ✓";
-      setTimeout(() => { $("tuner-msg").textContent = ""; }, 1500);
-      loadTuner();
-    })
-    .catch(err => { $("tuner-msg").textContent = "Errore: " + err.message; });
-}
-function loadTuner(attempt = 0) {
-  fetch("/api/state").then(r => r.json()).then(st => {
-    if (!st || st.error || !st.tuner) throw new Error("stato tuner assente");
-    $("tuner-ref").value = clampRef(st.tuner.reference_hz).toFixed(1);
-    $("tuner-tr").value = clampTr(st.tuner.transpose);
-    renderTuner();
-  }).catch(() => {
-    if (attempt < 5) setTimeout(() => loadTuner(attempt + 1), 800);
-  });
-}
-$("tuner-ref").oninput = renderTuner;
-$("tuner-tr").oninput = renderTuner;
-$("tuner-ref").onchange = saveTuner;
-$("tuner-tr").onchange = saveTuner;
-$("tuner-save").onclick = saveTuner;
 
 // ── Upload modelli/IR ──────────────────────────────────────────────────────
 function upload(kind, inp) {
@@ -2021,7 +1947,6 @@ fetch("/api/ping").then(r => r.json()).then(j => {
 initTabs();
 loadMode();
 loadAudioForm();
-loadTuner();
 loadNam();
 loadFiles();
 loadWifi();

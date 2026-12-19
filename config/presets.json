@@ -50,7 +50,7 @@
   },
   "start_slot": -1,
   "tuner": {
-    "reference_hz": 415.3,
+    "reference_hz": 440.0,
     "transpose": 0
   },
   "audio": {

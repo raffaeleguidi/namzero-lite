@@ -259,10 +259,11 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
 #tuner-modal.in-tune #tuner-note, #tuner-modal.in-tune #tuner-octave { color:#4fd1c5; text-shadow:0 0 22px rgba(79,209,197,.35); }
 #tuner-note, #tuner-octave { transition:color .12s, text-shadow .12s; }
 #tuner-cents-label { text-align:center; margin-top:4px; font-size:15px; color:#8b93a7; font-variant-numeric:tabular-nums; }
-.tuner-info { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; }
+.tuner-info { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:14px; }
 .tuner-info div { background:#12151b; border:1px solid #2c3240; border-radius:10px; padding:8px; text-align:center; }
 .tuner-info span { display:block; font-size:10px; text-transform:uppercase; letter-spacing:1px; color:#8b93a7; }
 .tuner-info b { font-size:18px; font-variant-numeric:tabular-nums; }
+.tuner-info input { width:100%; box-sizing:border-box; background:#0c0f14; color:#e6e9ef; border:1px solid #2c3240; border-radius:6px; padding:4px 4px; font-size:16px; text-align:center; font-variant-numeric:tabular-nums; }
 .tuner-actions { display:flex; gap:10px; margin-top:14px; }
 .tuner-actions .act { flex:1; min-height:48px; font-size:15px; }
 #tuner-mute.on { background:#2563eb; border-color:#2563eb; color:#fff; }
@@ -272,7 +273,9 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
   .tuner-panel { width:100%; height:100%; max-height:100%; border-radius:14px;
     padding:10px 12px 14px; display:flex; flex-direction:column; justify-content:center; }
   #tuner-note { font-size:clamp(104px,38vw,200px); }
+  .tuner-info { grid-template-columns:repeat(2,1fr); }
   .tuner-info b { font-size:15px; }
+  .tuner-info input { font-size:14px; }
 }
 /* Progressiva: sotto i 720 px l'header resta su una riga (titolo, [slot] +
    combo, hamburger) e undo/Salva/settings passano nel menu. Il resto del layout
@@ -374,9 +377,11 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
     <div id="tuner-cents-label">—</div>
     <div class="tuner-info">
       <div><span>Frequenza</span><b id="tuner-freq">—</b></div>
-      <div><span>Riferimento</span><b id="tuner-ref">440.0</b></div>
+      <div><span>La4 (Hz)</span><input id="tuner-ref" type="number" min="415" max="450" step="0.1" value="440.0" aria-label="Riferimento La4 in Hz"></div>
+      <div><span>Transpose</span><input id="tuner-tr" type="number" min="-6" max="6" step="1" value="0" aria-label="Transpose in semitoni"></div>
       <div><span>Confidenza</span><b id="tuner-conf">—</b></div>
     </div>
+    <p class="tuner-hint" id="tuner-eff" style="margin-top:6px;min-height:0">Riferimento effettivo: 440.0 Hz</p>
     <div class="tuner-actions">
       <button class="act" id="tuner-mute" type="button">Muto</button>
       <button class="act primary" id="tuner-close2" type="button">Chiudi</button>
@@ -1084,6 +1089,8 @@ const tunerNeedleEl = document.getElementById("tuner-needle");
 const tunerCentsEl = document.getElementById("tuner-cents-label");
 const tunerFreqEl = document.getElementById("tuner-freq");
 const tunerRefEl = document.getElementById("tuner-ref");
+const tunerTrEl = document.getElementById("tuner-tr");
+const tunerEffEl = document.getElementById("tuner-eff");
 const tunerConfEl = document.getElementById("tuner-conf");
 const tunerMuteBtn = document.getElementById("tuner-mute");
 const tunerHintEl = document.getElementById("tuner-hint");
@@ -1117,10 +1124,18 @@ function renderTuner(t) {
     ? (cents >= 0 ? "+" : "") + cents.toFixed(1) + " cent"
     : "—";
   tunerFreqEl.textContent = t.freq > 0 ? (+t.freq).toFixed(1) : "—";
-  const ref = Number(t.effective_reference_hz || t.reference_hz || 440);
-  let refTxt = ref.toFixed(1) + " Hz";
-  if (t.transpose) refTxt += " (" + (t.transpose > 0 ? "+" : "") + t.transpose + " st)";
-  tunerRefEl.textContent = refTxt;
+  const refHz = Number(t.reference_hz || 440);
+  const tr = Number(t.transpose || 0);
+  if (tunerRefEl && document.activeElement !== tunerRefEl) {
+    tunerRefEl.value = refHz.toFixed(1);
+  }
+  if (tunerTrEl && document.activeElement !== tunerTrEl) {
+    tunerTrEl.value = String(tr);
+  }
+  const ref = Number(t.effective_reference_hz || refHz * Math.pow(2, tr / 12));
+  let refTxt = "Riferimento effettivo: " + ref.toFixed(1) + " Hz";
+  if (tr) refTxt += " (transpose " + (tr > 0 ? "+" : "") + tr + ")";
+  if (tunerEffEl) tunerEffEl.textContent = refTxt;
   tunerConfEl.textContent = hasNote ? Math.round((Number(t.confidence) || 0) * 100) + "%" : "—";
   tunerMuteBtn.classList.toggle("on", !!t.muted);
   tunerMuteBtn.textContent = t.muted ? "Muto ON" : "Muto";
@@ -1161,6 +1176,28 @@ document.getElementById("tuner-close").onclick = closeTuner;
 document.getElementById("tuner-close2").onclick = closeTuner;
 tunerModal.addEventListener("click", (e) => { if (e.target === tunerModal) closeTuner(); });
 tunerMuteBtn.onclick = () => tunerCmd({cmd:"tuner", mute: !(last?.tuner?.muted)});
+function clampTunerRef(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 440;
+  return Math.min(450, Math.max(415, Math.round(n * 10) / 10));
+}
+function clampTunerTr(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(6, Math.max(-6, Math.round(n)));
+}
+function saveTunerSettings() {
+  if (!tunerRefEl || !tunerTrEl) return;
+  const ref = clampTunerRef(tunerRefEl.value);
+  const tr = clampTunerTr(tunerTrEl.value);
+  tunerRefEl.value = ref.toFixed(1);
+  tunerTrEl.value = String(tr);
+  tunerCmd({cmd:"tuner", reference_hz:ref, transpose:tr}).then(() => {
+    return tunerCmd({cmd:"save_options"}, false);
+  }).then(() => refresh());
+}
+tunerRefEl.onchange = saveTunerSettings;
+tunerTrEl.onchange = saveTunerSettings;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && tunerOpen) closeTuner(); });
 
 let failCount = 0;
