@@ -444,6 +444,29 @@ PYEOF
         rmdir "$DNS_DIR" 2>/dev/null || true
     fi
 
+    # ── migrazione dalle unit manuali (scripts/install.sh) ────────────────
+    # Un checkout installato a mano copia le unit in /etc/systemd/system/,
+    # che ha precedenza su /lib/systemd/system/: dopo l'upgrade systemd
+    # riavvierebbe il vecchio path (/home/pi/namzero-lite/...) servendo la
+    # web UI di una versione fa. Si spostano nei backup e si lascia vincere
+    # la unit del pacchetto.
+    if [ -d /etc/systemd/system ]; then
+        for u in namzero-lite namzero-web namzero-ble-bridge namzero-wifi \
+                 cpu-performance; do
+            f="/etc/systemd/system/$u.service"
+            if [ -f "$f" ] && [ ! -L "$f" ]; then
+                if systemd_running; then
+                    systemctl stop "$u.service" >/dev/null 2>&1 || true
+                fi
+                install -d -m 0755 "$STATE/backups/systemd"
+                cp -a "$f" "$STATE/backups/systemd/$u.service.$(date +%Y%m%d%H%M%S)" \
+                    >/dev/null 2>&1 || true
+                rm -f "$f"
+                log "unit systemd fuori pacchetto spostata in $STATE/backups/systemd: $u.service"
+            fi
+        done
+    fi
+
     # ── systemd ───────────────────────────────────────────────────────────
     if command -v systemctl >/dev/null 2>&1; then
         systemctl daemon-reload >/dev/null 2>&1 || true

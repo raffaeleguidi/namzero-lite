@@ -7,6 +7,24 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [0.3.4] — 2026-12-21
+
+Correzione dell'installer Linux: l'upgrade da un'installazione manuale da
+checkout (o da una versione precedente) ora sostituisce davvero i servizi.
+
+### Corretto
+
+- **Il postinst mette da parte le unit systemd in `/etc/systemd/system/`**
+  (create da `scripts/install.sh`): avevano precedenza su quelle del pacchetto
+  in `/lib/systemd/system/`, così dopo l'aggiornamento `namzero-web` restava
+  il vecchio processo su `/home/pi/namzero-lite` e la web UI sembrava di
+  diverse versioni prima. Ora vengono fermate, salvate in
+  `/var/lib/namzero/backups/systemd/` e riavviate quelle del pacchetto
+  (`/opt/namzero-lite`).
+- Sul Pi/arm64 le dipendenze GUI (`python3-gi`, `gir1.2-gtk-3.0`,
+  `gir1.2-webkit2-4.1`) sono nei `Suggests`: niente download di ~250 MB di
+  WebKit in modalità servizio.
+
 ## [0.3.3] — 2026-12-19
 
 Release del plugin macOS: la stessa Engine del motore standalone ora gira
