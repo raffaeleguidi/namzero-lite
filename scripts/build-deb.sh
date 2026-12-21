@@ -392,6 +392,24 @@ sed -e "s/@VERSION@/$VERSION/g" \
     -e "s/@ARCH@/$ARCH/g" \
     -e "s/@INSTALLED_SIZE@/$INSTALLED_SIZE/g" \
     packaging/control.in >"$STAGE/DEBIAN/control"
+# Sul Pi/arm64 la modalita' predefinita e' service (headless): GTK/WebKit sono
+# solo un extra per chi vuole la finestra desktop. Tenerli nei Recommends
+# faceva scaricare ~250 MB di WebKit/ffmpeg anche dove non servono — e su
+# liste apt vecchie produceva una raffica di 404. Su amd64 (desktop)
+# restano Recommends.
+if [ "$ARCH" = "arm64" ]; then
+  python3 - "$STAGE/DEBIAN/control" <<'PYGUI'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ("Recommends: bluez, network-manager, dnsmasq-base, sudo, python3-gi,\n"
+       " gir1.2-gtk-3.0, gir1.2-webkit2-4.1")
+new = ("Recommends: bluez, network-manager, dnsmasq-base, sudo\n"
+       "Suggests: python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1")
+assert old in s, "blocco Recommends non trovato in control"
+open(p, "w").write(s.replace(old, new))
+PYGUI
+fi
 
 {
   echo /etc/default/namzero

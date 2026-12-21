@@ -11,9 +11,22 @@ restano validi per lo sviluppo sul checkout git). Il piano generale e' in
 ## Installazione
 
 ```bash
-sudo apt install ./namzero-lite_0.1.0_arm64.deb   # Raspberry Pi
-sudo apt install ./namzero-lite_0.1.0_amd64.deb   # laptop Ubuntu
+sudo apt update   # indispensabile: liste vecchie danno 404 sui pacchetti Debian
+sudo apt install ./namzero-lite_0.3.3_arm64.deb   # Raspberry Pi
+sudo apt install ./namzero-lite_0.3.3_amd64.deb   # laptop Ubuntu
 ```
+
+Sul Pi in modalità servizio si può evitare l'intero stack grafico (WebKit,
+GTK, ffmpeg, ~250 MB) con `--no-install-recommends`; su arm64 le dipendenze
+GUI sono già nei `Suggests`, non nei `Recommends`:
+
+```bash
+sudo NAMZERO_INSTALL_MODE=service apt install --no-install-recommends \
+  ./namzero-lite_0.3.3_arm64.deb
+```
+
+Se in seguito si vuole aprire la finestra desktop sul Pi:
+`sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1`.
 
 In modalita' servizio l'installazione parte da sola: crea l'utente `namzero`,
 il venv del bridge, applica le capability, abilita e avvia le unit. La web UI
