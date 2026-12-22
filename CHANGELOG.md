@@ -7,6 +7,20 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [0.3.5] — 2026-12-22
+
+Correzioni WiFi/UI dopo la prova sul Pi.
+
+### Corretto
+
+- **Impostazioni → WiFi non funzionava**: la rimozione del pannello Accordatore
+  aveva portato via anche `function $()` da `settings.html`; tutto lo script
+  della pagina si fermava (`ReferenceError`), quindi niente elenco reti né
+  pulsante Aggiungi. Ripristinato, tolti HTML/tab orfani e `tuner` da `TABS`.
+- **`namzero-wifi` staccava la WiFi di casa all'avvio**: ora aspetta fino a
+  25 s che NetworkManager porti su la STA prima di decidere l'AP di fallback.
+- Campo password WiFi (`w-pass`) di tipo `password`.
+
 ## [0.3.4] — 2026-12-21
 
 Correzione dell'installer Linux: l'upgrade da un'installazione manuale da

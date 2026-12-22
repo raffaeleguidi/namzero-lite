@@ -315,6 +315,9 @@ if [ -d irs ]; then
     unzip -j -o -q "$z" '*.wav' -d "$STAGE/opt/$PKG/irs-factory/" 2>/dev/null || \
       echo "ATTENZIONE: non riesco a estrarre $z" >&2
   done < <(find irs -name '*.zip' -print0)
+  # Le varianti G12-EVH (80 file, dallo zip Celestion) non vengono usate da
+  # nessun preset e gonfiano il pacchetto: fuori dal .deb.
+  find "$STAGE/opt/$PKG/irs-factory" -maxdepth 1 -type f -name 'G12-EVH*' -delete
 fi
 ir_count="$(find "$STAGE/opt/$PKG/irs-factory" -name '*.wav' | wc -l | tr -d ' ')"
 if [ "$ir_count" -eq 0 ]; then
