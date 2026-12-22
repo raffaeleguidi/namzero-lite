@@ -36,6 +36,7 @@ AP_CON = "namzero-lite-ap"
 DEFAULT_AP = {"enabled": True, "ssid": "namzero-lite", "password": "namzero-lite"}
 WEB_PORT = 8080
 
+STARTUP_LINK_WAIT = 25.0       # all'avvio: attesa che NetworkManager porti su la STA
 STARTUP_WINDOW = 10.0          # secondi per trovare una rete nota all'avvio
 STA_CHECK_INTERVAL = 30.0      # controllo dello stato STA
 AP_SCAN_INTERVAL = 50.0        # in AP: ogni quanto cercare reti note
@@ -695,6 +696,21 @@ def run_daemon(config_path: str, once: bool = False) -> int:
     status = device_status()
     log("avvio: mode=%s connessione=%s ssid=%s ip=%s", status["mode"],
         status["connection"] or "-", status["ssid"] or "-", status["ip"] or "-")
+
+    # NetworkManager parte insieme a noi: all'avvio la STA puo' essere ancora
+    # in fase di connessione (GENERAL.STATE != 100). Senza questa attesa il
+    # servizio crede "nessun link", non trova la rete di casa in wifi.json e
+    # accende l'AP di fallback staccando la connessione che stava salendo.
+    if status["mode"] == "none" and not STOP:
+        deadline = time.time() + STARTUP_LINK_WAIT
+        while not STOP and time.time() < deadline:
+            sleep_s(1.0)
+            status = device_status()
+            if status["mode"] in ("sta", "ap"):
+                break
+        log("dopo attesa link: mode=%s connessione=%s ssid=%s ip=%s",
+            status["mode"], status["connection"] or "-",
+            status["ssid"] or "-", status["ip"] or "-")
 
     if status["mode"] == "ap":
         if not as_bool(cfg["ap"].get("enabled"), False):

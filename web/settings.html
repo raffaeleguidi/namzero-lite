@@ -325,18 +325,6 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
   è attivo viene riavviato).</p>
 </div></section>
 </div>
-  <div class="field"><label for="tuner-tr">Transpose (semitoni)</label>
-    <input id="tuner-tr" type="number" min="-6" max="6" step="1" value="0"></div>
-  <p id="tuner-eff" class="hint">Riferimento effettivo: 440.0 Hz</p>
-  <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-    <button class="btn" id="tuner-save">Salva accordatore</button>
-    <span id="tuner-msg" class="hint"></span>
-  </div>
-  <p class="hint">Il transpose cambia solo la lettura della nota (non il suono).
-  Chi suona un semitono sotto può usare transpose −1 oppure riferimento 415.3 Hz:
-  il riferimento effettivo è A4 × 2^(transpose/12).</p>
-</section>
-</div>
 <div class="panel" id="panel-preset" role="tabpanel" aria-labelledby="tab-preset" hidden>
 <section class="preset-card">
   <h2>Preset</h2>
@@ -479,11 +467,12 @@ option:disabled { background-color:#1e222b; color:#8b93a7; }
 // fetch di audio/wifi/tuner/upload/t3k partono comunque al caricamento, anche
 // se il pannello è nascosto. L'ultima tab scelta resta in localStorage e si
 // può aprire un pannello dal link (#tab=audio, #tab=wifi, ...).
-const TABS = ["models", "audio", "wifi", "tuner", "preset", "midi"];
+const TABS = ["models", "audio", "wifi", "preset", "midi"];
 const TAB_KEY = "namzero-settings-tab";
 // Tab nascoste a runtime (oggi solo "wifi" in modalità desktop). Restano in
 // TABS: cambia solo l'insieme selezionabile, così la navigazione da tastiera e
 // i deep-link non finiscono mai su una tab invisibile.
+function $(id) { return document.getElementById(id); }
 const hiddenTabs = new Set();
 function availTabs() { return TABS.filter(t => !hiddenTabs.has(t)); }
 function tabFromHash() {
