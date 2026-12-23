@@ -7,6 +7,18 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
+## [Non rilasciato]
+
+### Modificato
+
+- **Delay e wah non abbassano più il volume**: compensazione fissa automatica,
+  come la normalizzazione del tremolo. Il delay si normalizza sulla potenza
+  media attesa in uscita (`(1-mix)² + mix²/(1-fb²·h2)`): il dry non cala più di
+  `(1-mix)` e il livello resta quello d'ingresso a ogni mix/feedback (a mix 0 la
+  correzione vale 1). Il wah (blocco `filter`) ha +3 dB fissi sul solo wet:
+  il bandpass a `mix: 1` perdeva 3-7 dB in media sul segnale della chitarra.
+  Nuovo test `delay_level`; aggiornato il limite di `wah_tone_test`.
+
 ## [0.3.5] — 2026-12-22
 
 Correzioni WiFi/UI dopo la prova sul Pi.

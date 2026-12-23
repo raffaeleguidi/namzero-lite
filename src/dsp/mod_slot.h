@@ -210,6 +210,13 @@ private:
     }
 
     // ------------------------------------------------------------------ wah
+    // Compensazione fissa del wah: il bandpass (mix 1) toglie in media 3-7 dB
+    // sul segnale della chitarra, a seconda di posizione e nota (misurato su
+    // spettri armonici 82-330 Hz, -3 dB in media sulla corsa del pedale). Il
+    // boost legato a q_eff qui sotto non basta. Stesso valore del makeup del
+    // drive (+3 dB), applicato solo al wet: a mix 0 il wah non cambia nulla.
+    static constexpr float kMakeup = 1.4125f;  // +3 dB
+
     void update_wah_coeffs() {
         const float pos = position_.load(std::memory_order_relaxed);
         const float lo = low_hz_.load(std::memory_order_relaxed);
@@ -235,7 +242,7 @@ private:
         update_wah_coeffs();
         const float mix = mix_.load(std::memory_order_relaxed);
         const float dry = 1.0f - mix;
-        const float boost = 1.0f + 0.5f * mix * q_eff_ / 3.0f;
+        const float boost = kMakeup * (1.0f + 0.5f * mix * q_eff_ / 3.0f);
 
         for (std::size_t i = 0; i < frames; ++i) {
             const float in_l = interleaved[i * 2 + 0];

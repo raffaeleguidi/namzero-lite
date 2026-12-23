@@ -16,6 +16,21 @@ namespace namzero {
 //
 // Il tempo e' frazionario: si legge interpolando linearmente, cosi' cambiare il
 // tempo non fa scatti.
+//
+// Il mix e' un crossfade dry/wet: il dry esce per (1 - mix), quindi accendere
+// il delay abbassava il livello del segnale diretto (a mix 0.25 sono -2.5 dB
+// prima ancora che arrivi il primo eco). Come il tremolo, lo slot si normalizza
+// da solo: si divide per la radice della potenza media attesa in uscita,
+//
+//     P = (1 - mix)^2 + mix^2 / (1 - fb^2 * h2)             (spettro bianco)
+//
+// dove h2 e' il guadagno di potenza del passa-basso del tono (one-pole): il
+// primo eco e' il buffer grezzo, ed e' il passa-basso nel anello che attenua
+// ogni ripetizione successiva. A mix
+// 0 la correzione vale 1: chi non usa il delay non vede nessun guadagno nuovo.
+// Di conseguenza il dry torna a livello pieno e gli echi crescono un po'
+// (fino a ~+2.4 dB con i default): e' il prezzo per non sentire il volume
+// cadere quando si accende l'effetto.
 class DelaySlot final : public Slot {
 public:
     static constexpr float kMaxDelayMs = 2000.0f;
@@ -73,6 +88,14 @@ public:
         const float cutoff = 800.0f * std::pow(15.0f, tone_.load(std::memory_order_relaxed));
         const float a = 1.0f - std::exp(-2.0f * 3.14159265f * cutoff / fs_);
 
+        // Normalizzazione automatica del livello (vedi l'intestazione).
+        // h2 = potenza media di un passa-basso one-pole con coefficiente a su
+        // spettro bianco, cioe' a / (2 - a).
+        const float h2 = a / (2.0f - a);
+        const float wet = (mix * mix) / (1.0f - fb * fb * h2);
+        const float power = dry * dry + wet;
+        const float norm = power > 1e-6f ? 1.0f / std::sqrt(power) : 1.0f;
+
         const std::size_t n = buf_l_.size();
         std::size_t read_pos = pos_;
 
@@ -120,8 +143,8 @@ public:
                     break;
             }
 
-            interleaved[i * 2 + 0] = in_l * dry + dl * mix;
-            interleaved[i * 2 + 1] = in_r * dry + dr * mix;
+            interleaved[i * 2 + 0] = (in_l * dry + dl * mix) * norm;
+            interleaved[i * 2 + 1] = (in_r * dry + dr * mix) * norm;
 
             if (++read_pos >= n) read_pos = 0;
         }

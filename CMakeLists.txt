@@ -337,6 +337,10 @@ add_executable(mod_fx_test test/mod_fx_test.cpp)
 target_include_directories(mod_fx_test PRIVATE src)
 add_test(NAME mod_fx COMMAND mod_fx_test)
 
+add_executable(delay_level_test test/delay_level_test.cpp)
+target_include_directories(delay_level_test PRIVATE src)
+add_test(NAME delay_level COMMAND delay_level_test)
+
 # Set di parametri per variante degli slot multi effetto (mod/drive/delay):
 # default distinti, formato nuovo e storico, round-trip di salvataggio.
 add_executable(slot_params_test test/slot_params_test.cpp)

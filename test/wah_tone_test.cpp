@@ -67,7 +67,9 @@ int main() {
 
     // Alla punta la risonanza deve essere addolcita: senza la riduzione del Q
     // il picco era ~5.5x e suonava "acido", un fischio piuttosto che un wah.
-    CHECK(toe > 1.5 && toe < 3.2);
+    // Il limite superiore tiene conto della compensazione fissa di +3 dB
+    // (kMakeup in ModSlot::process_wah): 2.54 x 1.4125 ~ 3.6.
+    CHECK(toe > 1.5 && toe < 4.0);
 
     // Al tacco il filtro resta piu' selettivo: e' li' che serve il carattere.
     CHECK(heel > toe);

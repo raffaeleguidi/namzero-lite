@@ -48,7 +48,9 @@ public:
         const float mix = mix_.load(std::memory_order_relaxed);
         const float dry = 1.0f - mix;
         // Compensa il guadagno del bandpass, che altrimenti suona fiacco.
-        const float boost = 1.0f + 0.5f * mix * q / 3.0f;
+        // +3 dB fissi come nel wah di ModSlot (stessa compensazione).
+        constexpr float kMakeup = 1.4125f;
+        const float boost = kMakeup * (1.0f + 0.5f * mix * q / 3.0f);
 
         for (std::size_t i = 0; i < frames; ++i) {
             const float in_l = interleaved[i * 2 + 0];

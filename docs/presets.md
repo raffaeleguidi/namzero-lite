@@ -206,6 +206,11 @@ dell'espressione oppure con un tasto MIDI assegnato alla riga `filter` di
 | `low_hz` / `high_hz` | 350 / 2200 | estremi dello sweep |
 | `position` | 0.5 | posizione del pedale 0..1 |
 
+Il wah ha una **compensazione fissa di +3 dB** sul solo wet (`kMakeup` in
+`ModSlot::process_wah`, lo stesso valore del makeup del drive): il bandpass a
+`mix: 1` perde in media 3-7 dB sul segnale della chitarra a seconda di nota e
+posizione, e il boost legato a Q non bastava. A `mix: 0` non cambia nulla.
+
 Se il blocco manca valgono i default; `filter` è comunque in catena e spento.
 
 Nota sull'auto-engage: la sua polarità è separata da `filter.position` e vive in
@@ -304,6 +309,16 @@ filtro nel loop (0 = 800 Hz, 1 = 12 kHz).
 Il ping-pong parte piu' lungo e con piu' retroazione perche' e' un effetto piu'
 largo; il ping-pong stereo alza anche il mix, perche' la retroazione incrociata
 da sola lo rende meno presente.
+
+Il **delay si normalizza da solo** come il tremolo: il mix e' un crossfade che
+attenua il dry di `(1 - mix)` (a mix 0.25 sono gia' -2.5 dB prima degli echi),
+quindi lo slot divide l'uscita per la radice della potenza media attesa,
+`(1 - mix)² + mix² / (1 - fb²·h2)` (spettro bianco; `h2` e' il guadagno di
+potenza del passa-basso del tono). A regime il livello resta quello d'ingresso a
+ogni mix e feedback, e il segnale diretto non cala piu' (a mix 0.25 scende solo
+~0.5 dB invece di 2.5); con i default il guadagno di normalizzazione e' ~+2 dB
+(+2.3 nel ping-pong stereo), quindi gli echi salgono un po'. A `mix: 0` la
+correzione vale 1.
 
 ### reverb
 
