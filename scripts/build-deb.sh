@@ -456,15 +456,18 @@ mkdir -p "$OUTDIR"
 DEB="$OUTDIR/${PKG}_${VERSION}_${ARCH}.deb"
 rm -f "$DEB"
 
+# dpkg-deb non esegue i binari del pacchetto: impacchetta solo file. Lo si
+# usa nel container nativo (amd64) anche per arm64, cosi' non serve qemu/binfmt
+# (assente sui runner GitHub Actions: "exec format error" con --platform arm64).
 echo "== dpkg-deb in container $BASE_IMAGE ($ARCH)"
-docker run --rm --platform "linux/$ARCH" \
+docker run --rm \
   -v "$REPO":/src \
   -w /src \
   "$BASE_IMAGE" \
   dpkg-deb --root-owner-group --build build-deb/root "dist/${PKG}_${VERSION}_${ARCH}.deb"
 
 # Controlli minimi sul pacchetto creato.
-docker run --rm --platform "linux/$ARCH" \
+docker run --rm \
   -v "$REPO/dist":/dist:ro \
   "$BASE_IMAGE" \
   sh -ec "
