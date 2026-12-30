@@ -348,7 +348,7 @@ preset. Il deploy **non** sovrascrive questo file.
 | `gate` | `threshold_db`, `attack_ms`, `release_ms` | parametri del gate globale |
 | `autoengage` | `threshold`, `release_threshold`, `engage_ms`, `release_ms` | auto-engage del wah |
 | `boost` | `on`, `db` | boost di fine catena |
-| `eq` | `on`, `gains`, `volume_db` | EQ grafico globale a 5 bande + volume globale |
+| `eq` | `on`, `gains`, `input_db`, `volume_db` | EQ grafico globale a 5 bande + input trim e volume globali |
 | `tuner` | `reference_hz`, `transpose` | accordatore: riferimento del La4 e trasposizione della lettura |
 | `looper` | `autostart`, `autostart_threshold_db`, `max_seconds` | looper: attesa della prima nota e durata massima |
 
@@ -426,23 +426,28 @@ looper, prima del gain master/boost). A 0 dB è piatto e trasparente.
 |--------|---------|------|
 | `on` | true | on/off dell'intero blocco |
 | `gains` | `[0,0,0,0,0]` | dB per banda, in ordine: 80, 250, 800, 2500, 8000 Hz |
+| `input_db` | **0.0** | input trim globale, -24..+24 dB; guadagna l'ingresso **prima** della catena e si applica **sempre**, anche a EQ spento |
 | `volume_db` | **+6.0** | gain master globale, -24..+24 dB; si applica **sempre**, anche a EQ spento, e si somma al boost |
 
 Le bande sono un low shelf a 80 Hz, tre peaking a 250/800/2500 Hz (Q 0.7) e un
 high shelf a 8000 Hz. I guadagni stanno fra -12 e +12 dB (passo 0.5). Se il
-blocco `eq` manca valgono i default (acceso, piatto, +6 dB): è così che la
-config viva esistente continua a funzionare dopo l'aggiornamento.
+blocco `eq` manca valgono i default (acceso, piatto, input 0 dB, volume +6 dB):
+è così che la config viva esistente continua a funzionare dopo l'aggiornamento.
 
-Il volume globale è indipendente da `eq.on`: il gain master è
-`10^(gain_db/20) * 10^(volume_db/20) * (boost ? 10^(boost_db/20) : 1)`.
-Lo stato live espone `eq.volume` (dB) e `master_gain` (lineare), utile ai test.
+L'input trim è indipendente da `eq.on`: agisce sul segnale che entra in catena
+(quindi anche su gate, comp, drive e amp, non è solo un volume di uscita) con
+guadagno `10^(input_db/20)`. Il volume globale è indipendente da `eq.on`: il
+gain master è `10^(gain_db/20) * 10^(volume_db/20) * (boost ? 10^(boost_db/20) : 1)`.
+Lo stato live espone `eq.input` e `eq.volume` (dB), `input_gain` e
+`master_gain` (lineari), utili ai test.
 
 Dal vivo il comando `{"cmd":"eq","on":bool}` accende/spegne, mentre
-`{"cmd":"eq","band":0..4,"gain":dB}` cambia una banda e
+`{"cmd":"eq","band":0..4,"gain":dB}` cambia una banda,
+`{"cmd":"eq","input":dB}` regola l'input trim (alias `input_db`) e
 `{"cmd":"eq","volume":dB}` regola il volume globale, senza ricaricare il preset.
 Per renderli permanenti serve **Salva opzioni** (o `s`): il motore li rilegge da
-`presets.json` al prossimo avvio. `defaults` con `slot:"eq"` riporta anche il
-volume a +6 dB.
+`presets.json` al prossimo avvio. `defaults` con `slot:"eq"` riporta anche
+l'input trim a 0 dB e il volume a +6 dB.
 
 ### tuner
 

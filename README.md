@@ -56,6 +56,8 @@ Chocolate via BLE.
   lo `slim` del preset. Più qualità e più CPU: **sconsigliato su Pi Zero 2W e
   Pi 3B**, pensato per laptop e desktop. Si accende da Impostazioni → Modelli & IR
   e ricarica il motore.
+- **Input trim globale** nello stesso rack (-24..+24 dB, default 0 dB): guadagna
+  l'ingresso prima della catena, sempre applicato anche a EQ spento
 - **Volume globale** nello stesso rack (-24..+24 dB, default +6 dB): gain master
   sempre applicato, anche a EQ spento, si somma al boost
 - **Looper** a fine catena con **Autostart** opzionale (`looper.autostart` in

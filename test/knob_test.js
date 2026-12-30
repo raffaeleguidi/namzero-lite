@@ -215,6 +215,11 @@ const arcOf = k => k.dial.children.find(c => c.attrs["class"] === "arc").attrs.d
   check(/eq-band vol/.test(html) || /extraClass:"vol"/.test(html),
         "index.html: il volume sta nella fila dell'EQ, staccato");
   check(!/eqVolKnob/.test(html), "index.html: il volume non e' piu' una manopola");
+  check(/eq-band\.input/.test(html) || /extraClass:"input"/.test(html),
+        "index.html: l'input trim sta nella fila dell'EQ, a sinistra e staccato");
+  check(/label:"input"/.test(html), "index.html: lo slider e' contrassegnato input");
+  check(/className:"unit boost"/.test(html) && /\.unit\.boost/.test(html),
+        "index.html: il box Boost si restringe attorno all'unico controllo");
   check(/<script src="knob.js">/.test(html), "index.html carica knob.js");
   check(/<script src="scroll.js">/.test(html), "index.html carica scroll.js");
   check(/nzWheelToHorizontal\(board\)/.test(html), "index.html collega la rotella alla pedaliera");

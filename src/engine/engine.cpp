@@ -71,6 +71,14 @@ void Engine::update_master() {
                                 : 1.0f;
         master_gain.store(base_master_ * vol * boost, std::memory_order_relaxed);
 }
+    // Unico punto che scrive input_gain/input_trim_db: il valore in dB vive in
+    // cfg.eq_input_db, qui si converte in guadagno lineare per il thread audio.
+void Engine::update_input_trim() {
+        const float db = static_cast<float>(cfg.eq_input_db);
+        input_trim_db.store(db, std::memory_order_relaxed);
+        input_gain.store(static_cast<float>(std::pow(
+            10.0, static_cast<double>(db) / 20.0)), std::memory_order_relaxed);
+}
     // Applica al DSP il set del tipo attivo. Un solo posto per lo switch di
     // tipo, il tasto "defaults" e la UI: cosi' le tre strade non possono
     // divergere. Il tipo va impostato prima, perche' e' lui a scegliere il set.
@@ -169,7 +177,9 @@ std::string Engine::state_snapshot() {
         // volume = gain globale in dB (volume_db), master_gain = lineare
         // risultante (base * volume * boost): serve ai test e alla diagnostica.
         s["eq"]["volume"] = volume_db.load(std::memory_order_relaxed);
+        s["eq"]["input"] = input_trim_db.load(std::memory_order_relaxed);
         s["master_gain"] = master_gain.load(std::memory_order_relaxed);
+        s["input_gain"] = input_gain.load(std::memory_order_relaxed);
         // Misuratore di uscita, in dBFS. "level" e' l'RMS dell'ultimo blocco,
         // "peak" il massimo recente con decadimento lento: uniformare i preset
         // significa guardare il peak a parita' di pennata.
@@ -429,6 +439,7 @@ void Engine::handle_command(const std::string& line) {
                 gj["eq"]["on"] = cfg.eq_on;
                 gj["eq"]["gains"] = cfg.eq_gains;
                 gj["eq"]["volume_db"] = cfg.eq_volume_db;
+                gj["eq"]["input_db"] = cfg.eq_input_db;
                 // Looper: autostart, soglia e durata massima sono opzioni
                 // generali, riscritte come le altre (il valore live vince).
                 gj["looper"]["autostart"] = cfg.looper_autostart;
@@ -646,6 +657,7 @@ void Engine::handle_command(const std::string& line) {
                 cfg.eq_on = d.eq_on;
                 cfg.eq_gains = d.eq_gains;
                 cfg.eq_volume_db = d.eq_volume_db;
+                cfg.eq_input_db = d.eq_input_db;
                 volume_db.store(static_cast<float>(cfg.eq_volume_db),
                                 std::memory_order_relaxed);
                 for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
@@ -653,6 +665,7 @@ void Engine::handle_command(const std::string& line) {
                 }
                 set_enabled_on_active(i_eq, cfg.eq_on);
                 update_master();
+                update_input_trim();
             }
         } else if (cmd == "looper") {
             const std::string action = j.value("action", "");
@@ -748,6 +761,16 @@ void Engine::handle_command(const std::string& line) {
                 cfg.eq_volume_db = vol;
                 volume_db.store(static_cast<float>(vol), std::memory_order_relaxed);
                 update_master();
+            }
+            // Quarta forma: {"cmd":"eq","input":dB} (alias input_db). Input
+            // trim globale: clamp -24..+24 e guadagno d'ingresso aggiornato.
+            if (j.contains("input") || j.contains("input_db")) {
+                const char* key = j.contains("input") ? "input" : "input_db";
+                const double in = std::clamp(
+                    j.value(key, cfg.eq_input_db),
+                    kInputTrimMinDb, kInputTrimMaxDb);
+                cfg.eq_input_db = in;
+                update_input_trim();
             }
         } else if (cmd == "set") {
             const std::string slot = j.value("slot", "");
@@ -1091,6 +1114,10 @@ void Engine::apply_globals_from_file() {
         cfg.eq_on = get_bool(eq, "on", cfg.eq_on);
         cfg.eq_volume_db = std::clamp(get_num(eq, "volume_db", cfg.eq_volume_db),
                                       kVolumeMinDb, kVolumeMaxDb);
+        cfg.eq_input_db = std::clamp(
+            get_num(eq, eq.contains("input_db") ? "input_db" : "input_trim_db",
+                    cfg.eq_input_db),
+            kInputTrimMinDb, kInputTrimMaxDb);
         if (eq.contains("gains") && eq["gains"].is_array()) {
             for (std::size_t i = 0; i < cfg.eq_gains.size() && i < eq["gains"].size(); ++i) {
                 if (eq["gains"][i].is_number()) {
@@ -1104,6 +1131,7 @@ void Engine::apply_globals_from_file() {
     }
     volume_db.store(static_cast<float>(cfg.eq_volume_db),
                     std::memory_order_relaxed);
+    update_input_trim();
     // Accordatore: solo riferimento e transpose (on/mute non si persistono).
     if (j.contains("tuner") && j["tuner"].is_object()) {
         const auto& t = j["tuner"];
@@ -1157,6 +1185,7 @@ void Engine::prepare_for(double sample_rate, std::size_t max_frames) {
     swap_.install_immediate(std::move(next));
     volume_db.store(static_cast<float>(cfg.eq_volume_db),
                     std::memory_order_relaxed);
+    update_input_trim();
     base_master_ = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
     update_master();
     if (chain_changed_) chain_changed_();
@@ -1238,6 +1267,7 @@ void Engine::service_pending_swap() {
     current_slot.store(wanted, std::memory_order_relaxed);
     volume_db.store(static_cast<float>(cfg.eq_volume_db),
                     std::memory_order_relaxed);
+    update_input_trim();
     base_master_ = static_cast<float>(std::pow(10.0, cfg.gain_db / 20.0));
     update_master();
     // Traccia l'ultimo slot usato, come fa il standalone (best-effort: la

@@ -278,9 +278,9 @@ if [ "$icon_count" -eq 0 ]; then
   echo "ATTENZIONE: nessuna icona in packaging/desktop/icons/hicolor/: il menu usera' quella di default" >&2
 fi
 
-# Modelli NAM di fabbrica: si prendono quelli presenti nel checkout locale
-# (non sono in git per dimensione/licenza). Se mancano il pacchetto si crea
-# comunque, ma il preset che li cita avvisa e va avanti.
+# Modelli NAM di fabbrica: si prendono quelli presenti nel checkout (in git).
+# Se mancano il pacchetto si crea comunque, ma il preset che li cita avvisa e
+# va avanti.
 mkdir -p "$STAGE/opt/$PKG/models"
 if [ -d models ]; then
   rsync -a --exclude '.DS_Store' --exclude '*.zip' models/ "$STAGE/opt/$PKG/models/"

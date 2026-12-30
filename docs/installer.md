@@ -224,9 +224,10 @@ varianti che prima non venivano distribuite.)
 > quindi saltato (il preset suona senza cassa) e la UI avvisa. Gli altri
 > riferimenti dei preset ora risolvono tutti, incluso il modello Fender.
 >
-> `models/*.nam` e `irs/*.wav` sono in `.gitignore`: non stanno in git ma la
-> build li prende dal checkout. Per aggiungerne altri basta metterli in
-> `models/` o `irs/` e rifare il pacchetto.
+> `models/*.nam` e `irs/*.wav` stanno in git (servono alla build automatica
+> delle release, vedi `.github/workflows/release.yml`); gli archivi `.zip`
+> restano fuori dal repo. Per aggiungerne altri basta metterli in `models/` o
+> `irs/` e rifare il pacchetto.
 
 Se un preset cita un file che non esiste, il motore **non si ferma**: lo slot
 ampli va in bypass, lo slot IR viene saltato, e la UI mostra l'avviso. Prima

@@ -106,6 +106,8 @@ using namzero::build_chain;
 using namzero::delay_mode_enum;
 using namzero::drive_type_enum;
 using namzero::kNoSlot;
+using namzero::kInputTrimMaxDb;
+using namzero::kInputTrimMinDb;
 using namzero::kVolumeMaxDb;
 using namzero::kVolumeMinDb;
 using namzero::load_preset;
@@ -857,6 +859,7 @@ int main(int argc, char** argv) {
     auto& switch_slot = engine.pending_preset;
     auto& master_gain = engine.master_gain;
     auto& volume_db = engine.volume_db;
+    auto& input_gain = engine.input_gain;
     auto& tuner_on = engine.tuner_on;
     auto& tuner_muted = engine.tuner_muted;
     auto& tuner_reference_hz = engine.tuner_reference_hz;
@@ -1295,6 +1298,14 @@ int main(int argc, char** argv) {
             cfg.eq_on = e.value("on", cfg.eq_on);
             cfg.eq_volume_db = std::clamp(e.value("volume_db", cfg.eq_volume_db),
                                           kVolumeMinDb, kVolumeMaxDb);
+            if (e.contains("input_db")) {
+                cfg.eq_input_db = std::clamp(e.value("input_db", cfg.eq_input_db),
+                                             kInputTrimMinDb, kInputTrimMaxDb);
+            } else if (e.contains("input_trim_db")) {
+                cfg.eq_input_db = std::clamp(
+                    e.value("input_trim_db", cfg.eq_input_db),
+                    kInputTrimMinDb, kInputTrimMaxDb);
+            }
             if (e.contains("gains") && e["gains"].is_array()) {
                 for (std::size_t i = 0; i < cfg.eq_gains.size() && i < e["gains"].size(); ++i) {
                     if (e["gains"][i].is_number()) {
@@ -1308,6 +1319,7 @@ int main(int argc, char** argv) {
         }
     }
     volume_db.store(static_cast<float>(cfg.eq_volume_db), std::memory_order_relaxed);
+    engine.update_input_trim();
 
     // Accordatore: riferimento e transpose vivono in presets.json (blocco
     // "tuner") e non nel preset del singolo slot, come le altre opzioni
@@ -1412,6 +1424,7 @@ int main(int argc, char** argv) {
                 cfg.looper_max_seconds);
 
     engine.update_master();
+    engine.update_input_trim();
 
     // Ordine della catena: gate -> comp -> drive -> amp -> ir -> reverb.
     // La costruzione e' in engine/chain_build.cpp: il wiring riporta indici e
@@ -1523,6 +1536,7 @@ int main(int argc, char** argv) {
 
         std::printf("cfg.eq.on=%d\n", cfg.eq_on ? 1 : 0);
         std::printf("cfg.eq.volume_db=%.4f\n", cfg.eq_volume_db);
+        std::printf("cfg.eq.input_db=%.4f\n", cfg.eq_input_db);
         for (std::size_t i = 0; i < cfg.eq_gains.size(); ++i) {
             std::printf("cfg.eq.gain%zu=%.4f\n", i, eq_ptr->gain_db(static_cast<int>(i)));
         }
@@ -1857,9 +1871,10 @@ int main(int argc, char** argv) {
                 has_amp ? "on" : "off", has_ir ? "on" : "off",
                 cfg.delay_on ? "on" : "off", cfg.reverb_on ? "on" : "off",
                 cfg.eq_on ? "on" : "off");
-    std::printf("eq: %s | 80 %+.1f | 250 %+.1f | 800 %+.1f | 2.5k %+.1f | 8k %+.1f dB | volume %+.1f dB\n",
+    std::printf("eq: %s | 80 %+.1f | 250 %+.1f | 800 %+.1f | 2.5k %+.1f | 8k %+.1f dB | input %+.1f dB | volume %+.1f dB\n",
                 cfg.eq_on ? "on" : "off", cfg.eq_gains[0], cfg.eq_gains[1],
-                cfg.eq_gains[2], cfg.eq_gains[3], cfg.eq_gains[4], cfg.eq_volume_db);
+                cfg.eq_gains[2], cfg.eq_gains[3], cfg.eq_gains[4],
+                cfg.eq_input_db, cfg.eq_volume_db);
     std::string chain_desc = "gate -> comp -> filter(wah) -> drive -> ";
     if (mod_pre_amp) chain_desc += "mod -> ";
     chain_desc += "amp";
@@ -2601,6 +2616,7 @@ int main(int argc, char** argv) {
                     gj["eq"]["on"] = cfg.eq_on;
                     gj["eq"]["gains"] = cfg.eq_gains;
                     gj["eq"]["volume_db"] = cfg.eq_volume_db;
+                    gj["eq"]["input_db"] = cfg.eq_input_db;
                     gj["looper"]["autostart"] = cfg.looper_autostart;
                     gj["looper"]["autostart_threshold_db"] =
                         cfg.looper_autostart_threshold_db;
@@ -3248,8 +3264,9 @@ int main(int argc, char** argv) {
         // duplicato su L/R: l'XTONE porta la chitarra su un canale solo e il
         // vecchio pass-through stereo lasciava l'altro muto.
         const std::size_t in_ch = io.input_channel();
+        const float in_gain = input_gain.load(std::memory_order_relaxed);
         for (std::size_t i = 0; i < frames; ++i) {
-            const float mono = to_float(in_i32[i * 2 + in_ch]);
+            const float mono = to_float(in_i32[i * 2 + in_ch]) * in_gain;
             buf[i * 2] = mono;
             buf[i * 2 + 1] = mono;
         }

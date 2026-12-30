@@ -368,8 +368,11 @@ void NamzeroProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     if (l == nullptr) {
         std::fill(interleaved, interleaved + static_cast<std::size_t>(frames) * 2, 0.0f);
     } else {
+        const float in_gain =
+            engine_.input_gain.load(std::memory_order_relaxed);
         for (int i = 0; i < frames; ++i) {
-            const float mono = r != nullptr ? 0.5f * (l[i] + r[i]) : l[i];
+            const float mono =
+                (r != nullptr ? 0.5f * (l[i] + r[i]) : l[i]) * in_gain;
             interleaved[static_cast<std::size_t>(i) * 2] = mono;
             interleaved[static_cast<std::size_t>(i) * 2 + 1] = mono;
         }

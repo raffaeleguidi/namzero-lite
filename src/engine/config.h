@@ -148,6 +148,10 @@ struct Config {
     // Volume globale di fine catena, in dB: vive in presets.json accanto all'EQ
     // ma si applica SEMPRE, anche a EQ spento. Default +6 dB.
     double eq_volume_db = 6.0;
+    // Input trim globale, in dB: guadagna il segnale PRIMA della catena (e
+    // quindi anche il gain staging di gate/comp/drive/amp). Vive in
+    // presets.json (eq.input_db) e si applica sempre. Default 0 dB.
+    double eq_input_db = 0.0;
 
     // Looper: opzione globale in presets.json (blocco "looper"). Con autostart
     // acceso il toggle da fermo mette in attesa e registra alla prima nota.
@@ -180,6 +184,10 @@ inline nlohmann::json audio_json(const Config& c) {
 // Limiti del volume globale (presets.json -> eq.volume_db), in dB.
 constexpr double kVolumeMinDb = -24.0;
 constexpr double kVolumeMaxDb = 24.0;
+
+// Limiti dell'input trim globale (presets.json -> eq.input_db), in dB.
+constexpr double kInputTrimMinDb = -24.0;
+constexpr double kInputTrimMaxDb = 24.0;
 
 // Tipi di mod e drive in ordine di ciclo: la stessa tabella serve a validare
 // il preset, al tasto che li scorre e al ripristino dello stato del mod.

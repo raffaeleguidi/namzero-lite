@@ -58,6 +58,10 @@ public:
     std::atomic<float> master_gain{1.0f};
     // Volume globale (eq.volume_db): si somma sempre al gain master.
     std::atomic<float> volume_db{6.0f};
+    // Input trim globale (eq.input_db): guadagno lineare applicato all'ingresso
+    // PRIMA della catena, piu' il valore in dB per lo snapshot.
+    std::atomic<float> input_trim_db{0.0f};
+    std::atomic<float> input_gain{1.0f};
     // Il boost e' un'opzione generale: protetto da ctrl_mtx come prima.
     bool boost_on = false;
 
@@ -200,6 +204,7 @@ public:
     void handle_command(const std::string& line);
 
     void update_master();
+    void update_input_trim();
     void push_mod_params();
     void push_drive_params();
     void push_delay_params();

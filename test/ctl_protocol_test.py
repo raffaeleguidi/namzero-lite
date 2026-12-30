@@ -116,6 +116,14 @@ def main():
         check("eq volume 12", abs(st4["eq"]["volume"] - 12.0) < 1e-6)
         check("master_gain aggiornato", st4["master_gain"] > 1.0)
 
+        # eq input trim: dB live + guadagno lineare
+        s.sendall(b'{"cmd":"eq","input":-6.0}\n')
+        time.sleep(0.3)
+        st4b = recv_json(s, 5.0)
+        check("eq input -6", abs(st4b["eq"]["input"] + 6.0) < 1e-6)
+        check("input_gain aggiornato",
+              abs(st4b["input_gain"] - 10 ** (-6.0 / 20.0)) < 1e-4)
+
         # comando sconosciuto: segnalato, non fatale
         s.sendall(b'{"cmd":"boh"}\n')
         time.sleep(0.2)

@@ -109,8 +109,8 @@ if os.path.exists(path):
         f.write("\n")
 PY
 
-# modelli e IR di fabbrica (i .nam e i .wav sono esclusi da git ma non dal
-# pacchetto: senza, i preset di fabbrica non suonano)
+# modelli e IR di fabbrica (i .nam e i .wav sono in git ma il pacchetto li
+# copia comunque: senza, i preset di fabbrica non suonano)
 if [ "$LIGHT" = 1 ]; then
   echo "   --light: niente models/ e irs/"
   mkdir -p "$STAGE/models" "$STAGE/irs"

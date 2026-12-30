@@ -66,14 +66,21 @@ Come servizio: `./scripts/install.sh` installa e avvia `namzero-web` (porta 8080
   `{"cmd":"eq","band":i,"gain":dB}`: tutto live, senza ricaricare il preset.
   L'EQ è **sempre in catena**, in fondo (dopo riverbero e looper, prima del gain
   master/boost).
+- **Input trim**: **cursore verticale a sinistra** delle cinque bande EQ,
+  staccato da un divisore e contrassegnato `input` (-24..+24 dB, passo 0.5,
+  default **0 dB**, mostrato con il segno). Sta sulla stessa riga per non
+  occupare una riga in più. Comando `{"cmd":"eq","input":dB}` con debounce. È
+  il volume d'ingresso: agisce **prima** della catena, quindi cambia anche
+  quanto spingono drive e amp. Si applica sempre, anche a EQ spento.
 - **Volume globale**: **sesto cursore verticale** nella stessa fila delle bande
   EQ, staccato da un divisore (-24..+24 dB, passo 0.5, default **+6 dB**,
   mostrato con il segno). Sta sulla stessa riga e non su una sua: è un livello,
   non una banda, e una riga in meno si sente in altezza. Comando
   `{"cmd":"eq","volume":dB}` con debounce. È il gain di fine catena: si applica
   **sempre**, anche a EQ spento, e si somma al boost. **Salva opzioni** scrive
-  `eq.on`, `eq.gains` e `eq.volume_db` in `config/presets.json`, così vale per
-  tutti i preset.
+  `eq.on`, `eq.gains`, `eq.input_db` e `eq.volume_db` in `config/presets.json`,
+  così vale per tutti i preset. Il box **Boost**, che contiene una sola
+  manopola, è più stretto delle unità piene del rack.
 - **Looper**: unità nel rack "Opzioni generali" con stato (`idle`, `rec`,
   `play`, `dub`, `waiting`), barra della lunghezza e i tasti ● ■ ⌫. Il toggle
   compatto **Autostart** (touch ~40 px, mobile compreso) e il campo **Soglia**

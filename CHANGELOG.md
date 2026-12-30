@@ -7,7 +7,18 @@ note di ogni release.
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
 [SemVer](https://semver.org/lang/it/).
 
-## [Non rilasciato]
+## [0.3.5] — 2026-12-30
+
+Correzioni WiFi/UI dopo la prova sul Pi, input trim globale e compensazione di
+delay/wah.
+
+### Aggiunto
+
+- **Input trim globale** (`eq.input_db` in `presets.json`, -24..+24 dB, default
+  0 dB): guadagna il segnale prima della catena, quindi cambia anche quanto
+  spingono drive e amp. Nella web UI è il cursore verticale `input` a sinistra
+  delle bande dell'EQ globale. Il box **Boost**, con una sola manopola, è stato
+  ristretto.
 
 ### Modificato
 
@@ -18,10 +29,6 @@ Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni
   correzione vale 1). Il wah (blocco `filter`) ha +3 dB fissi sul solo wet:
   il bandpass a `mix: 1` perdeva 3-7 dB in media sul segnale della chitarra.
   Nuovo test `delay_level`; aggiornato il limite di `wah_tone_test`.
-
-## [0.3.5] — 2026-12-22
-
-Correzioni WiFi/UI dopo la prova sul Pi.
 
 ### Corretto
 

@@ -164,6 +164,10 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
 #rack-units { display:flex; gap:32px; flex-wrap:wrap; align-items:flex-start; }
 .unit { min-width:230px; padding:0 0 0 16px; border-left:1px solid #3a4150; }
 .unit:first-child { border-left:none; padding-left:0; }
+/* Boost ha un solo controllo: il box non ha bisogno della larghezza minima
+   delle unita' piene e si restringe attorno alla manopola. */
+.unit.boost { min-width:0; }
+.unit.boost .pot-row { grid-template-columns:1fr; }
 .unit h3 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:#cfd6e4; margin:0 0 6px; display:flex; gap:6px; align-items:center; }
 .unit .knob.pot { color:var(--dim); }
 .unit .knob.pot output { color:var(--txt); }
@@ -197,6 +201,11 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
 .eq-band.vol { width:40px; margin-left:12px; padding-left:10px; border-left:1px solid #3a4150; }
 .eq-band.vol .eq-slider { width:40px; }
 .eq-band.vol span { color:#a9c7e8; font-weight:600; }
+/* L'input trim apre la fila a sinistra, staccato con lo stesso criterio del
+   volume a destra: e' il livello che entra in catena, non una banda. */
+.eq-band.input { width:40px; margin-right:12px; padding-right:10px; border-right:1px solid #3a4150; }
+.eq-band.input .eq-slider { width:40px; }
+.eq-band.input span { color:#a9c7e8; font-weight:600; }
 #looper { min-width:320px; }
 #looper.active #loop-bar { border-color:#4fd1c5; box-shadow:0 0 8px rgba(79,209,197,.35); }
 /* Autostart in attesa della prima nota: colore ambra, distinto da rec/play. */
@@ -320,6 +329,8 @@ body.knob-dragging, body.knob-dragging * { cursor:grabbing !important; }
   .eq-band .eq-slider input::-moz-range-thumb { width:20px; height:20px; }
   .eq-band.vol { width:56px; margin-left:16px; padding-left:12px; }
   .eq-band.vol .eq-slider { width:56px; }
+  .eq-band.input { width:56px; margin-right:16px; padding-right:12px; }
+  .eq-band.input .eq-slider { width:56px; }
   /* iOS fa zoom al focus se il campo e' sotto i 16px. */
   input:not([type=range]), select { font-size:16px; }
   .ae-row input { width:90px; min-height:36px; }
@@ -576,7 +587,7 @@ SLOTS.forEach(s => {
   board.append(card);
 });
 // boost
-const boostCard = el("div", {className:"unit"});
+const boostCard = el("div", {className:"unit boost"});
 const bh = el("h3"); bh.append("Boost");
 const bpower = el("button", {className:"power", textContent:"⏻"});
 bpower.onclick = () => send({cmd:"boost", on:!last?.boost});
@@ -618,7 +629,7 @@ rackUnits.append(boostCard);
 // EQ globale a 5 bande (opzioni generali, salvato in presets.json con
 // "Salva opzioni"). Sempre in catena: il pulsante manda solo on/off live.
 const eqUnit = el("div", {className:"unit"});
-const eqh = el("h3"); eqh.append("EQ");
+const eqh = el("h3"); eqh.append("EQ Globale");
 const eqPower = el("button", {className:"power", textContent:"\u23fb"});
 eqPower.onclick = () => send({cmd:"eq", on:!last?.eq?.on});
 const eqReset = el("button", {className:"power", textContent:"\u21ba", title:"ripristina default (piatto)"});
@@ -651,6 +662,17 @@ function eqSlider({label, min, max, step, value, title, decimals = 1, extraClass
   return {band, inp, out};
 }
 
+// Input trim globale: apre la fila a sinistra, staccato dalle bande come il
+// volume a destra. Vive in presets.json (eq.input_db) e agisce PRIMA della
+// catena, quindi cambia anche quanto spingono drive e amp.
+const eqInput = eqSlider({
+  label:"input", min:-24, max:24, step:0.5, value:0, fmt:fmtDb,
+  title:"volume di ingresso (dB)", extraClass:"input",
+  onInput: v => send({cmd:"eq", input:v}),
+  onCommit: v => send({cmd:"eq", input:v}),
+});
+eqBands.append(eqInput.band);
+
 const eqSliders = [];
 ["80","250","800","2.5k","8k"].forEach((label, i) => {
   const s = eqSlider({
@@ -677,6 +699,7 @@ eqBands.append(eqVol.band);
 eqUnit.append(eqBands);
 rackUnits.append(eqUnit);
 eqUnit._power = eqPower; eqUnit._id = "eq";
+eqUnit._input = eqInput.inp; eqUnit._inputOut = eqInput.out;
 eqUnit._volume = eqVol.inp; eqUnit._volumeOut = eqVol.out;
 
 // Auto-engage (opzioni generali, salvate in presets.json): numeri editabili.
@@ -784,6 +807,10 @@ function inverseOf(cmd) {
     if (cmd.volume !== undefined) {
       const v = last?.eq?.volume;
       return v === undefined ? null : {cmd:"eq", volume:v};
+    }
+    if (cmd.input !== undefined) {
+      const v = last?.eq?.input;
+      return v === undefined ? null : {cmd:"eq", input:v};
     }
   }
   if (cmd.cmd === "file") {
@@ -1016,6 +1043,10 @@ function render(st, fromPoll = false) {
     if (typeof st.eq?.volume === "number") {
       if (!isHeld(eqUnit._volume)) eqUnit._volume.value = st.eq.volume;
       eqUnit._volumeOut.textContent = fmtDb(st.eq.volume);
+    }
+    if (typeof st.eq?.input === "number") {
+      if (!isHeld(eqUnit._input)) eqUnit._input.value = st.eq.input;
+      eqUnit._inputOut.textContent = fmtDb(st.eq.input);
     }
   }
   if (modCard && st.slots && st.slots.mod) {

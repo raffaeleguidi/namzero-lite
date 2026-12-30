@@ -1,0 +1,154 @@
+name: release
+
+# Release automatica su push a master:
+#   1. legge VERSION e controlla se il tag esiste gia';
+#   2. se manca, compila i pacchetti (Linux amd64/arm64 + macOS x86_64);
+#   3. crea tag e GitHub Release con note da CHANGELOG.md e i pacchetti.
+#
+# Se il tag della versione in VERSION esiste gia' (cioe' il push non e' un
+# bump di versione) i job di build vengono saltati: nessuna release doppia.
+#
+# Il core NAM non e' nel repo: viene clonato dal repository pubblico
+# sdatkinson/NeuralAmpModelerCore a un commit fissato, con i suoi sottomoduli
+# (Eigen e AudioDSPTools). La versione e' quella usata per la 0.3.5.
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
+env:
+  NAM_CORE_REPO: https://github.com/sdatkinson/NeuralAmpModelerCore.git
+  NAM_CORE_COMMIT: d3189ed482ded880c128bf312941266c4fa5ceec
+  JUCE_VERSION: 8.0.4
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      should_release: ${{ steps.version.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Legge VERSION e decide se pubblicare
+        id: version
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'; then
+            echo "errore: VERSION non valida: $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "tag $VERSION gia' esistente: nessuna release da fare"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            if ! grep -qE "^## \[$VERSION\]" CHANGELOG.md; then
+              echo "errore: manca la sezione '## [$VERSION]' in CHANGELOG.md" >&2
+              exit 1
+            fi
+            echo "version $VERSION da pubblicare"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  linux:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recupera il core NAM (commit fissato, con sottomoduli)
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none "$NAM_CORE_REPO" .nam
+          git -C .nam checkout --detach "$NAM_CORE_COMMIT"
+          git -C .nam submodule update --init --recursive --depth 1
+
+      - name: Costruisce i .deb (amd64 + arm64)
+        run: TARGETS=both ./scripts/build-deb.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-debs
+          path: dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    # Runner Intel: i bundle macOS distribuiti finora sono x86_64.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recupera il core NAM (commit fissato, con sottomoduli)
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none "$NAM_CORE_REPO" .nam
+          git -C .nam checkout --detach "$NAM_CORE_COMMIT"
+          git -C .nam submodule update --init --recursive --depth 1
+
+      - name: Recupera JUCE per i plugin AU/VST3
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git third_party/JUCE
+
+      - name: Prepara ninja e il runtime Python portabile
+        run: |
+          set -euo pipefail
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          "$HOME/.local/bin/uv" python install 3.11
+
+      - name: Costruisce il pacchetto macOS (.pkg con app + plugin)
+        run: ./scripts/package-mac.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-pkg
+          path: dist/*.pkg
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, linux, macos]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Genera checksum e note della release
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum * > SHA256SUMS)
+          python3 scripts/release-notes.py "$VERSION" release-assets > release-notes.md
+          cat release-notes.md
+
+      - name: Crea tag e GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" release-assets/* \
+            --target "$GITHUB_SHA" \
+            --title "namzero-lite $VERSION" \
+            --notes-file release-notes.md
