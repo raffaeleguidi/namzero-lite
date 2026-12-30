@@ -75,7 +75,12 @@ else
   echo "   ATTENZIONE: nessun runtime Python per il plugin (usa --python-runtime);"
   echo "   il server interno del plugin userebbe python di sistema (in sandbox GB non va)"
 fi
-cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release "${NAM_ARG[@]}" "${PY_ARG[@]}" >/dev/null
+# Bash 3.2 (macOS) con `set -u` tratta come errore un array vuoto in
+# "${arr[@]}": si aggiungono gli argomenti solo quando ci sono.
+CMAKE_ARGS=(-S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release)
+if [ "${#NAM_ARG[@]}" -gt 0 ]; then CMAKE_ARGS+=("${NAM_ARG[@]}"); fi
+if [ "${#PY_ARG[@]}" -gt 0 ]; then CMAKE_ARGS+=("${PY_ARG[@]}"); fi
+cmake "${CMAKE_ARGS[@]}" >/dev/null
 cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)" | grep -Ev '^\[[0-9]+/[0-9]+\] (Building|Linking)' || true
 
 if [ "$RUN_TESTS" = 1 ]; then

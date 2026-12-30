@@ -44,7 +44,11 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$BUILD" = 1 ]; then
-  ./scripts/build-mac.sh "${BUILD_ARGS[@]}"
+  if [ "${#BUILD_ARGS[@]}" -gt 0 ]; then
+    ./scripts/build-mac.sh "${BUILD_ARGS[@]}"
+  else
+    ./scripts/build-mac.sh
+  fi
 fi
 
 APP="dist/namzero-lite.app"

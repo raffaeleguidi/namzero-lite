@@ -28,6 +28,9 @@ concurrency:
 env:
   NAM_CORE_REPO: https://github.com/sdatkinson/NeuralAmpModelerCore.git
   NAM_CORE_COMMIT: d3189ed482ded880c128bf312941266c4fa5ceec
+  # Il commit fissato dal core (0827c6c) non ha il fix GCC di AudioDSPTools
+  # (#26): la cross arm64 fallisce. Si usa lo stesso commit del checkout locale.
+  NAM_AUDIO_DSP_COMMIT: 844680d118f0317565132c3c5e3aca5f5c976e7a
   JUCE_VERSION: 8.0.4
 
 jobs:
@@ -77,6 +80,9 @@ jobs:
           git clone --filter=blob:none "$NAM_CORE_REPO" .nam
           git -C .nam checkout --detach "$NAM_CORE_COMMIT"
           git -C .nam submodule update --init --recursive --depth 1
+          git -C .nam/Dependencies/AudioDSPTools fetch -q --depth 1 origin "$NAM_AUDIO_DSP_COMMIT"
+          git -C .nam/Dependencies/AudioDSPTools checkout -q --detach FETCH_HEAD
+          git -C .nam/Dependencies/AudioDSPTools submodule update --init --recursive --depth 1
 
       - name: Costruisce i .deb (amd64 + arm64)
         run: TARGETS=both ./scripts/build-deb.sh
@@ -101,6 +107,9 @@ jobs:
           git clone --filter=blob:none "$NAM_CORE_REPO" .nam
           git -C .nam checkout --detach "$NAM_CORE_COMMIT"
           git -C .nam submodule update --init --recursive --depth 1
+          git -C .nam/Dependencies/AudioDSPTools fetch -q --depth 1 origin "$NAM_AUDIO_DSP_COMMIT"
+          git -C .nam/Dependencies/AudioDSPTools checkout -q --detach FETCH_HEAD
+          git -C .nam/Dependencies/AudioDSPTools submodule update --init --recursive --depth 1
 
       - name: Recupera JUCE per i plugin AU/VST3
         run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git third_party/JUCE
