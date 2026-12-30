@@ -502,8 +502,11 @@ endif()
 # E2E del canale GUI client (porta fissa 51717): richiede il target
 # Standalone del plugin (esiste solo con JUCE in third_party) e macOS.
 if(TARGET namzero_plugin_Standalone AND APPLE)
+  # Il percorso del bundle va passato esplicito: il test non puo' indovinare
+  # la directory di build (build/ in locale, build-mac/ su macOS/CI).
   add_test(NAME gui_client_e2e
-           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/gui_client_e2e.py)
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/test/gui_client_e2e.py
+                   $<TARGET_BUNDLE_DIR:namzero_plugin_Standalone>)
 endif()
 
 # Componente manopola (web/knob.js): geometria (angoli, arco, taper) e contratto

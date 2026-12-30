@@ -85,7 +85,13 @@ cmake --build "$BUILD" -j "$(sysctl -n hw.ncpu)" | grep -Ev '^\[[0-9]+/[0-9]+\] 
 
 if [ "$RUN_TESTS" = 1 ]; then
   echo "== test"
-  ctest --test-dir "$BUILD" --output-on-failure | tail -4
+  # Su fallimento si mostra il log completo: il riassunto nelle ultime righe
+  # non basta a capire quale controllo e' caduto (utile su CI).
+  if ! ctest --test-dir "$BUILD" --output-on-failure > "$BUILD/ctest.log" 2>&1; then
+    cat "$BUILD/ctest.log"
+    exit 1
+  fi
+  tail -4 "$BUILD/ctest.log"
 fi
 
 # ── bundle ────────────────────────────────────────────────────────────────

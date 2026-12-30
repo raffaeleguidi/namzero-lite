@@ -133,6 +133,13 @@ cross_build_arm64() {
 
   # Directory di build separata da $BUILD_DIR: il CMakeCache del percorso
   # emulato punta a un altro compilatore, e mischiarli rompe cmake.
+  # La crea l'host: su Linux il container scrive come root e senza questa
+  # directory (e il chown finale) l'install del binario fallirebbe con
+  # "Permission denied" sul runner di GitHub Actions.
+  mkdir -p "$bdir"
+  local host_uid host_gid
+  host_uid="$(id -u)"
+  host_gid="$(id -g)"
   docker run --rm -v "$REPO":/src "${mounts[@]}" -w /src "$image" bash -c "
     set -e
     cmake -S . -B $bdir -DCMAKE_BUILD_TYPE=Release \\
@@ -140,6 +147,7 @@ cross_build_arm64() {
       >/tmp/cfg.log 2>&1 || { tail -30 /tmp/cfg.log; exit 1; }
     cmake --build $bdir -j\"\$(nproc)\" >/tmp/build.log 2>&1 \\
       || { tail -40 /tmp/build.log; exit 1; }
+    chown -R $host_uid:$host_gid $bdir 2>/dev/null || true
     echo '   build ok (cross aarch64)'
   " || return 1
 
